@@ -17,6 +17,7 @@ from .suppliers.laposte.config import (
     LaPosteExceptionsToIgnoreOrCorrect,
     LaPosteSupplierConfig,
 )
+from .suppliers.overpass.config import OverpassSupplierConfig
 
 
 def _load_config_data(file_path: Path) -> dict:
@@ -57,6 +58,7 @@ class AcquisitionConfig(BaseModel):
     insee: InseeSupplierConfig = InseeSupplierConfig()
     laposte: LaPosteSupplierConfig = LaPosteSupplierConfig()
     adminexpress: AdminExpressSupplierConfig = AdminExpressSupplierConfig()
+    overpass: OverpassSupplierConfig = OverpassSupplierConfig()
 
     model_config = SettingsConfigDict(
         env_prefix="GEOCOLLECT_", env_nested_delimiter="__"

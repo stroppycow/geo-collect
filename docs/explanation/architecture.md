@@ -34,7 +34,7 @@ flowchart TB
 | `acquisition/config.py` | pydantic models `AcquisitionConfig` / `ErrorHandlerConfig` + YAML/JSON loading |
 | `acquisition/suppliers/{insee,laposte,adminexpress}/requests.py` | HTTP/SPARQL/catalog requests per entity type, raw file writing (CSV / GeoParquet) |
 | `acquisition/suppliers/{insee,laposte,adminexpress}/checks/` | Post-download quality checks (`Check*` classes) |
-| `processings/` | The six pipeline steps (`download_*`, `*_correction`, `communes_typology`, `postal_codes_merge`) |
+| `processings/` | The eight pipeline steps (`download_*`, `*_correction`, `communes_typology`, `postal_codes_merge`, `adminexpress_geometry_merge`, `osm_geometry_merge`) |
 | `graph/graph_event.py` | `igraph` event graph built from the DuckDB views |
 | `metadata.py` | Registry of loaded data (`InfoCurrentStoredData`) and column typing (`ColumnDataType`) |
 | `utils/duckdb.py` | DuckDB connection setup (ICU/JSON/spatial extensions, memory/thread limits) |

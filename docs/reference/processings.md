@@ -1,6 +1,6 @@
 # Processings API
 
-Module `rnipp_geo_data_collector.processings`: the six pipeline steps.
+Module `rnipp_geo_data_collector.processings`: the eight pipeline steps.
 Each function is documented by its step card.
 
 | Function | Card |
@@ -11,6 +11,8 @@ Each function is documented by its step card.
 | `typologize_communes` | [04 — Communes typology](../explanation/steps/04-communes-typology.md) |
 | `merge_postal_codes` | [05 — Postal codes merge](../explanation/steps/05-postal-codes-merge.md) |
 | `download_adminexpress_data` | [06 — Download Admin Express COG](../explanation/steps/06-download-adminexpress-cog.md) |
+| `merge_adminexpress_geometry` | [07 — Merge Admin Express geometries](../explanation/steps/07-adminexpress-geometry-merge.md) |
+| `merge_osm_geometry` | [08 — Fill missing contours from OpenStreetMap](../explanation/steps/08-osm-geometry-fill.md) |
 
 ## Download
 
@@ -27,3 +29,7 @@ Each function is documented by its step card.
 ::: rnipp_geo_data_collector.processings.communes_typology
 
 ::: rnipp_geo_data_collector.processings.postal_codes_merge
+
+::: rnipp_geo_data_collector.processings.adminexpress_geometry_merge
+
+::: rnipp_geo_data_collector.processings.osm_geometry_merge

@@ -6,6 +6,7 @@ import duckdb
 
 from .acquisition.config import AcquisitionConfig, ErrorHandlerConfig
 from .metadata import InfoCurrentStoredData
+from .processings.adminexpress_geometry_merge import merge_adminexpress_geometry
 from .processings.communes_typology import typologize_communes
 from .processings.download_adminexpress_data import download_adminexpress_data
 from .processings.download_cog_data import download_cog_data
@@ -13,6 +14,7 @@ from .processings.download_laposte_data import download_laposte_data
 from .processings.metropolitan_france_dummy_correction import (
     correct_metropolitan_france_dummy,
 )
+from .processings.osm_geometry_merge import merge_osm_geometry
 from .processings.postal_codes_merge import merge_postal_codes
 from .utils.duckdb import init_duckdb_connection
 from .utils.logging import configure_logging
@@ -32,7 +34,7 @@ def _close_duckdb_connection(duckdb_connection: duckdb.DuckDBPyConnection) -> No
         logger.error(f"Failed to close DuckDB connection: {e}")
 
 
-_KNOWN_OFFLINE_SOURCES = ("insee", "laposte", "adminexpress")
+_KNOWN_OFFLINE_SOURCES = ("insee", "laposte", "adminexpress", "overpass")
 
 
 def _parse_offline_sources(offline: bool, offline_sources: str | None) -> set[str]:
@@ -104,7 +106,8 @@ def collect_geo_data(
         logger.info(
             f"Offline sources {sorted(active_offline_sources)}: raw files are read "
             f"from {offline_data_directory_path} "
-            "(<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/); no download will "
+            "(<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/, "
+            "<dir>/overpass/); no download will "
             "be attempted for these sources"
         )
 
@@ -246,6 +249,31 @@ def collect_geo_data(
         _close_duckdb_connection(duckdb_connection)
         logger.error("Failed to download Admin Express COG data")
         raise RuntimeError(f"Failed to download Admin Express COG data: {e}") from e
+
+    try:
+        merge_adminexpress_geometry(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "07_processing",
+        )
+    except Exception as e:
+        _close_duckdb_connection(duckdb_connection)
+        logger.error("Failed to merge Admin Express COG geometries")
+        raise RuntimeError(f"Failed to merge Admin Express COG geometries: {e}") from e
+
+    try:
+        merge_osm_geometry(
+            duckdb_connection=duckdb_connection,
+            acquisition_config=acquisition_config,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "08_processing",
+            offline="overpass" in active_offline_sources,
+            offline_raw_dir=_offline_raw_dir("overpass"),
+        )
+    except Exception as e:
+        _close_duckdb_connection(duckdb_connection)
+        logger.error("Failed to merge OpenStreetMap geometries")
+        raise RuntimeError(f"Failed to merge OpenStreetMap geometries: {e}") from e
 
     try:
         duckdb_connection.close()

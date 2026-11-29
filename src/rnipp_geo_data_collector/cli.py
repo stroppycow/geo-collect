@@ -23,8 +23,8 @@ def cmd_collect_geo_data(
         False,
         "--offline/--no-offline",
         help="Do not download anything: the acquisition steps (01 INSEE COG, "
-        "02 LaPoste, 06 Admin Express COG) use the raw files provided in "
-        "--offline-data-directory",
+        "02 LaPoste, 06 Admin Express COG) and the Overpass step (08) use "
+        "the raw files provided in --offline-data-directory",
     ),
     offline_data_directory: str | None = typer.Option(
         None,
@@ -35,7 +35,7 @@ def cmd_collect_geo_data(
     offline_sources: str | None = typer.Option(
         None,
         help="Comma-separated sources to read offline from --offline-data-directory "
-        "(subset of: insee, laposte, adminexpress), e.g. 'adminexpress' or "
+        "(subset of: insee, laposte, adminexpress, overpass), e.g. 'adminexpress' or "
         "'insee,laposte'. The other sources are downloaded as usual. "
         "Mutually exclusive with --offline",
     ),

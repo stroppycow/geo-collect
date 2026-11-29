@@ -82,6 +82,8 @@ nav:
           - "04 — Communes typology": explanation/steps/04-communes-typology.md
           - "05 — Postal codes merge": explanation/steps/05-postal-codes-merge.md
           - "06 — Download Admin Express COG": explanation/steps/06-download-adminexpress-cog.md
+          - "07 — Merge Admin Express geometries": explanation/steps/07-adminexpress-geometry-merge.md
+          - "08 — Fill missing contours from OpenStreetMap": explanation/steps/08-osm-geometry-fill.md
   - Reference:
       - CLI: reference/cli.md
       - Configuration: reference/configuration.md

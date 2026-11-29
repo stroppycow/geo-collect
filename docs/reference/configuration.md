@@ -22,6 +22,10 @@ explicit message.
     options:
       show_root_heading: true
 
+::: rnipp_geo_data_collector.acquisition.suppliers.overpass.config.OverpassSupplierConfig
+    options:
+      show_root_heading: true
+
 ## Exception handling
 
 ::: rnipp_geo_data_collector.acquisition.config.ErrorHandlerConfig

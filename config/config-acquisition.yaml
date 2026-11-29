@@ -24,3 +24,11 @@ adminexpress:
   max_retries: 5
   connect_timeout: 20
   read_timeout: 600
+overpass:
+  endpoint_url: "https://overpass-api.de/api/interpreter"
+  user_agent: "rnipp-geo-data-collector/0.1"
+  backoff_factor: 2.0
+  max_retries: 5
+  connect_timeout: 20
+  read_timeout: 600
+  query_timeout: 300
