@@ -1,6 +1,411 @@
+# geo-collect
+
+**geo-collect** (`rnipp-geo-data-collector`) is a command-line tool that
+reconstructs the history of French geographic entities — communes, municipal
+arrondissements, départements, overseas collectivities, districts, countries
+and territories — from the **INSEE COG** (Code officiel géographique) and
+**LaPoste Hexasmal**, then enriches it with a location typology, postal codes
+and administrative boundaries (**Admin Express COG** from IGN, completed with
+**OpenStreetMap** where IGN coverage is missing).
+
+Every run produces an **auditable and reproducible** dataset: one row per
+geographic entity and per period (start/end validity dates, hierarchical
+links, postal codes, geometries), written to a working directory organised by
+step.
+
+## What the software does
+
+### Data sources
+
+| Source | Protocol | Content |
+|---|---|---|
+| [INSEE COG](https://www.insee.fr/en/information/2560452) | SPARQL (`rdf.insee.fr`) | Legal reference: 7 dated entity types (communes, municipal arrondissements, départements, overseas collectivities, districts, countries, territories) |
+| [LaPoste Hexasmal](https://data.laposte.fr/data-fair/api/v1/datasets/laposte-hexasmal/raw) | HTTP / CSV | Operational reference: postal codes attached to commune labels |
+| [Admin Express COG — IGN](https://data.geopf.fr/telechargement/resource/ADMIN-EXPRESS-COG) | Catalog + GeoParquet | Administrative boundaries millésimé on the same COG (5 layers: communes, départements, municipal arrondissements, territorial collectivities, associated or delegated communes) |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) (Overpass API) | HTTP / JSON | Boundary completion for territories not covered by IGN (French Polynesia, New Caledonia, Wallis and Futuna, TAAF, Clipperton…) — geometries under the [ODbL](https://www.openstreetmap.org/copyright) licence |
+
+### 8-step pipeline
+
+The steps run in order and each one writes to its own numbered sub-directory
+(`01_processing` … `08_processing`): all intermediaries stay inspectable and
+runs are comparable.
+
+| Step | Name | Role |
+|---|---|---|
+| 01 | Download INSEE COG | Fetch the 7 CSV files via SPARQL + **17 quality checks** (URI unicity, date consistency, parent existence…) |
+| 02 | Download LaPoste | Fetch the Hexasmal file + content checks |
+| 03 | Metropolitan France correction | Propagation of the "metropolitan France" flag through the event graph |
+| 04 | Communes typology | Classification of communes by location type (rules + fuzzy matching) |
+| 05 | Postal codes merge | Matching of Hexasmal labels ↔ INSEE entities (fuzzy matching) on a shared graph |
+| 06 | Download Admin Express COG | Fetch the 5 IGN GeoParquet layers (latest edition resolved dynamically from the catalog) + checks |
+| 07 | Merge geometries | LEFT JOIN of the Admin Express contours onto the COG tables via the INSEE code |
+| 08 | OSM completion | Overpass queries (relations tagged `ref:INSEE`) **only** for active rows whose geometry is still NULL after step 07; a second pass matches the remaining codes by OSM name; always writes a coverage report (`geometry_coverage.csv`) |
+
+Quality checks **fail loudly**: known COG anomalies are not hard-coded but
+declared in an exceptions YAML file (`--exceptions-handler-config-file`),
+which keeps them auditable.
+
+## Installation
+
+Requirements: **Python ≥ 3.12** (or Docker).
+
+### With Poetry (recommended for development)
+
 ```bash
-geo_data_collector \
+git clone https://github.com/stroppycow/geo-collect.git
+cd geo-collect
+poetry install
+```
+
+### With pip (usage only)
+
+```bash
+git clone https://github.com/stroppycow/geo-collect.git
+cd geo-collect
+pip install -e .
+```
+
+### With Docker
+
+```bash
+docker build -t geo-collect .
+# or pull the image published by the CI:
+docker pull ghcr.io/stroppycow/geo-collect:latest
+```
+
+The image bundles the DuckDB extensions (icu, json, spatial) pre-installed and
+runs as an unprivileged user (`collector`, uid 1000).
+
+## Quick start
+
+From the project root:
+
+```bash
+poetry run geo_data_collector \
     --acquisition-config-file "./config/config-acquisition.yaml" \
     --exceptions-handler-config-file "./config/config-exceptions-handler.yaml" \
+    --working-directory "./output" \
     --overwrite-working-directory
 ```
+
+The terminal shows the progress of the 8 pipeline steps (default log level:
+`INFO`). The first download (COG + Hexasmal + Admin Express) takes a few
+minutes depending on the network.
+
+## Results
+
+The working directory (default `./output`, removed and recreated when
+`--overwrite-working-directory` is passed) is organised by step:
+
+```text
+output/
+├── 01_processing/     # INSEE COG: raw/, cleaned/, remove/, add_or_replace/
+├── 02_processing/     # LaPoste Hexasmal
+├── 03_processing/     # Corrected départements (metropolitan France)
+├── 04_processing/     # Typed communes (location_typology column)
+├── 05_processing/     # communes.csv + arrondissements_municipaux.csv,
+│                      #   enriched with: postal_codes, postal_codes_count,
+│                      #   cluster_id, cluster_size
+├── 06_processing/     # Admin Express COG: raw/, cleaned/ (GeoParquet)
+├── 07_processing/     # GeoParquet with a geometry column (IGN contours)
+└── 08_processing/     # Final GeoParquet files, completed by OpenStreetMap
+    ├── communes.parquet
+    ├── departements.parquet
+    ├── collectivites_outremer.parquet
+    ├── districts.parquet
+    ├── arrondissements_municipaux.parquet
+    └── geometry_coverage.csv  # contour source of every active entity:
+                               # adminexpress / osm / none
+```
+
+The 5 GeoParquet files in `08_processing/` are the **final deliverables**:
+every active row (`end_date IS NULL`) carries its geometry (WGS84), whether it
+comes from IGN or OpenStreetMap. Historical versions are kept without
+geometry (IGN only provides contours for the current state). The
+`geometry_coverage.csv` report tracks the coverage: one row per active entity
+with the source of its contour (`adminexpress`, `osm` or `none` — entities
+still without a contour).
+
+Open for instance `01_processing/cleaned/communes.csv`: each row is a dated
+entity (URI, label, start/end dates, links to the parent).
+
+## CLI options
+
+Full reference: [docs/reference/cli.md](docs/reference/cli.md).
+
+| Option | Default | Description |
+|---|---|---|
+| `--acquisition-config-file PATH` | code defaults | Source configuration (endpoints, retries, timeouts) |
+| `--exceptions-handler-config-file PATH` | — | Declared anomalies (ignored or corrected) |
+| `--working-directory PATH` | `./output` | Output and working directory |
+| `--overwrite-working-directory` | `false` | Allow replacing an existing directory |
+| `--offline` | `false` | No remote source: everything is read locally (see below) |
+| `--offline-data-directory PATH` | — | Directory of pre-downloaded raw files |
+| `--offline-sources LIST` | — | Subset of sources read locally (mutually exclusive with `--offline`) |
+| `--threads N` | `1` | DuckDB threads |
+| `--duckdb-memory-limit` | `10GB` | DuckDB memory limit |
+| `--duckdb-max-temp-directory-size` | `50GB` | Maximum DuckDB temporary space |
+| `--duckdb-extension-directory PATH` | — | DuckDB extensions directory |
+| `--loglevel` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `--log-stdout / --no-log-stdout` | `true` | Emit logs to standard output |
+| `--log-file PATH` | — | Also write logs to a file |
+
+## Offline mode
+
+Offline mode runs the pipeline **without network access** (or with partial
+access): the acquisition sources read raw files already available locally
+instead of downloading them. The **usual quality checks still run** on these
+files — offline mode relaxes no verification.
+
+### Principle
+
+Offline mode works **per source**. Four sources are concerned:
+
+| Source | Step concerned | Files read from |
+|---|---|---|
+| `insee` | 01 — INSEE COG | `<directory>/insee/` (7 CSV files) |
+| `laposte` | 02 — LaPoste Hexasmal | `<directory>/laposte/laposte_hexasmal.csv` |
+| `adminexpress` | 06 — Admin Express COG | `<directory>/adminexpress/` (5 GeoParquet files) |
+| `overpass` | 08 — OSM completion | `<directory>/overpass/` (JSON responses) |
+
+Two activation modes, **mutually exclusive**:
+
+- `--offline`: **all** sources are read locally (no network at all);
+- `--offline-sources insee,laposte,...`: only the listed sources are read
+  locally, the others are downloaded as usual.
+
+`--offline-data-directory` is **required** in both cases (and rejected outside
+offline mode).
+
+### Expected layout
+
+The sub-directories are named after the **source** (not the step), so the
+layout does not depend on the pipeline numbering:
+
+```text
+raw-data/
+├── insee/                              # 7 CSV files
+│   ├── arrondissements_municipaux.csv
+│   ├── collectivites_outremer.csv
+│   ├── communes.csv
+│   ├── departements.csv
+│   ├── districts.csv
+│   ├── pays.csv
+│   └── territoires.csv
+├── laposte/
+│   └── laposte_hexasmal.csv
+├── adminexpress/                       # 5 GeoParquet files
+│   ├── arrondissement_municipal.parquet
+│   ├── collectivite_territoriale.parquet
+│   ├── commune.parquet
+│   ├── commune_associee_ou_deleguee.parquet
+│   └── departement.parquet
+└── overpass/                           # Overpass responses (optional)
+    ├── overpass_ref_insee_977.json     # one file per 3-digit INSEE prefix
+    ├── overpass_ref_insee_984.json     # (977 Saint-Martin, 984 TAAF, 987 POL…)
+    └── overpass_ref_name_insee_communes.json  # name fallback pass (per entity)
+```
+
+### Example 1 — 100 % offline run (no network)
+
+```bash
+geo_data_collector \
+    --acquisition-config-file ./config/config-acquisition.yaml \
+    --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
+    --working-directory ./output-offline \
+    --overwrite-working-directory \
+    --offline \
+    --offline-data-directory ./raw-data
+```
+
+No network request is issued: neither the INSEE SPARQL endpoint, nor LaPoste,
+nor the IGN catalog, nor Overpass. Useful to replay the pipeline in an
+isolated environment (offline workstation, compute cluster), or for a
+reproducible re-run from a frozen snapshot of the sources.
+
+### Example 2 — a single source offline
+
+Common case: a large file already available locally, for instance the IGN
+Admin Express archive (~450 MB in GeoParquet format) already downloaded:
+
+```bash
+geo_data_collector \
+    --acquisition-config-file ./config/config-acquisition.yaml \
+    --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
+    --working-directory ./output \
+    --overwrite-working-directory \
+    --offline-sources adminexpress \
+    --offline-data-directory ./raw-data
+```
+
+Here INSEE and LaPoste are downloaded as usual; only the Admin Express
+download is skipped.
+
+### Example 3 — COG sources offline, Overpass online
+
+Documented case to iterate on step 08 without re-downloading the whole COG:
+
+```bash
+geo_data_collector \
+    --acquisition-config-file ./config/config-acquisition.yaml \
+    --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
+    --working-directory ./output \
+    --overwrite-working-directory \
+    --offline-sources insee,laposte,adminexpress \
+    --offline-data-directory ./raw-data
+```
+
+### Example 4 — Overpass offline only
+
+The public Overpass API is often saturated; if you already have the responses
+(those of a previous run are cached in `./output/08_processing/raw/`):
+
+```bash
+geo_data_collector \
+    --acquisition-config-file ./config/config-acquisition.yaml \
+    --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
+    --working-directory ./output \
+    --overwrite-working-directory \
+    --offline-sources overpass \
+    --offline-data-directory ./raw-data
+```
+
+Overpass specifics: in offline mode, responses are looked up in
+`<offline-data-directory>/overpass/`, **then** in the step cache
+`<working-directory>/08_processing/raw/`. Two families of responses are
+cached: `overpass_ref_insee_<prefix>.json` (the `ref:INSEE` pass) and
+`overpass_ref_name_<entity>.json` (the name fallback pass).
+`--offline-data-directory` remains required and must exist (an empty
+directory works if you only rely on the step cache). Unlike the other
+sources, a missing response does not block the run: a warning is emitted and
+the concerned entities keep a `NULL` geometry (they stay NULL until Overpass
+returns them; they are listed in `08_processing/geometry_coverage.csv`).
+
+### Example 5 — build the offline directory from a previous run
+
+Each acquisition deposits its raw files in `raw/`. Simply copy (or symlink)
+them under the source name:
+
+```bash
+mkdir -p raw-data/insee raw-data/laposte raw-data/adminexpress raw-data/overpass
+
+# Step 01 — INSEE COG (7 CSV files)
+cp output/01_processing/raw/*.csv raw-data/insee/
+
+# Step 02 — LaPoste Hexasmal
+cp output/02_processing/raw/*.csv raw-data/laposte/
+
+# Step 06 — Admin Express COG (5 GeoParquet files)
+cp output/06_processing/raw/*.parquet raw-data/adminexpress/
+
+# Step 08 — Overpass responses cached by the pipeline
+cp output/08_processing/raw/*.json raw-data/overpass/ 2>/dev/null || true
+```
+
+The resulting `raw-data/` directory can be versioned, archived or copied to
+another machine: it constitutes a complete **offline snapshot** of the
+sources.
+
+### Example 6 — offline in Docker
+
+Mount the raw files directory together with the configurations and the output:
+
+```bash
+docker run --rm \
+    -v "$(pwd)/config:/data/config" \
+    -v "$(pwd)/raw-data:/data/raw-data" \
+    -v "$(pwd)/output-offline:/data/output" \
+    ghcr.io/stroppycow/geo-collect:latest \
+    --acquisition-config-file /data/config/config-acquisition.yaml \
+    --exceptions-handler-config-file /data/config/config-exceptions-handler.yaml \
+    --working-directory /data/output \
+    --overwrite-working-directory \
+    --offline \
+    --offline-data-directory /data/raw-data
+```
+
+Since the Docker image has the DuckDB extensions pre-installed, the offline
+run works without any network access, including on the first launch.
+
+### Rules and error messages
+
+| Situation | Behaviour |
+|---|---|
+| `--offline` + `--offline-sources` together | Error: mutually exclusive options |
+| Offline mode without `--offline-data-directory` | Explicit error at startup |
+| `--offline-data-directory` without offline mode | Explicit error at startup |
+| Offline directory does not exist | Explicit error at startup |
+| Missing raw file (`insee`, `laposte`, `adminexpress`) | **Run fails** with the name of the expected file and directory — no fallback download is attempted |
+| Missing Overpass response | Warning, `NULL` geometry kept (no failure) |
+
+### Note: DuckDB extensions on a fresh machine
+
+Outside Docker, DuckDB loads the `icu`, `json` and `spatial` extensions. On
+the first launch, DuckDB may have to download them. For a 100 % offline run
+on a machine that has never run the pipeline:
+
+- run the pipeline once with network access (the extensions are then cached), or
+- provide an extensions directory via
+  `--duckdb-extension-directory /path/to/extensions`.
+
+## Configuration
+
+Two YAML files drive the behaviour:
+
+- **`config/config-acquisition.yaml`** — endpoints, retries and timeouts per
+  source (`insee`, `laposte`, `adminexpress`, `overpass`); see
+  [docs/how-to/configure-acquisition.md](docs/how-to/configure-acquisition.md).
+- **`config/config-exceptions-handler.yaml`** — known anomalies to ignore or
+  correct, per entity type; see
+  [docs/how-to/handle-exceptions.md](docs/how-to/handle-exceptions.md).
+
+Parameter resolution precedence (last wins): code defaults → YAML file →
+environment variables with the `GEOCOLLECT_` prefix and the `__` separator
+(e.g. `GEOCOLLECT_INSEE__MAX_RETRIES=3`).
+
+## Full documentation
+
+The documentation ([MkDocs Material](https://stroppycow.github.io/geo-collect/)
+site) follows the Diátaxis framework:
+
+- [Tutorial "first run"](docs/tutorials/first-run.md)
+- [How-to guides](docs/how-to/): configure acquisition, handle exceptions,
+  tune performance, run in Docker
+- [Process methodology](docs/explanation/methodology.md) and
+  [technical architecture](docs/explanation/architecture.md)
+- [Step cards](docs/explanation/steps/) (01 to 08)
+- [CLI reference](docs/reference/cli.md) (full option details, including
+  offline mode)
+
+Build the documentation locally:
+
+```bash
+poetry install --with docs
+poetry run mkdocs serve
+```
+
+## Development
+
+```bash
+poetry install --with dev,docs
+poetry run ruff check .      # lint
+poetry run pyright           # static type analysis
+```
+
+Code structure:
+
+```text
+src/rnipp_geo_data_collector/
+├── cli.py            # Typer interface
+├── main.py           # Pipeline orchestration
+├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass)
+│   └── suppliers/    #   Requests + quality checks per source
+├── processings/      # The 8 pipeline steps
+├── graph/            # Event graph (igraph)
+├── metadata.py       # Registry of the data produced by each step
+└── utils/            # DuckDB, logging, offline mode
+```
+
+## License
+
+MIT
