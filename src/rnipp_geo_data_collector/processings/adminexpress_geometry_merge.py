@@ -46,6 +46,12 @@ GEOMETRY_MERGE_SPECS: tuple[GeometryMergeSpec, ...] = (
         output_filename="districts.parquet",
     ),
     GeometryMergeSpec(
+        entity="circonscriptions",
+        registry_key="insee_circonscriptions",
+        adminexpress_registry_key=None,
+        output_filename="circonscriptions.parquet",
+    ),
+    GeometryMergeSpec(
         entity="arrondissements_municipaux",
         registry_key="insee_arrondissements_municipaux",
         adminexpress_registry_key="adminexpress_arrondissements_municipaux",
@@ -183,7 +189,8 @@ def merge_adminexpress_geometry(
     entities by LEFT JOIN on the INSEE geographic code.
 
     For each entity type (departements, collectivites_outremer, districts,
-    arrondissements_municipaux, communes), a new GeoParquet file is produced
+    circonscriptions, arrondissements_municipaux, communes), a new
+    GeoParquet file is produced
     with all the COG columns plus two trailing columns: ``geometry`` (native
     ``GEOMETRY('OGC:CRS84')``, NULL for the rows with no matching contour)
     and ``geometry_source`` (``adminexpress`` for a matched row, NULL when
@@ -219,8 +226,8 @@ def merge_adminexpress_geometry(
             string="""
             Added the geometry column (Admin Express COG contours, LEFT JOIN
             on the INSEE geographic code) to the departements,
-            collectivites_outremer, districts, arrondissements_municipaux
-            and communes tables.
+            collectivites_outremer, districts, circonscriptions,
+            arrondissements_municipaux and communes tables.
             """.replace("\r\n", "\n")
             .replace("\n", " ")
             .replace("\t", " "),

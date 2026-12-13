@@ -24,6 +24,7 @@ OSM_ENTITY_SPECS: tuple[str, ...] = (
     "insee_departements",
     "insee_collectivites_outremer",
     "insee_districts",
+    "insee_circonscriptions",
     "insee_arrondissements_municipaux",
     "insee_communes",
 )
@@ -37,6 +38,9 @@ EXPECTED_ADMIN_LEVEL_BY_ENTITY: dict[str, int | None] = {
     "insee_departements": 6,
     "insee_collectivites_outremer": 4,
     "insee_districts": 8,
+    # The Wallis-et-Futuna territorial constituencies have no known OSM
+    # admin_level convention: no preference hint.
+    "insee_circonscriptions": None,
     "insee_arrondissements_municipaux": 9,
     "insee_communes": 8,
 }
@@ -504,10 +508,9 @@ def _select_relation_by_name(
         score = fuzz.ratio(target, normalize_label(name))
         if score < threshold:
             continue
-        admin_match = (
-            expected_admin_level is not None
-            and tags.get("admin_level") == str(expected_admin_level)
-        )
+        admin_match = expected_admin_level is not None and tags.get(
+            "admin_level"
+        ) == str(expected_admin_level)
         scored.append((score, admin_match, relation))
     if not scored:
         logger.warning(
@@ -578,8 +581,7 @@ def _load_or_query_name_response(
         return None
     query = build_overpass_name_query(names, overpass_config.query_timeout)
     logger.info(
-        f"Querying Overpass by name for {len(set(names))} labels "
-        f"({registry_key})"
+        f"Querying Overpass by name for {len(set(names))} labels ({registry_key})"
     )
     try:
         parsed = run_overpass_query(
@@ -964,18 +966,14 @@ def merge_osm_geometry(
         for relation in relations.values():
             name = relation.get("tags", {}).get("name")
             if isinstance(name, str):
-                relations_by_name.setdefault(normalize_label(name), []).append(
-                    relation
-                )
+                relations_by_name.setdefault(normalize_label(name), []).append(relation)
         for code, label in sorted(labels.items()):
             candidates = relations_by_name.get(normalize_label(label), [])
             relation = _select_relation_by_name(
                 label,
                 candidates,
                 threshold=overpass_config.name_match_threshold,
-                expected_admin_level=EXPECTED_ADMIN_LEVEL_BY_ENTITY.get(
-                    registry_key
-                ),
+                expected_admin_level=EXPECTED_ADMIN_LEVEL_BY_ENTITY.get(registry_key),
             )
             if relation is None:
                 continue

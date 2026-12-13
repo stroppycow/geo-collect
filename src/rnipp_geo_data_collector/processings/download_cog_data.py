@@ -28,6 +28,7 @@ from ..acquisition.suppliers.insee.requests import (
     RequestCOGArrondissementMunicipal,
     RequestCOGCommune,
     RequestCOGDepartement,
+    RequestsCOGCirconscription,
     RequestsCOGCollectivitesOutremer,
     RequestsCOGDistrict,
     RequestsCOGPays,
@@ -127,6 +128,19 @@ def download_cog_data(
         output_paths=output_paths_districts,
         acquisition_config=acquisition_config.insee,
         exceptions_handler_config=exceptions_handler_config.insee.districts,
+    )
+    filenames_circonscriptions = "circonscriptions.csv"
+    output_paths_circonscriptions = OutputPathsRequestCOG(
+        raw_entities=output_dir_insee_raw / filenames_circonscriptions,
+        add_or_replace_entities=output_dir_insee_add_or_replace
+        / filenames_circonscriptions,
+        remove_entities=output_dir_insee_remove / filenames_circonscriptions,
+        cleaned_entities=output_dir_insee_cleaned / filenames_circonscriptions,
+    )
+    request_insee_circonscriptions = RequestsCOGCirconscription(
+        output_paths=output_paths_circonscriptions,
+        acquisition_config=acquisition_config.insee,
+        exceptions_handler_config=exceptions_handler_config.insee.circonscriptions,
     )
     filenames_pays = "pays.csv"
     output_paths_pays = OutputPathsRequestCOG(
@@ -281,6 +295,34 @@ def download_cog_data(
         ),
     )
 
+    logger.info('Downloading "Circonscriptions territoriales" data from COG')
+    try:
+        send_or_use_offline_raw(request_insee_circonscriptions, offline_raw_dir)
+    except Exception as e:
+        logger.error(f'Error downloading "Circonscriptions territoriales" data: {e}')
+        raise RuntimeError(
+            f'Failed to download "Circonscriptions territoriales" data: {e}'
+        ) from e
+    try:
+        request_insee_circonscriptions.check_content(duckdb_conn=duckdb_conn)
+    except Exception as e:
+        logger.error(
+            f'Error checking content of "Circonscriptions territoriales" data: {e}'
+        )
+        raise RuntimeError(
+            f'Failed to check content of "Circonscriptions territoriales" data: {e}'
+        ) from e
+    current_stored_data.add_data(
+        key="insee_circonscriptions",
+        value=GeoCSVFileMetadata(
+            path=request_insee_circonscriptions.output_paths.cleaned_entities,
+            header=True,
+            delim=",",
+            encoding="utf-8",
+            colnames=request_insee_circonscriptions.colnames,
+        ),
+    )
+
     logger.info('Downloading "Pays" data from COG')
     try:
         send_or_use_offline_raw(request_insee_pays, offline_raw_dir)
@@ -331,6 +373,7 @@ def download_cog_data(
         request_insee_departements,
         request_insee_collectivites_outremer,
         request_insee_districts,
+        request_insee_circonscriptions,
         request_insee_pays,
         request_insee_territoires,
     ]

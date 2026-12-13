@@ -1,10 +1,11 @@
 # Step 01 — Download the INSEE COG
 
 !!! abstract "Summary"
-    Queries the INSEE COG SPARQL endpoint to retrieve six entity types
+    Queries the INSEE COG SPARQL endpoint to retrieve eight entity types
     (communes, municipal arrondissements, departements, overseas
-    collectivities, districts, countries), loads them into DuckDB and
-    applies 17 quality checks before producing cleaned CSVs.
+    collectivities, districts, territorial constituencies, countries,
+    territoires), loads them into DuckDB and applies 17 quality checks
+    before producing cleaned CSVs.
 
 ## 1. Methodological level
 
@@ -50,7 +51,8 @@ flowchart LR
 - Requests per entity type: `acquisition/suppliers/insee/requests.py`
   (`RequestCOGCommune`, `RequestCOGArrondissementMunicipal`,
   `RequestCOGDepartement`, `RequestsCOGCollectivitesOutremer`,
-  `RequestsCOGDistrict`, `RequestCOGPays`)
+  `RequestsCOGDistrict`, `RequestsCOGCirconscription`, `RequestsCOGPays`,
+  `RequestsCOGTerritoires`)
 - Checks: `acquisition/suppliers/insee/checks/` — each `*_check` file
   implements a class inheriting from
   `DataValidationAndConsistencyInseeCog` (`checks/abstract.py`)

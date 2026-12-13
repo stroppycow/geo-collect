@@ -4,6 +4,7 @@ from pydantic import BaseModel, RootModel, model_validator
 
 from .checks.apply_update import (
     InseeArrondissementMunicipalAddOrReplace,
+    InseeCirconscriptionAddOrReplace,
     InseeCollectiviteOutremerAddOrReplace,
     InseeCommuneAddOrReplace,
     InseeDepartementAddOrReplace,
@@ -127,6 +128,26 @@ class DistrictsInseeExceptionsToIgnoreOrCorrect(InseeExceptionsToIgnoreOrCorrect
         return self
 
 
+class CirconscriptionsInseeExceptionsToIgnoreOrCorrect(
+    InseeExceptionsToIgnoreOrCorrectModel
+):
+    root: list[InseeCirconscriptionAddOrReplace | InseeGeoRemove] = []
+
+    @model_validator(mode="after")
+    def unique_uri(self):
+        check_unique_uri(
+            [
+                item.uri
+                for item in self.root
+                if isinstance(item, InseeCirconscriptionAddOrReplace)
+            ]
+        )
+        check_unique_uri(
+            [item.uri for item in self.root if isinstance(item, InseeGeoRemove)]
+        )
+        return self
+
+
 class PaysInseeExceptionsToIgnoreOrCorrect(InseeExceptionsToIgnoreOrCorrectModel):
     root: list[InseePaysAddOrReplace | InseeGeoRemove] = []
 
@@ -161,9 +182,7 @@ class InseeExceptionsToIgnoreOrCorrect(BaseModel):
     communes: CommunesInseeExceptionsToIgnoreOrCorrect = (
         CommunesInseeExceptionsToIgnoreOrCorrect()
     )
-    arrondissements_municipaux: ArrondissementsMunicipauxInseeExceptionsToIgnoreOrCorrect = (
-        ArrondissementsMunicipauxInseeExceptionsToIgnoreOrCorrect()
-    )
+    arrondissements_municipaux: ArrondissementsMunicipauxInseeExceptionsToIgnoreOrCorrect = ArrondissementsMunicipauxInseeExceptionsToIgnoreOrCorrect()
     departements: DepartementsInseeExceptionsToIgnoreOrCorrect = (
         DepartementsInseeExceptionsToIgnoreOrCorrect()
     )
@@ -172,6 +191,9 @@ class InseeExceptionsToIgnoreOrCorrect(BaseModel):
     )
     districts: DistrictsInseeExceptionsToIgnoreOrCorrect = (
         DistrictsInseeExceptionsToIgnoreOrCorrect()
+    )
+    circonscriptions: CirconscriptionsInseeExceptionsToIgnoreOrCorrect = (
+        CirconscriptionsInseeExceptionsToIgnoreOrCorrect()
     )
     pays: PaysInseeExceptionsToIgnoreOrCorrect = PaysInseeExceptionsToIgnoreOrCorrect()
     territoires: TerritoiresInseeExceptionsToIgnoreOrCorrect = (

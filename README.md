@@ -2,7 +2,8 @@
 
 **geo-collect** (`rnipp-geo-data-collector`) is a command-line tool that
 reconstructs the history of French geographic entities — communes, municipal
-arrondissements, départements, overseas collectivities, districts, countries
+arrondissements, départements, overseas collectivities, districts, territorial
+constituencies, countries
 and territories — from the **INSEE COG** (Code officiel géographique) and
 **LaPoste Hexasmal**, then enriches it with a location typology, postal codes
 and administrative boundaries (**Admin Express COG** from IGN, completed with
@@ -19,7 +20,7 @@ step.
 
 | Source | Protocol | Content |
 |---|---|---|
-| [INSEE COG](https://www.insee.fr/en/information/2560452) | SPARQL (`rdf.insee.fr`) | Legal reference: 7 dated entity types (communes, municipal arrondissements, départements, overseas collectivities, districts, countries, territories) |
+| [INSEE COG](https://www.insee.fr/en/information/2560452) | SPARQL (`rdf.insee.fr`) | Legal reference: 8 dated entity types (communes, municipal arrondissements, départements, overseas collectivities, districts, territorial constituencies, countries, territories) |
 | [LaPoste Hexasmal](https://data.laposte.fr/data-fair/api/v1/datasets/laposte-hexasmal/raw) | HTTP / CSV | Operational reference: postal codes attached to commune labels |
 | [Admin Express COG — IGN](https://data.geopf.fr/telechargement/resource/ADMIN-EXPRESS-COG) | Catalog + GeoParquet | Administrative boundaries millésimé on the same COG (5 layers: communes, départements, municipal arrondissements, territorial collectivities, associated or delegated communes) |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) (Overpass API) | HTTP / JSON | Boundary completion for territories not covered by IGN (French Polynesia, New Caledonia, Wallis and Futuna, TAAF, Clipperton…) — geometries under the [ODbL](https://www.openstreetmap.org/copyright) licence |
@@ -32,7 +33,7 @@ runs are comparable.
 
 | Step | Name | Role |
 |---|---|---|
-| 01 | Download INSEE COG | Fetch the 7 CSV files via SPARQL + **17 quality checks** (URI unicity, date consistency, parent existence…) |
+| 01 | Download INSEE COG | Fetch the 8 CSV files via SPARQL + **17 quality checks** (URI unicity, date consistency, parent existence…) |
 | 02 | Download LaPoste | Fetch the Hexasmal file + content checks |
 | 03 | Metropolitan France correction | Propagation of the "metropolitan France" flag through the event graph |
 | 04 | Communes typology | Classification of communes by location type (rules + fuzzy matching) |
@@ -114,12 +115,13 @@ output/
     ├── departements.parquet
     ├── collectivites_outremer.parquet
     ├── districts.parquet
+    ├── circonscriptions.parquet
     ├── arrondissements_municipaux.parquet
     └── geometry_coverage.csv  # contour source of every active entity:
                                # adminexpress / osm / none
 ```
 
-The 5 GeoParquet files in `08_processing/` are the **final deliverables**:
+The 6 GeoParquet files in `08_processing/` are the **final deliverables**:
 every active row (`end_date IS NULL`) carries its geometry (WGS84), whether it
 comes from IGN or OpenStreetMap, and the trailing `geometry_source` column
 records which one (`adminexpress`, `osm`, NULL when there is no contour —
@@ -167,7 +169,7 @@ Offline mode works **per source**. Four sources are concerned:
 
 | Source | Step concerned | Files read from |
 |---|---|---|
-| `insee` | 01 — INSEE COG | `<directory>/insee/` (7 CSV files) |
+| `insee` | 01 — INSEE COG | `<directory>/insee/` (8 CSV files) |
 | `laposte` | 02 — LaPoste Hexasmal | `<directory>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<directory>/adminexpress/` (5 GeoParquet files) |
 | `overpass` | 08 — OSM completion | `<directory>/overpass/` (JSON responses) |
@@ -196,8 +198,9 @@ layout does not depend on the pipeline numbering:
 
 ```text
 raw-data/
-├── insee/                              # 7 CSV files
+├── insee/                              # 8 CSV files
 │   ├── arrondissements_municipaux.csv
+│   ├── circonscriptions.csv
 │   ├── collectivites_outremer.csv
 │   ├── communes.csv
 │   ├── departements.csv

@@ -54,7 +54,7 @@ are unaffected.
 
 | Source | Step | Files read from |
 |---|---|---|
-| `insee` | 01 — INSEE COG | `<dir>/insee/` (7 CSV) |
+| `insee` | 01 — INSEE COG | `<dir>/insee/` (8 CSV) |
 | `laposte` | 02 — LaPoste Hexasmal | `<dir>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<dir>/adminexpress/` (5 GeoParquet) |
 | `overpass` | 08 — OSM completion | `<dir>/overpass/` (`overpass_ref_insee_<prefix>.json`, `overpass_ref_name_<entity>.json`, `overpass_element_<type>_<id>.json`) |

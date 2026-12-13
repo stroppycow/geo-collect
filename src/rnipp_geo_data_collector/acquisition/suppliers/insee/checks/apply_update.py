@@ -319,6 +319,73 @@ class InseeDistrictAddOrReplace(InseeGeoAddOrReplace):
         }
 
 
+class InseeCirconscriptionAddOrReplace(InseeGeoAddOrReplace):
+    uri: str
+    insee_code: str
+    label: str
+    article_code: str
+    start_event_uri: str
+    end_event_uri: str | None = None
+    start_date: datetime.date
+    end_date: datetime.date | None = None
+
+    @model_validator(mode="after")
+    def check_uri(self):
+        check_uri(uri=self.uri)
+        return self
+
+    @model_validator(mode="after")
+    def check_insee_code(self):
+        check_insee_code(insee_code=self.insee_code)
+        return self
+
+    @model_validator(mode="after")
+    def check_article_code(self):
+        check_article_code(article_code=self.article_code)
+        return self
+
+    @model_validator(mode="after")
+    def check_date(self):
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError(f"Invalid date: {self.end_date} < {self.start_date}")
+        return self
+
+    @model_validator(mode="after")
+    def check_start_event_uri(self):
+        check_uri(uri=self.start_event_uri)
+        return self
+
+    @model_validator(mode="after")
+    def check_end_event_uri(self):
+        if self.end_event_uri is not None:
+            check_uri(uri=self.end_event_uri)
+        return self
+
+    @model_validator(mode="after")
+    def check_end_consistency(self):
+        if self.end_event_uri is not None and self.end_date is None:
+            raise ValueError("end_date must be provided if end_event_uri is provided")
+        if self.end_date is not None and self.end_event_uri is None:
+            raise ValueError("end_event_uri must be provided if end_date is provided")
+        return self
+
+    def to_dict_csv_export(self) -> dict[str, Any]:
+        return {
+            "uri": self.uri,
+            "insee_code": self.insee_code,
+            "label": self.label,
+            "article_code": self.article_code,
+            "start_event_uri": self.start_event_uri,
+            "end_event_uri": self.end_event_uri,
+            "start_date": self.start_date.isoformat(),
+            "end_date": self.end_date.isoformat()
+            if isinstance(self.end_date, datetime.date)
+            else None,
+            "start_date_count": 1,
+            "end_date_count": 1 if isinstance(self.end_date, datetime.date) else 0,
+        }
+
+
 class InseeCollectiviteOutremerAddOrReplace(InseeGeoAddOrReplace):
     uri: str
     insee_code: str

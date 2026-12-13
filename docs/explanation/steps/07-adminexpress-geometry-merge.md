@@ -4,7 +4,7 @@
     Left-joins the current IGN **Admin Express COG** contours (step 06) to
     the historized INSEE COG entities (steps 01–05) on the INSEE geographic
     code, and produces one enriched **GeoParquet** file per entity type —
-    departements, collectivites_outremer, districts,
+    departements, collectivites_outremer, districts, circonscriptions,
     arrondissements_municipaux, communes — with two trailing columns:
     `geometry` (`GEOMETRY('OGC:CRS84')`, NULL when no contour matches) and
     `geometry_source` (`adminexpress` when a contour matches, NULL
@@ -44,6 +44,7 @@ historical one.
 | `insee_departements` | `adminexpress_departements` | none (96 metropolitan + 5 DROM) |
 | `insee_collectivites_outremer` | `adminexpress_collectivites_territoriales` | COM without IGN contours: TAAF (984), Wallis-et-Futuna (986), Polynésie française (987), Nouvelle-Calédonie (988), … |
 | `insee_districts` | — (no Admin Express layer) | all (TAAF districts are not covered by Admin Express) |
+| `insee_circonscriptions` | — (no Admin Express layer) | all (the Wallis-et-Futuna territorial constituencies are not covered by Admin Express) |
 | `insee_arrondissements_municipaux` | `adminexpress_arrondissements_municipaux` | none |
 | `insee_communes` | `adminexpress_communes` | communes of Polynésie française (987) and Nouvelle-Calédonie (988), and the COM-level communes of Saint-Barthélemy (977) and Saint-Martin (978) |
 
@@ -86,16 +87,16 @@ flowchart LR
 | Match condition | `cog.end_date IS NULL AND cog.insee_code = ae.code_insee` | `_merge_entity_geometry` |
 | Geometry column | Trailing `geometry` column, native `GEOMETRY('OGC:CRS84')`, NULL when unmatched | `GeometryColumnDataType(name="geometry")` |
 | Source column | Trailing `geometry_source` VARCHAR column: `adminexpress` for a matched row, NULL otherwise (NULL together with the geometry) | `StringColumnDataType(name="geometry_source")` |
-| No Admin Express layer | When `adminexpress_registry_key` is `None` (districts), all geometries and sources are `NULL` | `_merge_entity_geometry` |
+| No Admin Express layer | When `adminexpress_registry_key` is `None` (districts, circonscriptions), all geometries and sources are `NULL` | `_merge_entity_geometry` |
 | Registry | Each output file replaces its `insee_*` registry entry, as `GeoParquetFileMetadata` with the original columns + `geometry` + `geometry_source` | `current_stored_data.replace_data` |
-| All-NULL geometry caveat | When no row has a geometry (districts), Parquet cannot carry the `GEOMETRY` logical type: the column reads back as `BLOB` and must be cast (`CAST(geometry AS GEOMETRY)`) before spatial use | Parquet writer limitation |
+| All-NULL geometry caveat | When no row has a geometry (districts, circonscriptions), Parquet cannot carry the `GEOMETRY` logical type: the column reads back as `BLOB` and must be cast (`CAST(geometry AS GEOMETRY)`) before spatial use | Parquet writer limitation |
 
 ### Inputs / Outputs / Dependencies
 
 | | Detail |
 |---|---|
-| **Inputs** | Registry entries `insee_departements`, `insee_collectivites_outremer`, `insee_districts`, `insee_arrondissements_municipaux`, `insee_communes` (CSV) and `adminexpress_departements`, `adminexpress_collectivites_territoriales`, `adminexpress_arrondissements_municipaux`, `adminexpress_communes` (GeoParquet) |
-| **Outputs** | `<work>/07_processing/{departements,collectivites_outremer,districts,arrondissements_municipaux,communes}.parquet` (GeoParquet, registered as `insee_*` keys) |
+| **Inputs** | Registry entries `insee_departements`, `insee_collectivites_outremer`, `insee_districts`, `insee_circonscriptions`, `insee_arrondissements_municipaux`, `insee_communes` (CSV) and `adminexpress_departements`, `adminexpress_collectivites_territoriales`, `adminexpress_arrondissements_municipaux`, `adminexpress_communes` (GeoParquet) |
+| **Outputs** | `<work>/07_processing/{departements,collectivites_outremer,districts,circonscriptions,arrondissements_municipaux,communes}.parquet` (GeoParquet, registered as `insee_*` keys) |
 | **Dependencies** | DuckDB + spatial extension (GeoParquet reading/writing), `InfoCurrentStoredData` |
 
 ### Detailed behaviour
@@ -138,7 +139,7 @@ poetry run geo_data_collector \
 python -c "
 import duckdb
 con = duckdb.connect(); con.load_extension('spatial')
-for entity in ['departements', 'collectivites_outremer', 'districts', 'arrondissements_municipaux', 'communes']:
+for entity in ['departements', 'collectivites_outremer', 'districts', 'circonscriptions', 'arrondissements_municipaux', 'communes']:
     r = con.execute(f\"SELECT count(*), count(geometry) FROM '/tmp/test-geo/07_processing/{entity}.parquet'\").fetchone()
     print(entity, 'rows:', r[0], 'with geometry:', r[1])
 "

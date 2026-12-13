@@ -33,6 +33,7 @@ from .checks.start_date import CheckStartDateAfterDownloadInseeCog
 from .checks.uri_unicity import CheckURIUnicityAfterDownloadInseeCog
 from .config import (
     ArrondissementsMunicipauxInseeExceptionsToIgnoreOrCorrect,
+    CirconscriptionsInseeExceptionsToIgnoreOrCorrect,
     CollectivitesDOutreMerInseeExceptionsToIgnoreOrCorrect,
     CommunesInseeExceptionsToIgnoreOrCorrect,
     DepartementsInseeExceptionsToIgnoreOrCorrect,
@@ -70,6 +71,11 @@ _DEPARTEMENT_URI_PATTERN = rf"^{_DEPARTEMENT_URI}$"
 
 _DISTRICT_URI = rf"http://id.insee.fr/geo/district/{_INSEE_GEO_UUID}"
 _DISTRICT_URI_PATTERN = rf"^{_DISTRICT_URI}$"
+
+_CIRCONSCRIPTION_URI = (
+    rf"http://id.insee.fr/geo/circonscriptionTerritoriale/{_INSEE_GEO_UUID}"
+)
+_CIRCONSCRIPTION_URI_PATTERN = rf"^{_CIRCONSCRIPTION_URI}$"
 
 _COLLECTIVITE_DOM_URI = (
     rf"http://id.insee.fr/geo/collectiviteDOutreMer/{_INSEE_GEO_UUID}"
@@ -611,6 +617,75 @@ class RequestsCOGDistrict(RequestCOG):
                 CheckPatternAfterDownloadInseeCog(
                     colname="uri",
                     pattern=_DISTRICT_URI_PATTERN,
+                ),
+                CheckURIUnicityAfterDownloadInseeCog(),
+                CheckPatternAfterDownloadInseeCog(
+                    colname="insee_code", pattern=r"^98[0-9]{3}$"
+                ),
+                CheckPatternAfterDownloadInseeCog(
+                    colname="article_code", pattern=r"^[0-8X]$"
+                ),
+                CheckPatternAfterDownloadInseeCog(
+                    colname="start_event_uri",
+                    pattern=_START_EVENT_URI_PATTERN,
+                ),
+                CheckPatternAfterDownloadInseeCog(
+                    colname="end_event_uri",
+                    pattern=_END_EVENT_URI_OPTIONAL_PATTERN,
+                ),
+                CheckEventsUnequalAfterDownloadInseeCog(),
+                CheckStartDateAfterDownloadInseeCog(),
+                CheckEndDateAfterDownloadInseeCog(),
+                CheckEndEventConsistencyAfterDownloadInseeCog(),
+                CheckDateConsistencyAfterDownloadInseeCog(),
+                CheckInseeCodeOverlapAfterDownloadInseeCog(),
+            ],
+        )
+
+
+class RequestsCOGCirconscription(RequestCOG):
+    """Class to query all territorial constituencies from the COG"""
+
+    def __init__(
+        self,
+        output_paths: OutputPathsRequestCOG,
+        acquisition_config: InseeSupplierConfig,
+        exceptions_handler_config: CirconscriptionsInseeExceptionsToIgnoreOrCorrect,
+    ):
+        super().__init__(
+            output_paths=output_paths,
+            request=Path(__file__).parent / "requests" / "circonscriptions.rq",
+            description='"Circonscriptions territoriales" data',
+            view_name="insee_circonscriptions",
+            exceptions_handler_config=exceptions_handler_config,
+            acquisition_config=acquisition_config,
+            sql_templates=TemplatesSQLRequestCOG(
+                copy=Path(__file__).parent
+                / "sql"
+                / "circonscriptions_copy.mustache.sql",
+                create_view=Path(__file__).parent
+                / "sql"
+                / "circonscriptions_import.mustache.sql",
+                update=Path(__file__).parent
+                / "sql"
+                / "circonscriptions_correct.mustache.sql",
+            ),
+            colnames=[
+                StringColumnDataType(name="uri"),
+                StringColumnDataType(name="insee_code"),
+                StringColumnDataType(name="label"),
+                StringColumnDataType(name="article_code"),
+                StringColumnDataType(name="start_event_uri"),
+                StringColumnDataType(name="end_event_uri"),
+                DateColumnDataType(name="start_date", format="%Y-%m-%d"),
+                DateColumnDataType(name="end_date", format="%Y-%m-%d"),
+                IntegerColumnDataType(name="start_date_count"),
+                IntegerColumnDataType(name="end_date_count"),
+            ],
+            extra_controls=[
+                CheckPatternAfterDownloadInseeCog(
+                    colname="uri",
+                    pattern=_CIRCONSCRIPTION_URI_PATTERN,
                 ),
                 CheckURIUnicityAfterDownloadInseeCog(),
                 CheckPatternAfterDownloadInseeCog(

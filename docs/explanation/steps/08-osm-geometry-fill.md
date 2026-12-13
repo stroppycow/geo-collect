@@ -3,14 +3,15 @@
 !!! abstract "Summary"
     Fills the contours that Admin Express COG does not cover (COM of
     Polynésie française, Nouvelle-Calédonie, Wallis-et-Futuna, the TAAF
-    districts, Clipperton…) with the OpenStreetMap **boundary relations**,
+    districts, the Wallis-et-Futuna territorial constituencies, Clipperton…)
+    with the OpenStreetMap **boundary relations**,
     queried through the **Overpass API** — only for the currently valid rows
     left with a NULL geometry by step 07. Codes without a `ref:INSEE` tag in
     OSM get a second chance through a **name fallback pass**; the entities
     OSM does not map as administrative boundaries at all (the Île des
     Faisans) are paired through a **curated element mapping**. The step
     always writes a **geometry coverage report** (`geometry_coverage.csv`).
-    Outputs five enriched GeoParquet files.
+    Outputs six enriched GeoParquet files.
 
 ## 1. Methodological level
 
@@ -19,7 +20,8 @@
 Complete the geometry coverage: after step 07, some active COG entities have
 no contour because the IGN product does not cover their territory
 (Polynésie française 987, Nouvelle-Calédonie 988, Wallis-et-Futuna 986, the
-TAAF 984 and its districts, Clipperton 989, the communes 97701/97801).
+TAAF 984 and its districts, the Wallis-et-Futuna territorial constituencies
+98611–98613, Clipperton 989, the communes 97701/97801).
 OpenStreetMap provides the missing boundaries.
 
 ### Why only the missing entities
@@ -42,6 +44,7 @@ administrative boundary at all (see the curated element mapping below).
 | COG entity | OSM source | Note |
 |---|---|---|
 | COM 984 (TAAF), districts 98411–98415 | relations `ref:INSEE` 984/984xx | district codes match the COG codes |
+| Circonscriptions 98611–98613 (Alo, Sigave, Uvea) | name fallback pass | no known OSM `admin_level` convention: no preference hint |
 | COM 986, 987, 988, 989 | relations `ref:INSEE` 986/987/988/989 | |
 | Communes 987xx (48), 988xx (33) | commune relations `ref:INSEE` | |
 | Communes 97701, 97801 | commune relations `ref:INSEE` | the island itself |
@@ -58,7 +61,8 @@ label is then matched against the returned candidates with a fuzzy
 similarity (`rapidfuzz.fuzz.ratio` on normalized names); a candidate is
 accepted above the `name_match_threshold` (0-100 scale, default 85),
 preferring the `admin_level` expected for the entity type (départements 6,
-COMs 4, districts and communes 8, arrondissements municipaux 9) so that,
+COMs 4, districts and communes 8, arrondissements municipaux 9, no
+preference for the circonscriptions) so that,
 e.g., the commune "Saint-Barthélemy" is not filled with the COM relation of
 the same name. Every decision (match or rejection) is logged for
 auditability. The fallback is anchored on the exact spellings: a relation
@@ -93,7 +97,7 @@ Whatever the outcome of the three passes, the step maintains a
 step filled the geometry, `adminexpress` when it comes from step 07, NULL
 when there is no contour (NULL together with the geometry) — and writes
 `08_processing/geometry_coverage.csv` **derived from that column**: one row
-per **currently valid** entity (`end_date IS NULL`) of the five tables, with
+per **currently valid** entity (`end_date IS NULL`) of the six tables, with
 the source of its contour — `adminexpress` (step 07), `osm` (filled by this
 step) or `none` (NULL column value, still without contour). A per-entity
 summary is logged and the entities still without geometry are listed as a
@@ -137,14 +141,14 @@ flowchart LR
 | Resilience | A failing Overpass query (e.g. 502 saturation) only affects its own prefix: logged, skipped, entities keep NULL | `merge_osm_geometry` |
 | Offline | `overpass` is a known offline source: raw JSON responses are read from `<dir>/overpass/` or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped | `merge_osm_geometry`, `main.py` |
 | Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`, read from the `geometry_source` column of the exported files; never fails the run | `write_geometry_coverage_report` |
-| Registry | The five `insee_*` entries are replaced by the 08 outputs | `current_stored_data.replace_data` |
+| Registry | The six `insee_*` entries are replaced by the 08 outputs | `current_stored_data.replace_data` |
 
 ### Inputs / Outputs / Dependencies
 
 | | Detail |
 |---|---|
 | **Inputs** | Step-07 registry entries (`insee_*`, GeoParquet), `AcquisitionConfig.overpass` |
-| **Outputs** | `<work>/08_processing/{departements,collectivites_outremer,districts,arrondissements_municipaux,communes}.parquet`, `<work>/08_processing/geometry_coverage.csv`, raw responses in `<work>/08_processing/raw/` |
+| **Outputs** | `<work>/08_processing/{departements,collectivites_outremer,districts,circonscriptions,arrondissements_municipaux,communes}.parquet`, `<work>/08_processing/geometry_coverage.csv`, raw responses in `<work>/08_processing/raw/` |
 | **Dependencies** | DuckDB + spatial extension, `requests`, `rapidfuzz`, Overpass API (or cached raw responses) |
 
 ### Detailed behaviour
@@ -219,7 +223,7 @@ poetry run geo_data_collector \
 python -c "
 import duckdb
 con = duckdb.connect(); con.load_extension('spatial')
-for entity in ['departements', 'collectivites_outremer', 'districts', 'arrondissements_municipaux', 'communes']:
+for entity in ['departements', 'collectivites_outremer', 'districts', 'circonscriptions', 'arrondissements_municipaux', 'communes']:
     r = con.execute(f\"SELECT count(*) FILTER (WHERE end_date IS NULL), count(geometry) FILTER (WHERE end_date IS NULL), count(*) FILTER (WHERE NOT ST_IsValid(geometry)) FROM '/tmp/test-osm/08_processing/{entity}.parquet'\").fetchone()
     print(entity, 'active:', r[0], 'with geometry:', r[1], 'invalid:', r[2])
 "
