@@ -39,7 +39,7 @@ runs are comparable.
 | 05 | Postal codes merge | Matching of Hexasmal labels ↔ INSEE entities (fuzzy matching) on a shared graph |
 | 06 | Download Admin Express COG | Fetch the 5 IGN GeoParquet layers (latest edition resolved dynamically from the catalog) + checks |
 | 07 | Merge geometries | LEFT JOIN of the Admin Express contours onto the COG tables via the INSEE code |
-| 08 | OSM completion | Overpass queries (relations tagged `ref:INSEE`) **only** for active rows whose geometry is still NULL after step 07; a second pass matches the remaining codes by OSM name; always writes a coverage report (`geometry_coverage.csv`) |
+| 08 | OSM completion | Overpass queries (relations tagged `ref:INSEE`) **only** for active rows whose geometry is still NULL after step 07; a second pass matches the remaining codes by OSM name; entities OSM does not map as boundaries (the Île des Faisans) are paired through a curated element mapping; always writes a coverage report (`geometry_coverage.csv`) |
 
 Quality checks **fail loudly**: known COG anomalies are not hard-coded but
 declared in an exceptions YAML file (`--exceptions-handler-config-file`),
@@ -203,7 +203,8 @@ raw-data/
 └── overpass/                           # Overpass responses (optional)
     ├── overpass_ref_insee_977.json     # one file per 3-digit INSEE prefix
     ├── overpass_ref_insee_984.json     # (977 Saint-Martin, 984 TAAF, 987 POL…)
-    └── overpass_ref_name_insee_communes.json  # name fallback pass (per entity)
+    ├── overpass_ref_name_insee_communes.json  # name fallback pass (per entity)
+    └── overpass_element_way_177945817.json    # curated element match (981)
 ```
 
 ### Example 1 — 100 % offline run (no network)
@@ -252,7 +253,7 @@ geo_data_collector \
     --working-directory ./output \
     --overwrite-working-directory \
     --offline-sources insee,laposte,adminexpress \
-    --offline-data-directory ./raw-data
+    --offline-data-directory ./data
 ```
 
 ### Example 4 — Overpass offline only
@@ -272,14 +273,16 @@ geo_data_collector \
 
 Overpass specifics: in offline mode, responses are looked up in
 `<offline-data-directory>/overpass/`, **then** in the step cache
-`<working-directory>/08_processing/raw/`. Two families of responses are
-cached: `overpass_ref_insee_<prefix>.json` (the `ref:INSEE` pass) and
-`overpass_ref_name_<entity>.json` (the name fallback pass).
-`--offline-data-directory` remains required and must exist (an empty
-directory works if you only rely on the step cache). Unlike the other
-sources, a missing response does not block the run: a warning is emitted and
-the concerned entities keep a `NULL` geometry (they stay NULL until Overpass
-returns them; they are listed in `08_processing/geometry_coverage.csv`).
+`<working-directory>/08_processing/raw/`. Three families of responses are
+cached: `overpass_ref_insee_<prefix>.json` (the `ref:INSEE` pass),
+`overpass_ref_name_<entity>.json` (the name fallback pass) and
+`overpass_element_<type>_<id>.json` (the curated element matches configured
+in `element_overrides`). `--offline-data-directory` remains required and
+must exist (an empty directory works if you only rely on the step cache).
+Unlike the other sources, a missing response does not block the run: a
+warning is emitted and the concerned entities keep a `NULL` geometry (they
+stay NULL until Overpass returns them; they are listed in
+`08_processing/geometry_coverage.csv`).
 
 ### Example 5 — build the offline directory from a previous run
 

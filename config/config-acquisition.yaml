@@ -33,3 +33,8 @@ overpass:
   read_timeout: 600
   query_timeout: 300
   name_match_threshold: 85
+  # Curated INSEE code -> OSM element mappings ("way/<id>" or "relation/<id>")
+  # for entities OSM does not map as administrative boundaries.
+  element_overrides:
+    "981": "way/177945817"  # Île des Faisans — condominium franco-espagnol,
+                            # mappé place=islet (non frontière administrative)

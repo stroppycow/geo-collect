@@ -6,7 +6,9 @@
     districts, Clipperton…) with the OpenStreetMap **boundary relations**,
     queried through the **Overpass API** — only for the currently valid rows
     left with a NULL geometry by step 07. Codes without a `ref:INSEE` tag in
-    OSM get a second chance through a **name fallback pass**, and the step
+    OSM get a second chance through a **name fallback pass**; the entities
+    OSM does not map as administrative boundaries at all (the Île des
+    Faisans) are paired through a **curated element mapping**. The step
     always writes a **geometry coverage report** (`geometry_coverage.csv`).
     Outputs five enriched GeoParquet files.
 
@@ -34,8 +36,8 @@ queries.
 The OSM boundary relations of the French overseas territories carry a
 `ref:INSEE` tag with the COG INSEE code (3 digits for the COMs, 5 digits for
 the TAAF districts and the communes) — verified for all the targeted
-entities except the Île des Faisans (981), which has no boundary relation in
-OSM at all and keeps a NULL geometry.
+entities except the Île des Faisans (981), which OSM does not map as an
+administrative boundary at all (see the curated element mapping below).
 
 | COG entity | OSM source | Note |
 |---|---|---|
@@ -43,7 +45,7 @@ OSM at all and keeps a NULL geometry.
 | COM 986, 987, 988, 989 | relations `ref:INSEE` 986/987/988/989 | |
 | Communes 987xx (48), 988xx (33) | commune relations `ref:INSEE` | |
 | Communes 97701, 97801 | commune relations `ref:INSEE` | the island itself |
-| COM 981 (Île des Faisans) | — | no OSM boundary relation; stays NULL |
+| COM 981 (Île des Faisans) | curated `element_overrides`: `way/177945817` | condominium islet mapped `place=islet`, not an administrative boundary |
 
 **Name fallback pass.** The codes for which the `ref:INSEE` pass found no
 relation get a second chance: one light Overpass query per entity type
@@ -63,13 +65,30 @@ auditability. The fallback is anchored on the exact spellings: a relation
 whose name differs from the COG label beyond case or accents is not
 returned by Overpass and does not fill the geometry.
 
+**Curated element matches.** A few entities are not mapped in OSM as
+administrative boundaries at all — the Île des Faisans (981), a Franco-
+Spanish condominium islet on the Bidassoa, is mapped as `place=islet`
+(`way/177945817`, primary name in Basque: `name=Konpantzia`,
+`name:fr=Île des Faisans`). No name- or reference-based query over boundary
+relations can find such an element, and relaxing the queries to accept
+`place=*` elements would risk false positives on homonymous places. The
+pairing is therefore **curated**: `OverpassSupplierConfig.element_overrides`
+maps the INSEE code to an explicit OSM element (`way/<id>` or
+`relation/<id>`; a malformed reference fails the run loudly). Only the
+pairing is curated — the geometry is still fetched from OSM at run time
+(`way(177945817); out body; >; out skel qt;`), assembled like the other
+passes (a closed way forms a single outer ring), cached and served offline
+exactly like the automatic responses, and logged with the element's tags
+for auditability. An override whose code is not among the entities missing
+a contour is ignored with a warning.
+
 The data comes from OpenStreetMap under the **ODbL** licence: the
 attribution "© OpenStreetMap contributors" applies to the geometries filled
 by this step.
 
 ### Coverage report
 
-Whatever the outcome of the two passes, the step writes
+Whatever the outcome of the three passes, the step writes
 `08_processing/geometry_coverage.csv`: one row per **currently valid**
 entity (`end_date IS NULL`) of the five tables, with the source of its
 contour — `adminexpress` (step 07), `osm` (filled by this step) or `none`
@@ -108,6 +127,7 @@ flowchart LR
 | Targets | Only the rows with `end_date IS NULL AND geometry IS NULL` in the step-07 outputs | `get_missing_active_codes` |
 | Query grouping | One Overpass query per 3-digit prefix of missing codes, relations selected by exact `ref:INSEE` | `build_overpass_query` |
 | Name fallback | Codes still missing after the `ref:INSEE` pass: one query per entity type by exact name variants (case/accent spellings enumerated client-side), candidate accepted above `name_match_threshold`, expected `admin_level` preferred | `build_overpass_name_query`, `_select_relation_by_name` |
+| Curated elements | `element_overrides` maps an INSEE code to an explicit OSM element (`way/<id>`/`relation/<id>`), fetched by id; malformed reference fails the run; ignored with a warning when the code is not missing a contour | `parse_element_ref`, `assemble_element_geometry` |
 | Member roles | Only `outer`/`inner`/empty way members form the contour; other roles (`admin_centre`…) are ignored | `assemble_relation_geometry` |
 | Ring assembly | Ways are chained end-to-end (reversed as needed); chains that cannot be closed are dropped with a warning; inner rings attach to the smallest containing outer ring | `_chain_way_segments`, `_rings_to_wkt` |
 | Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved | export query |
@@ -145,6 +165,12 @@ sequenceDiagram
         M->>F: cache the raw response (raw/)
         M->>M: fuzzy match per label (threshold + admin_level), assemble WKT
     end
+    opt element_overrides configured (curated pairing)
+        M->>O: POST way(<id>); out body; >; out skel qt;
+        O-->>M: element + members (JSON)
+        M->>F: cache the raw response (raw/)
+        M->>M: assemble WKT (closed way = single outer ring)
+    end
     M->>D: osm_geometries(code, geometry) + validity check
     loop each entity table
         M->>D: LEFT JOIN ON end_date IS NULL, COALESCE geometry
@@ -168,10 +194,13 @@ sequenceDiagram
   `_select_relation_for_code` / `_select_relation_by_name`.
 - Change the tolerance to invalid rings (currently dropped with a warning):
   see `assemble_relation_geometry`.
-- The Île des Faisans (981) has no OSM boundary relation: to give it a
-  geometry, add a dedicated exception-style source (manual WKT) rather than
-  loosening the matching. It shows up as `none` in
-  `geometry_coverage.csv` until then.
+- Pair another entity that OSM does not map as an administrative boundary:
+  add its INSEE code to `element_overrides` (section `overpass` of the
+  acquisition config) with the explicit OSM element
+  (`way/<id>` or `relation/<id>`). Only the pairing is curated; the
+  geometry keeps coming from OSM. A malformed reference fails the run
+  (`parse_element_ref`); an override for a code that is not missing a
+  contour is ignored with a warning.
 
 ### Test the change
 

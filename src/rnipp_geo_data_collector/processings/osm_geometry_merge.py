@@ -127,6 +127,44 @@ def build_overpass_name_query(names: list[str], query_timeout: int) -> str:
     )
 
 
+_ELEMENT_REF_RE = re.compile(r"^(way|relation)/(\d+)$")
+
+
+def parse_element_ref(element_ref: str) -> tuple[str, int]:
+    """Parse a curated OSM element reference (``way/177945817`` or
+    ``relation/123``) into its element type and numeric id.
+
+    Raises a ``ValueError`` on malformed references and on element types
+    that cannot carry an area geometry (nodes): a curated mapping is a
+    configuration decision, so a malformed one must fail loudly instead of
+    being silently skipped.
+    """
+    match = _ELEMENT_REF_RE.match(element_ref.strip())
+    if match is None:
+        raise ValueError(
+            f"Invalid OSM element reference {element_ref!r} in "
+            "'overpass.element_overrides': expected 'way/<id>' or "
+            "'relation/<id>'"
+        )
+    return match.group(1), int(match.group(2))
+
+
+def build_overpass_element_query(
+    element_type: str,
+    element_id: int,
+    query_timeout: int,
+) -> str:
+    """Build a minimal Overpass QL query fetching a single OSM element by id
+    (curated element matches): the element itself and its geometry members
+    (the ``>`` recursion fetches the member ways/nodes of a relation, the
+    nodes of a way)."""
+    return (
+        f"[out:json][timeout:{query_timeout}];"
+        f"{element_type}({element_id});"
+        "out body; >; out skel qt;"
+    )
+
+
 def run_overpass_query(
     session: requests.Session,
     overpass_config: OverpassSupplierConfig,
@@ -314,6 +352,54 @@ def assemble_relation_geometry(
         )
     closed_inner = [ring for ring in inner_rings if ring[0] == ring[-1]]
     return _rings_to_wkt(closed_outer, closed_inner)
+
+
+def assemble_element_geometry(
+    parsed: dict,
+    element_type: str,
+    element_id: int,
+) -> str | None:
+    """Assemble the WKT geometry of a curated OSM element fetched by id.
+
+    For a way, the element must be a closed way (an area): its nodes form a
+    single outer ring. For a relation, the members are assembled exactly as
+    in the automatic passes. Returns None (with a warning) when no usable
+    geometry can be built from the response.
+    """
+    nodes, ways, relations = _extract_elements(parsed)
+    if element_type == "way":
+        way_nodes = ways.get(element_id)
+        if way_nodes is None:
+            logger.warning(
+                f"Curated element way/{element_id} is missing from the "
+                "Overpass response"
+            )
+            return None
+        if way_nodes[0] != way_nodes[-1]:
+            logger.warning(
+                f"Curated element way/{element_id} is not a closed way; it "
+                "cannot form an area"
+            )
+            return None
+        coords: list[tuple[float, float]] = []
+        for node_id in way_nodes:
+            coord = nodes.get(node_id)
+            if coord is None:
+                logger.warning(
+                    f"Curated element way/{element_id}: missing node "
+                    f"{node_id} coordinates in the Overpass response"
+                )
+                return None
+            coords.append(coord)
+        return _rings_to_wkt([coords], [])
+    relation = relations.get(element_id)
+    if relation is None:
+        logger.warning(
+            f"Curated element relation/{element_id} is missing from the "
+            "Overpass response"
+        )
+        return None
+    return assemble_relation_geometry(relation=relation, nodes=nodes, ways=ways)
 
 
 def get_missing_active_codes(
@@ -508,6 +594,68 @@ def _load_or_query_name_response(
     return parsed
 
 
+def _load_or_query_element_response(
+    session: requests.Session,
+    overpass_config: OverpassSupplierConfig,
+    element_type: str,
+    element_id: int,
+    raw_dir: Path,
+    offline: bool,
+    offline_raw_dir: Path | None,
+) -> dict | None:
+    """Load the cached Overpass response of a curated element, or query
+    Overpass when neither the offline directory nor the step cache has one
+    and the run is not offline.
+
+    Returns the parsed response, or None when no response is available (in
+    offline mode without cache): the curated match is then skipped and the
+    concerned entity keeps its NULL geometry.
+    """
+    cache_name = f"overpass_element_{element_type}_{element_id}.json"
+    offline_raw_path = (
+        offline_raw_dir / cache_name if offline_raw_dir is not None else None
+    )
+    if offline_raw_path is not None and offline_raw_path.is_file():
+        logger.info(
+            f"Offline mode: using the provided raw Overpass response "
+            f"{offline_raw_path} for the curated element "
+            f"{element_type}/{element_id}"
+        )
+        return json.loads(offline_raw_path.read_text(encoding="utf-8"))
+    raw_path = raw_dir / cache_name
+    if raw_path.is_file():
+        logger.info(
+            f"Using the cached Overpass response {raw_path} for the curated "
+            f"element {element_type}/{element_id}"
+        )
+        return json.loads(raw_path.read_text(encoding="utf-8"))
+    if offline:
+        logger.warning(
+            f"Offline mode and no cached Overpass response for the curated "
+            f"element {element_type}/{element_id}: the concerned entity keeps "
+            "a NULL geometry"
+        )
+        return None
+    query = build_overpass_element_query(
+        element_type, element_id, overpass_config.query_timeout
+    )
+    logger.info(
+        f"Querying Overpass for the curated element {element_type}/{element_id}"
+    )
+    try:
+        parsed = run_overpass_query(
+            session=session, overpass_config=overpass_config, query=query
+        )
+    except (RuntimeError, TimeoutError) as e:
+        logger.error(
+            f"Failed to query Overpass for the curated element "
+            f"{element_type}/{element_id}: {e}"
+        )
+        return None
+    raw_path.write_text(json.dumps(parsed), encoding="utf-8")
+    return parsed
+
+
 def write_geometry_coverage_report(
     duckdb_connection: duckdb.DuckDBPyConnection,
     output_dir: Path,
@@ -621,10 +769,15 @@ def merge_osm_geometry(
     administrative boundary relations whose name matches one of the
     spellings of the missing labels (case and accent variants are enumerated
     client-side, the Overpass regex engine rejecting the ``(?i)`` flag), and
-    best candidate above ``OverpassSupplierConfig.name_match_threshold`` —
-    preferring the ``admin_level`` expected for the entity type — fills the
-    geometry. The rows that OSM cannot provide stay NULL — the step is still
-    a LEFT JOIN enrichment.
+    the best candidate above ``OverpassSupplierConfig.name_match_threshold``
+    — preferring the ``admin_level`` expected for the entity type — fills the
+    geometry. A few entities are not mapped in OSM as administrative
+    boundaries at all (e.g. the Île des Faisans, a condominium islet mapped
+    as ``place=islet``): ``OverpassSupplierConfig.element_overrides`` maps
+    their INSEE code to an explicit OSM element (``way/<id>`` or
+    ``relation/<id>``), fetched by id — only the pairing is curated, the
+    geometry still comes from OSM. The rows that OSM cannot provide stay
+    NULL — the step is still a LEFT JOIN enrichment.
 
     In offline mode, no network call is made: the raw responses cached in
     ``<output_dir>/raw`` (by a previous run of this step) or in the offline
@@ -645,9 +798,10 @@ def merge_osm_geometry(
             (``08_processing``).
         offline: When True, only the cached raw responses are used.
         offline_raw_dir: Optional directory of pre-downloaded Overpass raw
-            responses (``overpass_ref_insee_<prefix>.json`` and
-            ``overpass_ref_name_<entity>.json`` files), used before the local
-            run cache in offline mode.
+            responses (``overpass_ref_insee_<prefix>.json``,
+            ``overpass_ref_name_<entity>.json`` and
+            ``overpass_element_<type>_<id>.json`` files), used before the
+            local run cache in offline mode.
     """
     logger.info(
         "Filling the missing Admin Express COG geometries with OpenStreetMap "
@@ -829,6 +983,64 @@ def merge_osm_geometry(
                 )
                 continue
             geometries_by_code[code] = wkt
+
+    # 2c. Curated element matches: a few entities are not mapped in OSM as
+    #     administrative boundaries at all (e.g. the Île des Faisans, a
+    #     condominium islet mapped as place=islet). element_overrides maps
+    #     their INSEE code to an explicit OSM element, fetched by id; only
+    #     the pairing is curated, the geometry still comes from OSM.
+    for code, element_ref in sorted(overpass_config.element_overrides.items()):
+        # parse_element_ref raises on a malformed reference: a curation typo
+        # must fail the run loudly, even for an entry that would be skipped.
+        element_type, element_id = parse_element_ref(element_ref)
+        if code in geometries_by_code:
+            logger.info(
+                f"Curated override for {code} ignored: the code was already "
+                "matched by the automatic passes"
+            )
+            continue
+        if code not in all_missing_codes:
+            logger.warning(
+                f"Curated override for {code} ignored: the code is not among "
+                "the active entities without geometry (unknown code, or the "
+                "entity does not lack a contour)"
+            )
+            continue
+        parsed = _load_or_query_element_response(
+            session=session,
+            overpass_config=overpass_config,
+            element_type=element_type,
+            element_id=element_id,
+            raw_dir=raw_dir,
+            offline=offline,
+            offline_raw_dir=offline_raw_dir,
+        )
+        if parsed is None:
+            continue
+        wkt = assemble_element_geometry(parsed, element_type, element_id)
+        if wkt is None:
+            continue
+        element = next(
+            (
+                candidate
+                for candidate in parsed.get("elements", [])
+                if candidate.get("type") == element_type
+                and candidate.get("id") == element_id
+            ),
+            None,
+        )
+        tags = element.get("tags", {}) if element else {}
+        tag_summary = ", ".join(
+            f"{key}={tags[key]}"
+            for key in ("place", "name", "name:fr", "admin_level")
+            if isinstance(tags.get(key), str)
+        )
+        geometries_by_code[code] = wkt
+        logger.info(
+            f"Curated element match: {code} -> {element_type}/{element_id}"
+            + (f" ({tag_summary})" if tag_summary else "")
+            + " filled the geometry"
+        )
 
     # 3. Fill the NULL geometries of the active rows and export.
     final_paths: dict[str, Path] = {}

@@ -56,7 +56,7 @@ are unaffected.
 | `insee` | 01 — INSEE COG | `<dir>/insee/` (7 CSV) |
 | `laposte` | 02 — LaPoste Hexasmal | `<dir>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<dir>/adminexpress/` (5 GeoParquet) |
-| `overpass` | 08 — OSM completion | `<dir>/overpass/` (`overpass_ref_insee_<prefix>.json`, `overpass_ref_name_<entity>.json`) |
+| `overpass` | 08 — OSM completion | `<dir>/overpass/` (`overpass_ref_insee_<prefix>.json`, `overpass_ref_name_<entity>.json`, `overpass_element_<type>_<id>.json`) |
 
 The sub-directories are named after the sources — not after the processing
 order — so the layout does not depend on the runtime step numbering:
@@ -66,7 +66,8 @@ order — so the layout does not depend on the runtime step numbering:
 ├── insee/         # communes.csv, departements.csv, ... (7 files)
 ├── laposte/       # laposte_hexasmal.csv
 ├── adminexpress/  # commune.parquet, departement.parquet, ... (5 files)
-└── overpass/      # overpass_ref_insee_<prefix>.json, overpass_ref_name_<entity>.json
+└── overpass/      # overpass_ref_insee_<prefix>.json, overpass_ref_name_<entity>.json,
+                   # overpass_element_<type>_<id>.json
 ```
 
 To build such a directory from a previous run, copy or link the `raw/`

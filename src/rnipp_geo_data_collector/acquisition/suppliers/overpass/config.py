@@ -24,3 +24,9 @@ class OverpassSupplierConfig(BaseModel):
     # fallback candidate relation is accepted to fill a missing contour
     # (second pass for the codes whose ref:INSEE tag was not found).
     name_match_threshold: float = 85.0
+    # Curated INSEE code -> OSM element mapping ("way/<id>" or
+    # "relation/<id>") for the entities OSM does not map as administrative
+    # boundaries (e.g. the Île des Faisans, a condominium islet mapped as
+    # place=islet). Only the pairing is curated: the geometry is still
+    # fetched from OSM at run time, like the automatic passes.
+    element_overrides: dict[str, str] = {}
