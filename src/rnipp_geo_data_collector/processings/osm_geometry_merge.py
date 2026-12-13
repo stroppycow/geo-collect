@@ -660,15 +660,16 @@ def write_geometry_coverage_report(
     duckdb_connection: duckdb.DuckDBPyConnection,
     output_dir: Path,
     final_paths: dict[str, Path],
-    filled_codes: set[str],
 ) -> None:
     """Write the geometry coverage report of the step-08 outputs.
 
     For every currently valid row (``end_date IS NULL``) of the five entity
-    tables, the source of its contour is recorded: ``osm`` when the geometry
-    was filled by this step (``ref:INSEE`` pass or name fallback),
-    ``adminexpress`` when it comes from step 07, ``none`` when the entity
-    still has no contour. The report is written to
+    tables, the source of its contour is recorded — read from the
+    ``geometry_source`` column of the exported files (the single source of
+    truth): ``osm`` when the geometry was filled by this step (``ref:INSEE``
+    pass, name fallback or curated element match), ``adminexpress`` when it
+    comes from step 07, ``none`` (NULL column value) when the entity still
+    has no contour. The report is written to
     ``<output_dir>/geometry_coverage.csv`` and a summary is logged; a missing
     contour never fails the run.
 
@@ -678,7 +679,6 @@ def write_geometry_coverage_report(
         output_dir: Directory of the step outputs (``08_processing``).
         final_paths: Registry key → path of the exported GeoParquet file of
             each entity table.
-        filled_codes: INSEE codes whose geometry was filled by this step.
     """
     report_path = output_dir / "geometry_coverage.csv"
     rows: list[dict[str, str]] = []
@@ -688,20 +688,16 @@ def write_geometry_coverage_report(
         entity = registry_key.removeprefix("insee_")
         query_rows = duckdb_connection.execute(
             f"""
-            SELECT insee_code, label, start_date, geometry IS NOT NULL
+            SELECT insee_code, label, start_date, geometry_source
             FROM read_parquet('{parquet_path.resolve()!s}')
             WHERE end_date IS NULL
             ORDER BY insee_code
             """
         ).fetchall()
         counts = {"adminexpress": 0, "osm": 0, "none": 0}
-        for insee_code, label, start_date, has_geometry in query_rows:
-            if insee_code in filled_codes:
-                source = "osm"
-            elif has_geometry:
-                source = "adminexpress"
-            else:
-                source = "none"
+        for insee_code, label, start_date, geometry_source in query_rows:
+            source = geometry_source if geometry_source is not None else "none"
+            if source == "none":
                 missing.append(f"{entity} {insee_code} ({label})")
             counts[source] += 1
             rows.append(
@@ -787,10 +783,13 @@ def merge_osm_geometry(
     network call is made and a missing response leaves the concerned
     entities with a NULL geometry.
 
-    Whatever the outcome, the step writes a geometry coverage report
-    (``<output_dir>/geometry_coverage.csv``): for every currently valid row,
-    the source of its contour (``adminexpress``, ``osm`` or ``none``). A
-    missing contour never fails the run.
+    Whatever the outcome, the step maintains a ``geometry_source`` column on
+    every exported row (``osm`` when this step filled the geometry,
+    ``adminexpress`` when it comes from step 07, NULL when there is no
+    contour) and writes a geometry coverage report
+    (``<output_dir>/geometry_coverage.csv``) derived from it: for every
+    currently valid row, the source of its contour (``adminexpress``, ``osm``
+    or ``none``). A missing contour never fails the run.
 
     Args:
         duckdb_connection: Active DuckDB connection with the spatial
@@ -1082,7 +1081,11 @@ def merge_osm_geometry(
             f"""
             COPY (
                 SELECT t.* REPLACE (
-                    COALESCE(o.geometry, CAST(t.geometry AS GEOMETRY)) AS geometry
+                    COALESCE(o.geometry, CAST(t.geometry AS GEOMETRY)) AS geometry,
+                    CASE
+                        WHEN o.geometry IS NOT NULL THEN 'osm'
+                        ELSE t.geometry_source
+                    END AS geometry_source
                 )
                 FROM read_parquet('{metadata.path.resolve()!s}') t
                 LEFT JOIN osm_geometries o
@@ -1113,12 +1116,12 @@ def merge_osm_geometry(
             ),
         )
 
-    # 4. Coverage report: source of the contour of every active entity.
+    # 4. Coverage report: source of the contour of every active entity, read
+    # from the geometry_source column written by the export above.
     write_geometry_coverage_report(
         duckdb_connection=duckdb_connection,
         output_dir=output_dir,
         final_paths=final_paths,
-        filled_codes=set(geometries_by_code),
     )
 
     still_missing = sum(

@@ -5,8 +5,10 @@
     the historized INSEE COG entities (steps 01–05) on the INSEE geographic
     code, and produces one enriched **GeoParquet** file per entity type —
     departements, collectivites_outremer, districts,
-    arrondissements_municipaux, communes — with a trailing `geometry` column
-    (`GEOMETRY('OGC:CRS84')`, NULL when no contour matches).
+    arrondissements_municipaux, communes — with two trailing columns:
+    `geometry` (`GEOMETRY('OGC:CRS84')`, NULL when no contour matches) and
+    `geometry_source` (`adminexpress` when a contour matches, NULL
+    otherwise).
 
 ## 1. Methodological level
 
@@ -47,7 +49,10 @@ historical one.
 
 The geometry is stored as a **native `GEOMETRY('OGC:CRS84')` column** in the
 GeoParquet output (DuckDB writes the GeoParquet `geo` metadata); NULL value
-= no matching contour.
+= no matching contour. A trailing `geometry_source` VARCHAR column records
+the provenance of each contour (`adminexpress` for a matched row, NULL when
+the row has no geometry — the two columns are NULL together), so that
+downstream steps and the coverage report never have to guess it.
 
 ### Position in the process
 
@@ -80,8 +85,9 @@ flowchart LR
 | Row preservation | Every COG row (historical or current) is written to the output | LEFT JOIN on the COG side |
 | Match condition | `cog.end_date IS NULL AND cog.insee_code = ae.code_insee` | `_merge_entity_geometry` |
 | Geometry column | Trailing `geometry` column, native `GEOMETRY('OGC:CRS84')`, NULL when unmatched | `GeometryColumnDataType(name="geometry")` |
-| No Admin Express layer | When `adminexpress_registry_key` is `None` (districts), all geometries are `NULL` | `_merge_entity_geometry` |
-| Registry | Each output file replaces its `insee_*` registry entry, as `GeoParquetFileMetadata` with the original columns + `geometry` | `current_stored_data.replace_data` |
+| Source column | Trailing `geometry_source` VARCHAR column: `adminexpress` for a matched row, NULL otherwise (NULL together with the geometry) | `StringColumnDataType(name="geometry_source")` |
+| No Admin Express layer | When `adminexpress_registry_key` is `None` (districts), all geometries and sources are `NULL` | `_merge_entity_geometry` |
+| Registry | Each output file replaces its `insee_*` registry entry, as `GeoParquetFileMetadata` with the original columns + `geometry` + `geometry_source` | `current_stored_data.replace_data` |
 | All-NULL geometry caveat | When no row has a geometry (districts), Parquet cannot carry the `GEOMETRY` logical type: the column reads back as `BLOB` and must be cast (`CAST(geometry AS GEOMETRY)`) before spatial use | Parquet writer limitation |
 
 ### Inputs / Outputs / Dependencies
@@ -103,9 +109,9 @@ sequenceDiagram
         M->>D: import COG CSV (typed view)
         M->>D: import Admin Express layer (code_insee, geometrie)
         M->>D: LEFT JOIN ON end_date IS NULL AND insee_code = code_insee
-        M->>F: COPY (…, geometrie AS geometry) TO 07_processing/<entity>.parquet
+        M->>F: COPY (…, geometrie AS geometry, CASE … AS geometry_source) TO 07_processing/<entity>.parquet
         M->>M: log matched / unmatched counts
-        M->>F: replace insee_* registry entry (GeoParquet, + geometry column)
+        M->>F: replace insee_* registry entry (GeoParquet, + geometry, geometry_source columns)
     end
 ```
 

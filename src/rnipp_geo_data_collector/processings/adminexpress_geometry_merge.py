@@ -10,6 +10,7 @@ from ..metadata import (
     GeometryColumnDataType,
     GeoParquetFileMetadata,
     InfoCurrentStoredData,
+    StringColumnDataType,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,9 @@ def _merge_entity_geometry(
     Every row of the COG table (historical or current) is kept; only the
     currently valid rows (``end_date IS NULL``) are matched on the INSEE
     geographic code, so that a matched row gets the current contour of its
-    code and every other row gets a NULL geometry.
+    code and every other row gets a NULL geometry. The trailing
+    ``geometry_source`` column records the provenance of each contour:
+    ``adminexpress`` for a matched row, NULL when the row has no geometry.
     """
     cog_metadata = current_stored_data.get_data(key=spec.registry_key)
     if not isinstance(cog_metadata, GeoCSVFileMetadata):
@@ -78,8 +81,11 @@ def _merge_entity_geometry(
             f"The metadata for the {spec.entity} table is not a GeoCSVFileMetadata"
         )
 
+    geometry_column = GeometryColumnDataType(name="geometry")
+    source_column = StringColumnDataType(name="geometry_source")
     output_colnames = list(cog_metadata.colnames) + [
-        GeometryColumnDataType(name="geometry")
+        geometry_column,
+        source_column,
     ]
 
     cog_view_name = f"cog_{spec.entity}"
@@ -96,7 +102,8 @@ def _merge_entity_geometry(
         select_query = f"""
             SELECT
                 {", ".join(c.name for c in cog_metadata.colnames)},
-                CAST(NULL AS {output_colnames[-1].duckdb_type}) AS geometry
+                CAST(NULL AS {geometry_column.duckdb_type}) AS geometry,
+                CAST(NULL AS {source_column.duckdb_type}) AS geometry_source
             FROM {cog_view_name}
             ORDER BY insee_code, start_date
         """
@@ -123,7 +130,9 @@ def _merge_entity_geometry(
         select_query = f"""
             SELECT
                 {", ".join(f"c.{c.name}" for c in cog_metadata.colnames)},
-                ae.geometrie AS geometry
+                ae.geometrie AS geometry,
+                CASE WHEN ae.geometrie IS NOT NULL THEN 'adminexpress' END
+                    AS geometry_source
             FROM {cog_view_name} c
             LEFT JOIN {adminexpress_view_name} ae
                 ON c.end_date IS NULL AND c.insee_code = ae.code_insee
@@ -175,8 +184,10 @@ def merge_adminexpress_geometry(
 
     For each entity type (departements, collectivites_outremer, districts,
     arrondissements_municipaux, communes), a new GeoParquet file is produced
-    with all the COG columns plus a trailing ``geometry`` column (native
-    ``GEOMETRY('OGC:CRS84')``, NULL for the rows with no matching contour).
+    with all the COG columns plus two trailing columns: ``geometry`` (native
+    ``GEOMETRY('OGC:CRS84')``, NULL for the rows with no matching contour)
+    and ``geometry_source`` (``adminexpress`` for a matched row, NULL when
+    the row has no contour — the two columns are NULL together).
     Every COG row — historical or currently valid — is preserved: the join
     only associates a geometry to the rows with ``end_date IS NULL`` whose
     INSEE code exists in the corresponding Admin Express layer. The registry

@@ -107,7 +107,8 @@ output/
 │                      #   enriched with: postal_codes, postal_codes_count,
 │                      #   cluster_id, cluster_size
 ├── 06_processing/     # Admin Express COG: raw/, cleaned/ (GeoParquet)
-├── 07_processing/     # GeoParquet with a geometry column (IGN contours)
+├── 07_processing/     # GeoParquet with geometry + geometry_source columns
+│                      #   (IGN contours, source per row)
 └── 08_processing/     # Final GeoParquet files, completed by OpenStreetMap
     ├── communes.parquet
     ├── departements.parquet
@@ -120,11 +121,13 @@ output/
 
 The 5 GeoParquet files in `08_processing/` are the **final deliverables**:
 every active row (`end_date IS NULL`) carries its geometry (WGS84), whether it
-comes from IGN or OpenStreetMap. Historical versions are kept without
+comes from IGN or OpenStreetMap, and the trailing `geometry_source` column
+records which one (`adminexpress`, `osm`, NULL when there is no contour —
+the two columns are NULL together). Historical versions are kept without
 geometry (IGN only provides contours for the current state). The
 `geometry_coverage.csv` report tracks the coverage: one row per active entity
 with the source of its contour (`adminexpress`, `osm` or `none` — entities
-still without a contour).
+still without a contour), read from that same column.
 
 Open for instance `01_processing/cleaned/communes.csv`: each row is a dated
 entity (URI, label, start/end dates, links to the parent).

@@ -88,14 +88,17 @@ by this step.
 
 ### Coverage report
 
-Whatever the outcome of the three passes, the step writes
-`08_processing/geometry_coverage.csv`: one row per **currently valid**
-entity (`end_date IS NULL`) of the five tables, with the source of its
-contour — `adminexpress` (step 07), `osm` (filled by this step) or `none`
-(still without contour). A per-entity summary is logged and the entities
-still without geometry are listed as a warning. A missing contour never
-fails the run: the report is the instrument that tracks the coverage over
-time.
+Whatever the outcome of the three passes, the step maintains a
+`geometry_source` VARCHAR column on every exported row — `osm` when this
+step filled the geometry, `adminexpress` when it comes from step 07, NULL
+when there is no contour (NULL together with the geometry) — and writes
+`08_processing/geometry_coverage.csv` **derived from that column**: one row
+per **currently valid** entity (`end_date IS NULL`) of the five tables, with
+the source of its contour — `adminexpress` (step 07), `osm` (filled by this
+step) or `none` (NULL column value, still without contour). A per-entity
+summary is logged and the entities still without geometry are listed as a
+warning. A missing contour never fails the run: the report is the instrument
+that tracks the coverage over time.
 
 ### Position in the process
 
@@ -130,10 +133,10 @@ flowchart LR
 | Curated elements | `element_overrides` maps an INSEE code to an explicit OSM element (`way/<id>`/`relation/<id>`), fetched by id; malformed reference fails the run; ignored with a warning when the code is not missing a contour | `parse_element_ref`, `assemble_element_geometry` |
 | Member roles | Only `outer`/`inner`/empty way members form the contour; other roles (`admin_centre`…) are ignored | `assemble_relation_geometry` |
 | Ring assembly | Ways are chained end-to-end (reversed as needed); chains that cannot be closed are dropped with a warning; inner rings attach to the smallest containing outer ring | `_chain_way_segments`, `_rings_to_wkt` |
-| Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved | export query |
+| Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved; `geometry_source` is set to `osm` on the filled rows (the step-07 value is kept otherwise) | export query |
 | Resilience | A failing Overpass query (e.g. 502 saturation) only affects its own prefix: logged, skipped, entities keep NULL | `merge_osm_geometry` |
 | Offline | `overpass` is a known offline source: raw JSON responses are read from `<dir>/overpass/` or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped | `merge_osm_geometry`, `main.py` |
-| Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`; never fails the run | `write_geometry_coverage_report` |
+| Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`, read from the `geometry_source` column of the exported files; never fails the run | `write_geometry_coverage_report` |
 | Registry | The five `insee_*` entries are replaced by the 08 outputs | `current_stored_data.replace_data` |
 
 ### Inputs / Outputs / Dependencies
@@ -173,11 +176,11 @@ sequenceDiagram
     end
     M->>D: osm_geometries(code, geometry) + validity check
     loop each entity table
-        M->>D: LEFT JOIN ON end_date IS NULL, COALESCE geometry
+        M->>D: LEFT JOIN ON end_date IS NULL, COALESCE geometry, geometry_source
         M->>F: COPY TO 08_processing/<entity>.parquet
         M->>F: replace insee_* registry entry
     end
-    M->>F: write geometry_coverage.csv (source per active entity) + log summary
+    M->>F: write geometry_coverage.csv (read from geometry_source, per active entity) + log summary
 ```
 
 ## 3. Technical level
