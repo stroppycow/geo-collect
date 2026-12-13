@@ -180,7 +180,7 @@ class InseeExceptionsToIgnoreOrCorrect(BaseModel):
 
 
 class InseeSupplierConfig(BaseModel):
-    endpoint_url: str = "http://rdf.insee.fr/sparql"
+    endpoint_url: str = "https://rdf.insee.fr/sparql"
     backoff_factor: float = 0.5
     max_retries: int = 5
     connect_timeout: float = 3

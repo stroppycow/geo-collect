@@ -9,7 +9,7 @@ values built into the code are used). Format:
 
 ```yaml title="config/config-acquisition.yaml"
 insee:
-  endpoint_url: "http://rdf.insee.fr/sparql"   # COG SPARQL endpoint
+  endpoint_url: "https://rdf.insee.fr/sparql"   # COG SPARQL endpoint
   backoff_factor: 0.5   # wait multiplier between two attempts
   max_retries: 5        # attempts before failure
   connect_timeout: 20   # connection timeout (s)

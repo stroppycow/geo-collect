@@ -1,5 +1,5 @@
 insee:
-  endpoint_url: "http://rdf.insee.fr/sparql"
+  endpoint_url: "https://rdf.insee.fr/sparql"
   backoff_factor: 0.5
   max_retries: 5
   connect_timeout: 20
