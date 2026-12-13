@@ -39,6 +39,16 @@ def cmd_collect_geo_data(
         "'insee,laposte'. The other sources are downloaded as usual. "
         "Mutually exclusive with --offline",
     ),
+    overpass_cache_first: bool = typer.Option(
+        False,
+        "--overpass-cache-first/--no-overpass-cache-first",
+        help="Overpass-only mixed mode: the step 08 responses are read from "
+        "<--offline-data-directory>/overpass/ when present (then from the step "
+        "cache) and queried online when missing. Requires "
+        "--offline-data-directory. With --offline, the other sources stay "
+        "strictly offline; cannot be combined with 'overpass' listed in "
+        "--offline-sources",
+    ),
     threads: int = typer.Option(1, help="Number of threads to use"),
     duckdb_extension_directory: str | None = typer.Option(
         None, help="Directory for DuckDB extensions"
@@ -68,6 +78,7 @@ def cmd_collect_geo_data(
         offline=offline,
         offline_data_directory=offline_data_directory,
         offline_sources=offline_sources,
+        overpass_cache_first=overpass_cache_first,
         threads=threads,
         duckdb_extension_directory=duckdb_extension_directory,
         duckdb_memory_limit=duckdb_memory_limit,

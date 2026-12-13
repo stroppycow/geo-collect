@@ -21,6 +21,7 @@ geo_data_collector [OPTIONS]
 | `--offline / --no-offline` | `False` | Do not download anything: all acquisition sources (insee, laposte, adminexpress, overpass) read the raw files provided in `--offline-data-directory`. |
 | `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/`). Required with `--offline` or `--offline-sources`; rejected without them. |
 | `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
+| `--overpass-cache-first / --no-overpass-cache-first` | `False` | Overpass-only mixed mode: the step 08 responses are read from `<--offline-data-directory>/overpass/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `overpass` listed in `--offline-sources`. |
 | `--threads INT` | `1` | DuckDB threads. |
 | `--duckdb-extension-directory PATH` | `None` | DuckDB extensions directory. |
 | `--duckdb-memory-limit TEXT` | `10GB` | DuckDB memory limit. |
@@ -114,6 +115,27 @@ message naming the file and the directory; the download is never attempted
 as a fallback for that source. The `overpass` source is the exception: a
 missing cached Overpass response only logs a warning — the concerned entities
 keep a NULL geometry (they are listed in `08_processing/geometry_coverage.csv`).
+
+### Overpass cache-first (mixed mode)
+
+`--overpass-cache-first` relaxes the guarantee for Overpass only: every
+response is looked up in `<dir>/overpass/`, **then** in the step cache
+`<working-directory>/08_processing/raw/`, and finally **queried online** when
+missing (the fresh response is cached back into the step cache):
+
+```bash
+# Partial Overpass snapshot, gaps filled online, other sources offline:
+geo_data_collector ... --offline --overpass-cache-first \
+    --offline-data-directory ./raw-data
+```
+
+It requires `--offline-data-directory`, and cannot be combined with
+`overpass` listed in `--offline-sources` (a source cannot be strictly
+offline and cache-first at the same time). With `--offline`, the other
+sources stay strictly offline; without `--offline`, only Overpass is
+cache-first and everything else is downloaded as usual. A query that fails
+online (endpoint saturated, timeout) only logs an error — the concerned
+entities keep a NULL geometry and the run completes.
 
 ## Generated code documentation
 

@@ -37,11 +37,18 @@ def _close_duckdb_connection(duckdb_connection: duckdb.DuckDBPyConnection) -> No
 _KNOWN_OFFLINE_SOURCES = ("insee", "laposte", "adminexpress", "overpass")
 
 
-def _parse_offline_sources(offline: bool, offline_sources: str | None) -> set[str]:
+def _parse_offline_sources(
+    offline: bool,
+    offline_sources: str | None,
+    overpass_cache_first: bool = False,
+) -> set[str]:
     """Resolve which acquisition sources are read offline.
 
     `--offline` means all sources; `--offline-sources` selects a
     comma-separated subset of them (e.g. "adminexpress" or "insee,laposte").
+    `overpass_cache_first` only relaxes the step-08 wiring (the source stays
+    declared offline so that --offline-data-directory is honored) and
+    contradicts an explicit 'overpass' entry in --offline-sources.
     """
     if offline and offline_sources is not None:
         raise ValueError("--offline and --offline-sources are mutually exclusive")
@@ -56,6 +63,12 @@ def _parse_offline_sources(offline: bool, offline_sources: str | None) -> set[st
             f"Unknown sources in --offline-sources: {sorted(unknown)}. "
             f"Expected a comma-separated subset of: {', '.join(_KNOWN_OFFLINE_SOURCES)}"
         )
+    if overpass_cache_first and "overpass" in sources:
+        raise ValueError(
+            "--overpass-cache-first contradicts 'overpass' in --offline-sources: "
+            "the source cannot be declared strictly offline and cache-first at "
+            "the same time; remove one of the two"
+        )
     return sources
 
 
@@ -67,6 +80,7 @@ def collect_geo_data(
     offline: bool = False,
     offline_data_directory: None | str | Path = None,
     offline_sources: str | None = None,
+    overpass_cache_first: bool = False,
     threads: int = 1,
     duckdb_extension_directory: str | None = None,
     duckdb_memory_limit: str = "10GB",
@@ -81,7 +95,9 @@ def collect_geo_data(
 
     # Set up offline mode (per source: raw files are provided instead of downloaded)
     active_offline_sources = _parse_offline_sources(
-        offline=offline, offline_sources=offline_sources
+        offline=offline,
+        offline_sources=offline_sources,
+        overpass_cache_first=overpass_cache_first,
     )
     offline_data_directory_path: Path | None = None
     if active_offline_sources and offline_data_directory is None:
@@ -89,9 +105,20 @@ def collect_geo_data(
             "Offline mode (--offline or --offline-sources) requires "
             "--offline-data-directory with the pre-downloaded raw files"
         )
-    if offline_data_directory is not None and not active_offline_sources:
+    if overpass_cache_first and offline_data_directory is None:
         raise ValueError(
-            "--offline-data-directory requires --offline or --offline-sources"
+            "--overpass-cache-first requires --offline-data-directory: the "
+            "cache-first mode reads the Overpass responses from "
+            "<dir>/overpass/ and falls back to the network for the missing ones"
+        )
+    if (
+        offline_data_directory is not None
+        and not active_offline_sources
+        and not overpass_cache_first
+    ):
+        raise ValueError(
+            "--offline-data-directory requires --offline, --offline-sources or "
+            "--overpass-cache-first"
         )
     if offline_data_directory is not None:
         if isinstance(offline_data_directory, str):
@@ -103,13 +130,28 @@ def collect_geo_data(
                 f"Offline data directory {offline_data_directory_path} does not exist"
             )
         offline_data_directory_path = offline_data_directory_path.resolve()
-        logger.info(
-            f"Offline sources {sorted(active_offline_sources)}: raw files are read "
-            f"from {offline_data_directory_path} "
-            "(<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/, "
-            "<dir>/overpass/); no download will "
-            "be attempted for these sources"
-        )
+        if active_offline_sources:
+            # With --overpass-cache-first, overpass is no longer strictly
+            # offline (the network fills the gaps): keep it out of the
+            # "no download" message, the cache-first message covers it.
+            strict_sources = (
+                sorted(active_offline_sources - {"overpass"})
+                if overpass_cache_first
+                else sorted(active_offline_sources)
+            )
+            logger.info(
+                f"Offline sources {strict_sources}: raw files are read from "
+                f"{offline_data_directory_path} "
+                "(<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/, "
+                "<dir>/overpass/); no download will "
+                "be attempted for these sources"
+            )
+        if overpass_cache_first:
+            logger.info(
+                "Overpass cache-first: the step 08 Overpass responses are read "
+                f"from {offline_data_directory_path / 'overpass'} when present "
+                "(then from the step cache) and queried online when missing"
+            )
 
     # Set up working directory
     logger.info("Setting up working directory")
@@ -261,14 +303,25 @@ def collect_geo_data(
         logger.error("Failed to merge Admin Express COG geometries")
         raise RuntimeError(f"Failed to merge Admin Express COG geometries: {e}") from e
 
+    # Step 08 Overpass behaviour: strictly offline when the source is declared
+    # offline (no network call at all — relaxed by --overpass-cache-first),
+    # cache-first when --overpass-cache-first is set (the provided responses
+    # are preferred, the network fills the gaps), fully online otherwise.
+    overpass_strict_offline = "overpass" in active_offline_sources
+    overpass_offline_raw_dir: Path | None = None
+    if offline_data_directory_path is not None and (
+        overpass_strict_offline or overpass_cache_first
+    ):
+        overpass_offline_raw_dir = offline_data_directory_path / "overpass"
+
     try:
         merge_osm_geometry(
             duckdb_connection=duckdb_connection,
             acquisition_config=acquisition_config,
             current_stored_data=current_stored_data,
             output_dir=working_directory_path / "08_processing",
-            offline="overpass" in active_offline_sources,
-            offline_raw_dir=_offline_raw_dir("overpass"),
+            offline=overpass_strict_offline and not overpass_cache_first,
+            offline_raw_dir=overpass_offline_raw_dir,
         )
     except Exception as e:
         _close_duckdb_connection(duckdb_connection)

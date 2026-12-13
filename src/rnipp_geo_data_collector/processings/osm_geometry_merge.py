@@ -558,8 +558,8 @@ def _load_or_query_name_response(
     )
     if offline_raw_path is not None and offline_raw_path.is_file():
         logger.info(
-            f"Offline mode: using the provided raw Overpass response "
-            f"{offline_raw_path} for the name fallback of {registry_key}"
+            f"Using the provided raw Overpass response {offline_raw_path} "
+            f"(offline data directory) for the name fallback of {registry_key}"
         )
         return json.loads(offline_raw_path.read_text(encoding="utf-8"))
     raw_path = raw_dir / cache_name
@@ -617,8 +617,8 @@ def _load_or_query_element_response(
     )
     if offline_raw_path is not None and offline_raw_path.is_file():
         logger.info(
-            f"Offline mode: using the provided raw Overpass response "
-            f"{offline_raw_path} for the curated element "
+            f"Using the provided raw Overpass response {offline_raw_path} "
+            f"(offline data directory) for the curated element "
             f"{element_type}/{element_id}"
         )
         return json.loads(offline_raw_path.read_text(encoding="utf-8"))
@@ -779,10 +779,13 @@ def merge_osm_geometry(
     geometry still comes from OSM. The rows that OSM cannot provide stay
     NULL — the step is still a LEFT JOIN enrichment.
 
-    In offline mode, no network call is made: the raw responses cached in
-    ``<output_dir>/raw`` (by a previous run of this step) or in the offline
-    data directory (``<offline-data-directory>/overpass/``) are used when
-    available, otherwise the entity keeps its NULL geometry.
+    Every response is looked up in the offline data directory
+    (``<offline-data-directory>/overpass/``) first, then in the step cache
+    (``<output_dir>/raw``, written by a previous run of this step), then —
+    when ``offline`` is False — queried online (the fresh response is cached
+    for the next runs). When ``offline`` is True (strict offline mode), no
+    network call is made and a missing response leaves the concerned
+    entities with a NULL geometry.
 
     Whatever the outcome, the step writes a geometry coverage report
     (``<output_dir>/geometry_coverage.csv``): for every currently valid row,
@@ -796,12 +799,15 @@ def merge_osm_geometry(
         current_stored_data: Registry of the currently stored datasets.
         output_dir: Directory where the enriched GeoParquet files are written
             (``08_processing``).
-        offline: When True, only the cached raw responses are used.
+        offline: When True, only the cached raw responses are used (no
+            network call). When False, the responses missing from the offline
+            data directory and the step cache are queried online.
         offline_raw_dir: Optional directory of pre-downloaded Overpass raw
             responses (``overpass_ref_insee_<prefix>.json``,
             ``overpass_ref_name_<entity>.json`` and
-            ``overpass_element_<type>_<id>.json`` files), used before the
-            local run cache in offline mode.
+            ``overpass_element_<type>_<id>.json`` files), consulted before
+            the step cache when provided (strict offline and cache-first
+            modes).
     """
     logger.info(
         "Filling the missing Admin Express COG geometries with OpenStreetMap "
@@ -850,8 +856,8 @@ def merge_osm_geometry(
         )
         if offline_raw_path is not None and offline_raw_path.is_file():
             logger.info(
-                f"Offline mode: using the provided raw Overpass response "
-                f"{offline_raw_path} for the prefix {prefix}"
+                f"Using the provided raw Overpass response {offline_raw_path} "
+                f"(offline data directory) for the prefix {prefix}"
             )
             parsed = json.loads(offline_raw_path.read_text(encoding="utf-8"))
         elif raw_path.is_file():

@@ -142,6 +142,7 @@ Full reference: [docs/reference/cli.md](docs/reference/cli.md).
 | `--offline` | `false` | No remote source: everything is read locally (see below) |
 | `--offline-data-directory PATH` | — | Directory of pre-downloaded raw files |
 | `--offline-sources LIST` | — | Subset of sources read locally (mutually exclusive with `--offline`) |
+| `--overpass-cache-first` | `false` | Overpass-only mixed mode: provided responses first, network fills the gaps (see below) |
 | `--threads N` | `1` | DuckDB threads |
 | `--duckdb-memory-limit` | `10GB` | DuckDB memory limit |
 | `--duckdb-max-temp-directory-size` | `50GB` | Maximum DuckDB temporary space |
@@ -176,6 +177,14 @@ Two activation modes, **mutually exclusive**:
 
 `--offline-data-directory` is **required** in both cases (and rejected outside
 offline mode).
+
+A third, Overpass-only mode refines the strict guarantee:
+`--overpass-cache-first` reads the responses present in the offline directory
+(then in the step cache) and **queries the network for the missing ones** —
+useful when you have a partial snapshot of the Overpass answers and want the
+rest filled automatically. It requires `--offline-data-directory`, and cannot
+be combined with `overpass` listed explicitly in `--offline-sources`; with
+`--offline`, the other sources stay strictly offline.
 
 ### Expected layout
 
@@ -282,9 +291,35 @@ must exist (an empty directory works if you only rely on the step cache).
 Unlike the other sources, a missing response does not block the run: a
 warning is emitted and the concerned entities keep a `NULL` geometry (they
 stay NULL until Overpass returns them; they are listed in
-`08_processing/geometry_coverage.csv`).
+`08_processing/geometry_coverage.csv`). With `--overpass-cache-first`
+(example 5), the same lookup applies but the missing responses are queried
+online instead of being skipped.
 
-### Example 5 — build the offline directory from a previous run
+### Example 5 — cache-first Overpass (partial snapshot + network)
+
+You have **some** Overpass responses (e.g. copied from a colleague, or a
+partial download) and want the missing ones fetched automatically, while the
+other sources stay offline:
+
+```bash
+geo_data_collector \
+    --acquisition-config-file ./config/config-acquisition.yaml \
+    --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
+    --working-directory ./output \
+    --overwrite-working-directory \
+    --offline \
+    --overpass-cache-first \
+    --offline-data-directory ./raw-data
+```
+
+Lookup order for every Overpass response: `raw-data/overpass/` → step cache
+`./output/08_processing/raw/` → **network** (the fresh response is cached
+back into the step cache). With `--offline`, only Overpass is relaxed; if you
+prefer the other sources to be downloaded too, drop `--offline` and keep
+`--overpass-cache-first`. Fresh responses fetched this way can be copied back
+into `raw-data/overpass/` to grow the snapshot (example 6).
+
+### Example 6 — build the offline directory from a previous run
 
 Each acquisition deposits its raw files in `raw/`. Simply copy (or symlink)
 them under the source name:
@@ -309,7 +344,7 @@ The resulting `raw-data/` directory can be versioned, archived or copied to
 another machine: it constitutes a complete **offline snapshot** of the
 sources.
 
-### Example 6 — offline in Docker
+### Example 7 — offline in Docker
 
 Mount the raw files directory together with the configurations and the output:
 
@@ -336,10 +371,13 @@ run works without any network access, including on the first launch.
 |---|---|
 | `--offline` + `--offline-sources` together | Error: mutually exclusive options |
 | Offline mode without `--offline-data-directory` | Explicit error at startup |
-| `--offline-data-directory` without offline mode | Explicit error at startup |
+| `--offline-data-directory` without offline mode (and without `--overpass-cache-first`) | Explicit error at startup |
+| `--overpass-cache-first` without `--offline-data-directory` | Explicit error at startup |
+| `--overpass-cache-first` + `overpass` in `--offline-sources` | Error: the source cannot be strictly offline and cache-first at the same time |
 | Offline directory does not exist | Explicit error at startup |
 | Missing raw file (`insee`, `laposte`, `adminexpress`) | **Run fails** with the name of the expected file and directory — no fallback download is attempted |
-| Missing Overpass response | Warning, `NULL` geometry kept (no failure) |
+| Missing Overpass response (strict offline) | Warning, `NULL` geometry kept (no failure) |
+| Missing Overpass response (`--overpass-cache-first`) | Fetched online; on network failure: error logged, `NULL` geometry kept (no failure) |
 
 ### Note: DuckDB extensions on a fresh machine
 
