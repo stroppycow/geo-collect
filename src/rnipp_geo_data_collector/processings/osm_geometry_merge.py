@@ -1,17 +1,21 @@
+import csv
 import json
 import logging
+import re
 from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
 
 import duckdb
 import requests
+from rapidfuzz import fuzz
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from ..acquisition.config import AcquisitionConfig
 from ..acquisition.suppliers.overpass.config import OverpassSupplierConfig
 from ..metadata import GeoParquetFileMetadata, InfoCurrentStoredData
+from ..utils.labels import normalize_label
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +27,19 @@ OSM_ENTITY_SPECS: tuple[str, ...] = (
     "insee_arrondissements_municipaux",
     "insee_communes",
 )
+
+# Expected OSM ``admin_level`` of the boundary relation of each COG entity
+# type, used to disambiguate the candidates of the name fallback pass. The
+# value is a hint, not a hard filter: a candidate with a different
+# ``admin_level`` is still accepted (with a warning) when it is the only one
+# above the similarity threshold.
+EXPECTED_ADMIN_LEVEL_BY_ENTITY: dict[str, int | None] = {
+    "insee_departements": 6,
+    "insee_collectivites_outremer": 4,
+    "insee_districts": 8,
+    "insee_arrondissements_municipaux": 9,
+    "insee_communes": 8,
+}
 
 
 def _new_session(overpass_config: OverpassSupplierConfig) -> requests.Session:
@@ -50,6 +67,62 @@ def build_overpass_query(codes: list[str], query_timeout: int) -> str:
     return (
         f"[out:json][timeout:{query_timeout}];"
         f'relation["ref:INSEE"~"^({codes_regex})$"];'
+        "out body; >; out skel qt;"
+    )
+
+
+_REGEX_SPECIAL_CHARS = re.compile(r"[.^$*+?()\[\]{}|\\\"]")
+
+
+def _escape_regex(name: str) -> str:
+    """Escape only the regex-special characters of an OSM name for use in an
+    anchored Overpass QL regex. Spaces, hyphens and accents are left as-is:
+    the Overpass QL string parser handles backslash sequences, so the query
+    must stay free of unnecessary backslashes."""
+    return _REGEX_SPECIAL_CHARS.sub(lambda match: "\\" + match.group(0), name)
+
+
+def _name_query_variants(label: str) -> set[str]:
+    """Spellings of a COG label to match against the OSM ``name`` tag.
+
+    The Overpass regex engine does not support the ``(?i)`` inline flag (the
+    query is rejected with a static error), so the case-insensitive matching
+    is done by enumerating the plausible spellings of the label: the original,
+    its lowercase and uppercase forms, and the normalized form (accents
+    stripped, punctuation turned into spaces) in its raw and title forms.
+    """
+    normalized = normalize_label(label)
+    return {
+        label,
+        label.lower(),
+        label.upper(),
+        normalized,
+        normalized.title(),
+    }
+
+
+def build_overpass_name_query(names: list[str], query_timeout: int) -> str:
+    """Build a minimal Overpass QL query fetching the administrative boundary
+    relations whose ``name`` tag exactly matches one of the spellings of the
+    given labels.
+
+    Name fallback pass: used for the INSEE codes for which no relation
+    carrying a matching ``ref:INSEE`` tag was found. The regex is anchored so
+    the query stays light; the disambiguation happens client-side.
+
+    The Overpass regex engine rejects the ``(?i)`` inline flag (verified on
+    the public instances), so the case/accent-insensitive matching is done by
+    enumerating the label spellings with ``_name_query_variants``. Only the
+    regex-special characters are escaped (not spaces or hyphens, which
+    ``re.escape`` would escape): the Overpass QL string parser handles
+    backslash sequences, so the query must stay free of unnecessary
+    backslashes.
+    """
+    variants = set().union(*(_name_query_variants(name) for name in names))
+    names_regex = "|".join(_escape_regex(name) for name in sorted(variants))
+    return (
+        f"[out:json][timeout:{query_timeout}];"
+        f'relation["boundary"="administrative"]["name"~"^({names_regex})$"];'
         "out body; >; out skel qt;"
     )
 
@@ -260,6 +333,26 @@ def get_missing_active_codes(
     return [row[0] for row in rows]
 
 
+def get_missing_active_labels(
+    duckdb_connection: duckdb.DuckDBPyConnection,
+    source_path: Path,
+    codes: list[str],
+) -> dict[str, str]:
+    """COG labels of the given INSEE codes, among the currently valid rows
+    (end_date IS NULL) without geometry of a step-07 table. Used by the name
+    fallback pass to query Overpass by name."""
+    rows = duckdb_connection.execute(
+        f"""
+        SELECT insee_code, label
+        FROM read_parquet('{source_path.resolve()!s}')
+        WHERE end_date IS NULL AND geometry IS NULL
+          AND list_contains(?, insee_code)
+        """,
+        [codes],
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
 def _extract_elements(
     parsed: dict,
 ) -> tuple[dict[int, tuple[float, float]], dict[int, list[int]], dict[int, dict]]:
@@ -298,6 +391,214 @@ def _select_relation_for_code(
     return candidates[0]
 
 
+def _select_relation_by_name(
+    label: str,
+    candidates: list[dict],
+    *,
+    threshold: float,
+    expected_admin_level: int | None,
+) -> dict | None:
+    """Select the best boundary relation for a COG label among the candidates
+    of the name fallback pass.
+
+    Candidates are scored with ``rapidfuzz.fuzz.ratio`` on the normalized
+    names; only the scores ≥ ``threshold`` are considered. When
+    ``expected_admin_level`` is given, the candidates whose ``admin_level``
+    tag matches win over the others; among equals, the highest score wins.
+    The decision is logged for auditability; returns None when no candidate
+    passes the threshold.
+    """
+    target = normalize_label(label)
+    scored: list[tuple[float, bool, dict]] = []
+    for relation in candidates:
+        tags = relation.get("tags", {})
+        name = tags.get("name")
+        if not isinstance(name, str):
+            continue
+        score = fuzz.ratio(target, normalize_label(name))
+        if score < threshold:
+            continue
+        admin_match = (
+            expected_admin_level is not None
+            and tags.get("admin_level") == str(expected_admin_level)
+        )
+        scored.append((score, admin_match, relation))
+    if not scored:
+        logger.warning(
+            f"Name fallback: no OSM candidate above the threshold {threshold:g} "
+            f'for "{label}" ({len(candidates)} candidate(s)); it keeps a NULL '
+            "geometry"
+        )
+        return None
+    scored.sort(key=lambda item: (item[1], item[0]), reverse=True)
+    score, admin_match, relation = scored[0]
+    relation_id = relation.get("id")
+    name = relation.get("tags", {}).get("name")
+    if admin_match:
+        logger.info(
+            f'Name fallback: "{label}" matched OSM relation {relation_id} '
+            f'"{name}" (score {score:.0f}, admin_level matches the expected '
+            f"{expected_admin_level})"
+        )
+    else:
+        logger.warning(
+            f'Name fallback: "{label}" matched OSM relation {relation_id} '
+            f'"{name}" (score {score:.0f}) but its admin_level does not match '
+            f"the expected {expected_admin_level} for this entity type"
+        )
+    return relation
+
+
+def _load_or_query_name_response(
+    session: requests.Session,
+    overpass_config: OverpassSupplierConfig,
+    registry_key: str,
+    names: list[str],
+    raw_dir: Path,
+    offline: bool,
+    offline_raw_dir: Path | None,
+) -> dict | None:
+    """Load the cached name fallback Overpass response of an entity type, or
+    query Overpass when neither the offline directory nor the step cache has
+    one and the run is not offline.
+
+    Returns the parsed response, or None when no response is available (in
+    offline mode without cache): the name fallback is then skipped and the
+    concerned entities keep their NULL geometry.
+    """
+    cache_name = f"overpass_ref_name_{registry_key}.json"
+    offline_raw_path = (
+        offline_raw_dir / cache_name if offline_raw_dir is not None else None
+    )
+    if offline_raw_path is not None and offline_raw_path.is_file():
+        logger.info(
+            f"Offline mode: using the provided raw Overpass response "
+            f"{offline_raw_path} for the name fallback of {registry_key}"
+        )
+        return json.loads(offline_raw_path.read_text(encoding="utf-8"))
+    raw_path = raw_dir / cache_name
+    if raw_path.is_file():
+        logger.info(
+            f"Using the cached Overpass response {raw_path} for the name "
+            f"fallback of {registry_key}"
+        )
+        return json.loads(raw_path.read_text(encoding="utf-8"))
+    if offline:
+        logger.warning(
+            f"Offline mode and no cached Overpass response for the name "
+            f"fallback of {registry_key}: the concerned entities keep a NULL "
+            "geometry"
+        )
+        return None
+    query = build_overpass_name_query(names, overpass_config.query_timeout)
+    logger.info(
+        f"Querying Overpass by name for {len(set(names))} labels "
+        f"({registry_key})"
+    )
+    try:
+        parsed = run_overpass_query(
+            session=session, overpass_config=overpass_config, query=query
+        )
+    except (RuntimeError, TimeoutError) as e:
+        logger.error(
+            f"Failed to query Overpass for the name fallback of {registry_key}: {e}"
+        )
+        return None
+    raw_path.write_text(json.dumps(parsed), encoding="utf-8")
+    return parsed
+
+
+def write_geometry_coverage_report(
+    duckdb_connection: duckdb.DuckDBPyConnection,
+    output_dir: Path,
+    final_paths: dict[str, Path],
+    filled_codes: set[str],
+) -> None:
+    """Write the geometry coverage report of the step-08 outputs.
+
+    For every currently valid row (``end_date IS NULL``) of the five entity
+    tables, the source of its contour is recorded: ``osm`` when the geometry
+    was filled by this step (``ref:INSEE`` pass or name fallback),
+    ``adminexpress`` when it comes from step 07, ``none`` when the entity
+    still has no contour. The report is written to
+    ``<output_dir>/geometry_coverage.csv`` and a summary is logged; a missing
+    contour never fails the run.
+
+    Args:
+        duckdb_connection: Active DuckDB connection with the spatial
+            extension loaded.
+        output_dir: Directory of the step outputs (``08_processing``).
+        final_paths: Registry key → path of the exported GeoParquet file of
+            each entity table.
+        filled_codes: INSEE codes whose geometry was filled by this step.
+    """
+    report_path = output_dir / "geometry_coverage.csv"
+    rows: list[dict[str, str]] = []
+    totals = {"adminexpress": 0, "osm": 0, "none": 0}
+    missing: list[str] = []
+    for registry_key, parquet_path in final_paths.items():
+        entity = registry_key.removeprefix("insee_")
+        query_rows = duckdb_connection.execute(
+            f"""
+            SELECT insee_code, label, start_date, geometry IS NOT NULL
+            FROM read_parquet('{parquet_path.resolve()!s}')
+            WHERE end_date IS NULL
+            ORDER BY insee_code
+            """
+        ).fetchall()
+        counts = {"adminexpress": 0, "osm": 0, "none": 0}
+        for insee_code, label, start_date, has_geometry in query_rows:
+            if insee_code in filled_codes:
+                source = "osm"
+            elif has_geometry:
+                source = "adminexpress"
+            else:
+                source = "none"
+                missing.append(f"{entity} {insee_code} ({label})")
+            counts[source] += 1
+            rows.append(
+                {
+                    "entity": entity,
+                    "insee_code": insee_code,
+                    "label": label,
+                    "start_date": start_date,
+                    "geometry_source": source,
+                }
+            )
+        for source, count in counts.items():
+            totals[source] += count
+        logger.info(
+            f"{entity}: {len(query_rows)} active entities — "
+            f"{counts['adminexpress']} adminexpress, {counts['osm']} osm, "
+            f"{counts['none']} none"
+        )
+    with open(report_path, mode="w", newline="", encoding="utf-8") as report_file:
+        writer = csv.DictWriter(
+            report_file,
+            fieldnames=[
+                "entity",
+                "insee_code",
+                "label",
+                "start_date",
+                "geometry_source",
+            ],
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+    if missing:
+        preview = ", ".join(missing[:50])
+        suffix = f" (+{len(missing) - 50} more)" if len(missing) > 50 else ""
+        logger.warning(
+            f"Active entities still without geometry ({len(missing)}): "
+            f"{preview}{suffix}"
+        )
+    logger.info(
+        f"Coverage report written to {report_path}: {len(rows)} active "
+        f"entities — {totals['adminexpress']} adminexpress, {totals['osm']} "
+        f"osm, {totals['none']} none"
+    )
+
+
 def merge_osm_geometry(
     duckdb_connection: duckdb.DuckDBPyConnection,
     acquisition_config: AcquisitionConfig,
@@ -315,13 +616,25 @@ def merge_osm_geometry(
     The missing INSEE codes are grouped by 3-digit prefix and one light
     Overpass query per prefix selects the relations by ``ref:INSEE``
     (``out body; >; out skel qt;``); the member ways are chained into rings
-    client-side. The rows that OSM cannot provide stay NULL — the step is
-    still a LEFT JOIN enrichment.
+    client-side. The codes for which no ``ref:INSEE`` tag was found get a
+    second chance: one light Overpass query per entity type selects the
+    administrative boundary relations whose name matches one of the
+    spellings of the missing labels (case and accent variants are enumerated
+    client-side, the Overpass regex engine rejecting the ``(?i)`` flag), and
+    best candidate above ``OverpassSupplierConfig.name_match_threshold`` —
+    preferring the ``admin_level`` expected for the entity type — fills the
+    geometry. The rows that OSM cannot provide stay NULL — the step is still
+    a LEFT JOIN enrichment.
 
     In offline mode, no network call is made: the raw responses cached in
     ``<output_dir>/raw`` (by a previous run of this step) or in the offline
     data directory (``<offline-data-directory>/overpass/``) are used when
     available, otherwise the entity keeps its NULL geometry.
+
+    Whatever the outcome, the step writes a geometry coverage report
+    (``<output_dir>/geometry_coverage.csv``): for every currently valid row,
+    the source of its contour (``adminexpress``, ``osm`` or ``none``). A
+    missing contour never fails the run.
 
     Args:
         duckdb_connection: Active DuckDB connection with the spatial
@@ -332,8 +645,9 @@ def merge_osm_geometry(
             (``08_processing``).
         offline: When True, only the cached raw responses are used.
         offline_raw_dir: Optional directory of pre-downloaded Overpass raw
-            responses (``overpass_ref_insee_<prefix>.json`` files), used
-            before the local run cache in offline mode.
+            responses (``overpass_ref_insee_<prefix>.json`` and
+            ``overpass_ref_name_<entity>.json`` files), used before the local
+            run cache in offline mode.
     """
     logger.info(
         "Filling the missing Admin Express COG geometries with OpenStreetMap "
@@ -438,7 +752,86 @@ def merge_osm_geometry(
             matched += 1
         logger.info(f"Prefix {prefix}: {matched}/{len(codes)} codes matched")
 
+    # 2b. Name fallback: for the codes still missing after the ref:INSEE
+    #     pass, one light Overpass query per entity type selects the
+    #     administrative boundary relations by name; the best candidate
+    #     above the similarity threshold (and matching the expected
+    #     admin_level when possible) fills the geometry.
+    for registry_key in OSM_ENTITY_SPECS:
+        still_missing_codes = [
+            code
+            for code in missing_codes_by_key[registry_key]
+            if code not in geometries_by_code
+        ]
+        if not still_missing_codes:
+            continue
+        metadata = current_stored_data.get_data(key=registry_key)
+        if not isinstance(metadata, GeoParquetFileMetadata):
+            raise TypeError(
+                f"The metadata for the {registry_key} table is not a "
+                "GeoParquetFileMetadata (is step 07 registered?)"
+            )
+        if not any(colname.name == "label" for colname in metadata.colnames):
+            logger.warning(
+                f"Name fallback skipped for {registry_key}: the table has no "
+                "'label' column to query Overpass by name"
+            )
+            continue
+        labels = get_missing_active_labels(
+            duckdb_connection=duckdb_connection,
+            source_path=metadata.path,
+            codes=still_missing_codes,
+        )
+        if not labels:
+            continue
+        logger.info(
+            f"Name fallback: {len(still_missing_codes)} codes still missing "
+            f"after the ref:INSEE matching ({registry_key}), querying "
+            f"Overpass by name for {len(labels)} labels"
+        )
+        parsed = _load_or_query_name_response(
+            session=session,
+            overpass_config=overpass_config,
+            registry_key=registry_key,
+            names=list(labels.values()),
+            raw_dir=raw_dir,
+            offline=offline,
+            offline_raw_dir=offline_raw_dir,
+        )
+        if parsed is None:
+            continue
+        nodes, ways, relations = _extract_elements(parsed)
+        relations_by_name: dict[str, list[dict]] = {}
+        for relation in relations.values():
+            name = relation.get("tags", {}).get("name")
+            if isinstance(name, str):
+                relations_by_name.setdefault(normalize_label(name), []).append(
+                    relation
+                )
+        for code, label in sorted(labels.items()):
+            candidates = relations_by_name.get(normalize_label(label), [])
+            relation = _select_relation_by_name(
+                label,
+                candidates,
+                threshold=overpass_config.name_match_threshold,
+                expected_admin_level=EXPECTED_ADMIN_LEVEL_BY_ENTITY.get(
+                    registry_key
+                ),
+            )
+            if relation is None:
+                continue
+            wkt = assemble_relation_geometry(relation=relation, nodes=nodes, ways=ways)
+            if wkt is None:
+                logger.warning(
+                    f"Name fallback: the relation matched for {code} "
+                    f'("{label}") has no usable boundary geometry; it keeps '
+                    "a NULL geometry"
+                )
+                continue
+            geometries_by_code[code] = wkt
+
     # 3. Fill the NULL geometries of the active rows and export.
+    final_paths: dict[str, Path] = {}
     duckdb_connection.execute(
         """
         CREATE OR REPLACE TEMPORARY TABLE osm_geometries (
@@ -466,6 +859,7 @@ def merge_osm_geometry(
                 "GeoParquetFileMetadata (is step 07 registered?)"
             )
         output_parquet_path = output_dir / metadata.path.name
+        final_paths[registry_key] = output_parquet_path
         duckdb_connection.execute(
             f"""
             COPY (
@@ -500,6 +894,14 @@ def merge_osm_geometry(
                 colnames=metadata.colnames,
             ),
         )
+
+    # 4. Coverage report: source of the contour of every active entity.
+    write_geometry_coverage_report(
+        duckdb_connection=duckdb_connection,
+        output_dir=output_dir,
+        final_paths=final_paths,
+        filled_codes=set(geometries_by_code),
+    )
 
     still_missing = sum(
         len([code for code in codes if code not in geometries_by_code])

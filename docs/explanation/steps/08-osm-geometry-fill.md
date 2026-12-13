@@ -5,8 +5,10 @@
     Polynésie française, Nouvelle-Calédonie, Wallis-et-Futuna, the TAAF
     districts, Clipperton…) with the OpenStreetMap **boundary relations**,
     queried through the **Overpass API** — only for the currently valid rows
-    left with a NULL geometry by step 07. Outputs five enriched GeoParquet
-    files.
+    left with a NULL geometry by step 07. Codes without a `ref:INSEE` tag in
+    OSM get a second chance through a **name fallback pass**, and the step
+    always writes a **geometry coverage report** (`geometry_coverage.csv`).
+    Outputs five enriched GeoParquet files.
 
 ## 1. Methodological level
 
@@ -43,9 +45,38 @@ OSM at all and keeps a NULL geometry.
 | Communes 97701, 97801 | commune relations `ref:INSEE` | the island itself |
 | COM 981 (Île des Faisans) | — | no OSM boundary relation; stays NULL |
 
+**Name fallback pass.** The codes for which the `ref:INSEE` pass found no
+relation get a second chance: one light Overpass query per entity type
+selects the administrative boundary relations whose `name` tag matches one
+of the spellings of the COG labels still missing — the label itself, its
+lowercase and uppercase forms, and its normalized form (accents stripped,
+punctuation turned into spaces). The Overpass regex engine rejects the
+`(?i)` inline flag, so these variants are enumerated client-side. Each
+label is then matched against the returned candidates with a fuzzy
+similarity (`rapidfuzz.fuzz.ratio` on normalized names); a candidate is
+accepted above the `name_match_threshold` (0-100 scale, default 85),
+preferring the `admin_level` expected for the entity type (départements 6,
+COMs 4, districts and communes 8, arrondissements municipaux 9) so that,
+e.g., the commune "Saint-Barthélemy" is not filled with the COM relation of
+the same name. Every decision (match or rejection) is logged for
+auditability. The fallback is anchored on the exact spellings: a relation
+whose name differs from the COG label beyond case or accents is not
+returned by Overpass and does not fill the geometry.
+
 The data comes from OpenStreetMap under the **ODbL** licence: the
 attribution "© OpenStreetMap contributors" applies to the geometries filled
 by this step.
+
+### Coverage report
+
+Whatever the outcome of the two passes, the step writes
+`08_processing/geometry_coverage.csv`: one row per **currently valid**
+entity (`end_date IS NULL`) of the five tables, with the source of its
+contour — `adminexpress` (step 07), `osm` (filled by this step) or `none`
+(still without contour). A per-entity summary is logged and the entities
+still without geometry are listed as a warning. A missing contour never
+fails the run: the report is the instrument that tracks the coverage over
+time.
 
 ### Position in the process
 
@@ -76,11 +107,13 @@ flowchart LR
 |---|---|---|
 | Targets | Only the rows with `end_date IS NULL AND geometry IS NULL` in the step-07 outputs | `get_missing_active_codes` |
 | Query grouping | One Overpass query per 3-digit prefix of missing codes, relations selected by exact `ref:INSEE` | `build_overpass_query` |
+| Name fallback | Codes still missing after the `ref:INSEE` pass: one query per entity type by exact name variants (case/accent spellings enumerated client-side), candidate accepted above `name_match_threshold`, expected `admin_level` preferred | `build_overpass_name_query`, `_select_relation_by_name` |
 | Member roles | Only `outer`/`inner`/empty way members form the contour; other roles (`admin_centre`…) are ignored | `assemble_relation_geometry` |
 | Ring assembly | Ways are chained end-to-end (reversed as needed); chains that cannot be closed are dropped with a warning; inner rings attach to the smallest containing outer ring | `_chain_way_segments`, `_rings_to_wkt` |
 | Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved | export query |
 | Resilience | A failing Overpass query (e.g. 502 saturation) only affects its own prefix: logged, skipped, entities keep NULL | `merge_osm_geometry` |
 | Offline | `overpass` is a known offline source: raw JSON responses are read from `<dir>/overpass/` or the step cache `<output>/08_processing/raw/` | `merge_osm_geometry` |
+| Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`; never fails the run | `write_geometry_coverage_report` |
 | Registry | The five `insee_*` entries are replaced by the 08 outputs | `current_stored_data.replace_data` |
 
 ### Inputs / Outputs / Dependencies
@@ -88,8 +121,8 @@ flowchart LR
 | | Detail |
 |---|---|
 | **Inputs** | Step-07 registry entries (`insee_*`, GeoParquet), `AcquisitionConfig.overpass` |
-| **Outputs** | `<work>/08_processing/{departements,collectivites_outremer,districts,arrondissements_municipaux,communes}.parquet`, raw responses in `<work>/08_processing/raw/` |
-| **Dependencies** | DuckDB + spatial extension, `requests`, Overpass API (or cached raw responses) |
+| **Outputs** | `<work>/08_processing/{departements,collectivites_outremer,districts,arrondissements_municipaux,communes}.parquet`, `<work>/08_processing/geometry_coverage.csv`, raw responses in `<work>/08_processing/raw/` |
+| **Dependencies** | DuckDB + spatial extension, `requests`, `rapidfuzz`, Overpass API (or cached raw responses) |
 
 ### Detailed behaviour
 
@@ -106,26 +139,39 @@ sequenceDiagram
         M->>F: cache the raw response (raw/)
         M->>M: assemble rings client-side, one WKT per code
     end
+    opt codes still missing after the ref:INSEE pass
+        M->>O: POST relation["boundary"="administrative"]["name"~"^(label variants)$"]; out body; >; out skel qt;
+        O-->>M: candidate relations (JSON)
+        M->>F: cache the raw response (raw/)
+        M->>M: fuzzy match per label (threshold + admin_level), assemble WKT
+    end
     M->>D: osm_geometries(code, geometry) + validity check
     loop each entity table
         M->>D: LEFT JOIN ON end_date IS NULL, COALESCE geometry
         M->>F: COPY TO 08_processing/<entity>.parquet
         M->>F: replace insee_* registry entry
     end
+    M->>F: write geometry_coverage.csv (source per active entity) + log summary
 ```
 
 ## 3. Technical level
 
 ### Change the behaviour
 
-- Add a fallback source or change the identification (e.g. match by
-  `ISO3166-*` tags instead of `ref:INSEE`): adapt `build_overpass_query` and
-  `_select_relation_for_code`.
+- Change the name fallback acceptance: the similarity threshold is the
+  `name_match_threshold` option of the `overpass` configuration section
+  (0-100, rapidfuzz scale); the expected `admin_level` per entity type is the
+  `EXPECTED_ADMIN_LEVEL_BY_ENTITY` constant.
+- Add another fallback source or change the identification (e.g. match by
+  `ISO3166-*` tags, or unanchor the name query): adapt
+  `build_overpass_query` / `build_overpass_name_query` and
+  `_select_relation_for_code` / `_select_relation_by_name`.
 - Change the tolerance to invalid rings (currently dropped with a warning):
   see `assemble_relation_geometry`.
 - The Île des Faisans (981) has no OSM boundary relation: to give it a
   geometry, add a dedicated exception-style source (manual WKT) rather than
-  loosening the `ref:INSEE` matching.
+  loosening the matching. It shows up as `none` in
+  `geometry_coverage.csv` until then.
 
 ### Test the change
 
@@ -145,6 +191,8 @@ for entity in ['departements', 'collectivites_outremer', 'districts', 'arrondiss
     r = con.execute(f\"SELECT count(*) FILTER (WHERE end_date IS NULL), count(geometry) FILTER (WHERE end_date IS NULL), count(*) FILTER (WHERE NOT ST_IsValid(geometry)) FROM '/tmp/test-osm/08_processing/{entity}.parquet'\").fetchone()
     print(entity, 'active:', r[0], 'with geometry:', r[1], 'invalid:', r[2])
 "
+# And the coverage report (entities still without contour):
+awk -F, '$5 == \"none\"' /tmp/test-osm/08_processing/geometry_coverage.csv
 ```
 
 ### Update the documentation

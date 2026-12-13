@@ -32,3 +32,4 @@ overpass:
   connect_timeout: 20
   read_timeout: 600
   query_timeout: 300
+  name_match_threshold: 85

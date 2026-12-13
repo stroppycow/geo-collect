@@ -20,3 +20,7 @@ class OverpassSupplierConfig(BaseModel):
     # Value of the [timeout:...] instruction of the Overpass QL header (the
     # server-side budget of a query, in seconds).
     query_timeout: int = 300
+    # Similarity threshold (0-100, rapidfuzz scale) above which a name
+    # fallback candidate relation is accepted to fill a missing contour
+    # (second pass for the codes whose ref:INSEE tag was not found).
+    name_match_threshold: float = 85.0

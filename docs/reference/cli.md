@@ -18,9 +18,9 @@ geo_data_collector [OPTIONS]
 | `--exceptions-handler-config-file PATH` | `None` | Exceptions file (ignored/corrected). |
 | `--working-directory PATH` | `./output` | Output and temporary working directory. |
 | `--overwrite-working-directory / --no-overwrite-working-directory` | `False` | Allow deleting the directory if it already exists. |
-| `--offline / --no-offline` | `False` | Do not download anything: all acquisition sources (insee, laposte, adminexpress) read the raw files provided in `--offline-data-directory`. |
-| `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`). Required with `--offline` or `--offline-sources`; rejected without them. |
-| `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
+| `--offline / --no-offline` | `False` | Do not download anything: all acquisition sources (insee, laposte, adminexpress, overpass) read the raw files provided in `--offline-data-directory`. |
+| `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/`). Required with `--offline` or `--offline-sources`; rejected without them. |
+| `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
 | `--threads INT` | `1` | DuckDB threads. |
 | `--duckdb-extension-directory PATH` | `None` | DuckDB extensions directory. |
 | `--duckdb-memory-limit TEXT` | `10GB` | DuckDB memory limit. |
@@ -40,6 +40,8 @@ flowchart TD
     M --> S4[04 · typologize_communes]
     M --> S5[05 · merge_postal_codes]
     M --> S6[06 · download_adminexpress_data]
+    M --> S7[07 · merge_adminexpress_geometry]
+    M --> S8[08 · merge_osm_geometry]
 ```
 
 ## Offline mode
@@ -54,6 +56,7 @@ are unaffected.
 | `insee` | 01 — INSEE COG | `<dir>/insee/` (7 CSV) |
 | `laposte` | 02 — LaPoste Hexasmal | `<dir>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<dir>/adminexpress/` (5 GeoParquet) |
+| `overpass` | 08 — OSM completion | `<dir>/overpass/` (`overpass_ref_insee_<prefix>.json`, `overpass_ref_name_<entity>.json`) |
 
 The sub-directories are named after the sources — not after the processing
 order — so the layout does not depend on the runtime step numbering:
@@ -62,7 +65,8 @@ order — so the layout does not depend on the runtime step numbering:
 <offline-data-directory>/
 ├── insee/         # communes.csv, departements.csv, ... (7 files)
 ├── laposte/       # laposte_hexasmal.csv
-└── adminexpress/  # commune.parquet, departement.parquet, ... (5 files)
+├── adminexpress/  # commune.parquet, departement.parquet, ... (5 files)
+└── overpass/      # overpass_ref_insee_<prefix>.json, overpass_ref_name_<entity>.json
 ```
 
 To build such a directory from a previous run, copy or link the `raw/`
@@ -106,7 +110,9 @@ geo_data_collector ... --offline-sources insee,laposte \
 
 A missing raw file for an offline source stops the run with an explicit
 message naming the file and the directory; the download is never attempted
-as a fallback for that source.
+as a fallback for that source. The `overpass` source is the exception: a
+missing cached Overpass response only logs a warning — the concerned entities
+keep a NULL geometry (they are listed in `08_processing/geometry_coverage.csv`).
 
 ## Generated code documentation
 
