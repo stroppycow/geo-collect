@@ -111,6 +111,7 @@ output/
 ├── 07_processing/     # GeoParquet with geometry + geometry_source columns
 │                      #   (IGN contours, source per row)
 └── 08_processing/     # Final GeoParquet files, completed by OpenStreetMap
+                           # (geometry + geometry_source + osm_id columns)
     ├── communes.parquet
     ├── departements.parquet
     ├── collectivites_outremer.parquet
@@ -125,7 +126,10 @@ The 6 GeoParquet files in `08_processing/` are the **final deliverables**:
 every active row (`end_date IS NULL`) carries its geometry (WGS84), whether it
 comes from IGN or OpenStreetMap, and the trailing `geometry_source` column
 records which one (`adminexpress`, `osm`, NULL when there is no contour —
-the two columns are NULL together). Historical versions are kept without
+the two columns are NULL together). Rows filled by this step also carry the
+OSM element reference they come from (`osm_id`, e.g. `relation/123456` or
+`way/177945817`; NULL elsewhere — the id is read from the same Overpass
+responses, never fetched additionally). Historical versions are kept without
 geometry (IGN only provides contours for the current state). The
 `geometry_coverage.csv` report tracks the coverage: one row per active entity
 with the source of its contour (`adminexpress`, `osm` or `none` — entities

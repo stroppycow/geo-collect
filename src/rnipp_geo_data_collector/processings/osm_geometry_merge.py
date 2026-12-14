@@ -14,7 +14,11 @@ from urllib3.util.retry import Retry
 
 from ..acquisition.config import AcquisitionConfig
 from ..acquisition.suppliers.overpass.config import OverpassSupplierConfig
-from ..metadata import GeoParquetFileMetadata, InfoCurrentStoredData
+from ..metadata import (
+    GeoParquetFileMetadata,
+    InfoCurrentStoredData,
+    StringColumnDataType,
+)
 from ..utils.labels import normalize_label
 
 logger = logging.getLogger(__name__)
@@ -788,7 +792,11 @@ def merge_osm_geometry(
     Whatever the outcome, the step maintains a ``geometry_source`` column on
     every exported row (``osm`` when this step filled the geometry,
     ``adminexpress`` when it comes from step 07, NULL when there is no
-    contour) and writes a geometry coverage report
+    contour) and an ``osm_id`` column carrying the OSM element reference
+    (``relation/<id>`` or ``way/<id>``) of the contour this step filled —
+    NULL on every other row (the id is read from the same Overpass
+    responses, never fetched additionally) — and writes a geometry coverage
+    report
     (``<output_dir>/geometry_coverage.csv``) derived from it: for every
     currently valid row, the source of its contour (``adminexpress``, ``osm``
     or ``none``). A missing contour never fails the run.
@@ -846,7 +854,9 @@ def merge_osm_geometry(
 
     # 2. One light Overpass query per 3-digit prefix, geometry assembled
     #    client-side.
-    geometries_by_code: dict[str, str] = {}
+    # code -> (WKT geometry, OSM element reference "<type>/<id>"), filled by
+    # the three passes below.
+    osm_fills_by_code: dict[str, tuple[str, str]] = {}
     session = _new_session(overpass_config=overpass_config)
     for prefix, codes in sorted(codes_by_prefix.items()):
         raw_path = raw_dir / f"overpass_ref_insee_{prefix}.json"
@@ -909,7 +919,7 @@ def merge_osm_geometry(
                     "boundary geometry; it keeps a NULL geometry"
                 )
                 continue
-            geometries_by_code[code] = wkt
+            osm_fills_by_code[code] = (wkt, f"relation/{relation['id']}")
             matched += 1
         logger.info(f"Prefix {prefix}: {matched}/{len(codes)} codes matched")
 
@@ -922,7 +932,7 @@ def merge_osm_geometry(
         still_missing_codes = [
             code
             for code in missing_codes_by_key[registry_key]
-            if code not in geometries_by_code
+            if code not in osm_fills_by_code
         ]
         if not still_missing_codes:
             continue
@@ -985,7 +995,7 @@ def merge_osm_geometry(
                     "a NULL geometry"
                 )
                 continue
-            geometries_by_code[code] = wkt
+            osm_fills_by_code[code] = (wkt, f"relation/{relation['id']}")
 
     # 2c. Curated element matches: a few entities are not mapped in OSM as
     #     administrative boundaries at all (e.g. the Île des Faisans, a
@@ -996,7 +1006,7 @@ def merge_osm_geometry(
         # parse_element_ref raises on a malformed reference: a curation typo
         # must fail the run loudly, even for an entry that would be skipped.
         element_type, element_id = parse_element_ref(element_ref)
-        if code in geometries_by_code:
+        if code in osm_fills_by_code:
             logger.info(
                 f"Curated override for {code} ignored: the code was already "
                 "matched by the automatic passes"
@@ -1038,7 +1048,7 @@ def merge_osm_geometry(
             for key in ("place", "name", "name:fr", "admin_level")
             if isinstance(tags.get(key), str)
         )
-        geometries_by_code[code] = wkt
+        osm_fills_by_code[code] = (wkt, f"{element_type}/{element_id}")
         logger.info(
             f"Curated element match: {code} -> {element_type}/{element_id}"
             + (f" ({tag_summary})" if tag_summary else "")
@@ -1051,14 +1061,15 @@ def merge_osm_geometry(
         """
         CREATE OR REPLACE TEMPORARY TABLE osm_geometries (
             insee_code VARCHAR,
-            geometry GEOMETRY('OGC:CRS84')
+            geometry GEOMETRY('OGC:CRS84'),
+            osm_id VARCHAR
         )
         """
     )
-    if geometries_by_code:
+    if osm_fills_by_code:
         duckdb_connection.executemany(
-            "INSERT INTO osm_geometries VALUES (?, ST_GeomFromText(?))",
-            list(geometries_by_code.items()),
+            "INSERT INTO osm_geometries VALUES (?, ST_GeomFromText(?), ?)",
+            [(code, wkt, osm_id) for code, (wkt, osm_id) in osm_fills_by_code.items()],
         )
         invalid = duckdb_connection.execute(
             "SELECT count(*) FROM osm_geometries WHERE NOT ST_IsValid(geometry)"
@@ -1084,7 +1095,8 @@ def merge_osm_geometry(
                         WHEN o.geometry IS NOT NULL THEN 'osm'
                         ELSE t.geometry_source
                     END AS geometry_source
-                )
+                ),
+                o.osm_id AS osm_id
                 FROM read_parquet('{metadata.path.resolve()!s}') t
                 LEFT JOIN osm_geometries o
                     ON t.insee_code = o.insee_code AND t.end_date IS NULL
@@ -1110,7 +1122,10 @@ def merge_osm_geometry(
             key=registry_key,
             value=GeoParquetFileMetadata(
                 path=output_parquet_path,
-                colnames=metadata.colnames,
+                colnames=[
+                    *metadata.colnames,
+                    StringColumnDataType(name="osm_id"),
+                ],
             ),
         )
 
@@ -1123,11 +1138,11 @@ def merge_osm_geometry(
     )
 
     still_missing = sum(
-        len([code for code in codes if code not in geometries_by_code])
+        len([code for code in codes if code not in osm_fills_by_code])
         for codes in missing_codes_by_key.values()
     )
     logger.info(
-        f"OpenStreetMap geometry merge done: {len(geometries_by_code)} "
+        f"OpenStreetMap geometry merge done: {len(osm_fills_by_code)} "
         f"geometries added, {still_missing} active entities still without "
         "geometry"
     )

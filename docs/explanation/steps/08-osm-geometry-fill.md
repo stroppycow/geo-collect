@@ -9,7 +9,9 @@
     left with a NULL geometry by step 07. Codes without a `ref:INSEE` tag in
     OSM get a second chance through a **name fallback pass**; the entities
     OSM does not map as administrative boundaries at all (the Île des
-    Faisans) are paired through a **curated element mapping**. The step
+    Faisans) are paired through a **curated element mapping**. The rows
+    filled by this step also carry the OSM element reference (`osm_id`,
+    e.g. `relation/123456`) they come from. The step
     always writes a **geometry coverage report** (`geometry_coverage.csv`).
     Outputs six enriched GeoParquet files.
 
@@ -90,13 +92,22 @@ The data comes from OpenStreetMap under the **ODbL** licence: the
 attribution "© OpenStreetMap contributors" applies to the geometries filled
 by this step.
 
-### Coverage report
+### Provenance columns and coverage report
 
 Whatever the outcome of the three passes, the step maintains a
 `geometry_source` VARCHAR column on every exported row — `osm` when this
 step filled the geometry, `adminexpress` when it comes from step 07, NULL
-when there is no contour (NULL together with the geometry) — and writes
-`08_processing/geometry_coverage.csv` **derived from that column**: one row
+when there is no contour (NULL together with the geometry) — and an
+`osm_id` VARCHAR column carrying the OSM element reference
+(`relation/<id>` or `way/<id>`, the same convention as
+`element_overrides`) of the contour this step filled. The id is read from
+the same Overpass responses that carry the geometry — never fetched
+additionally — so it is NULL on every other row (Admin Express geometries,
+historical versions, entities still without a contour):
+`osm_id IS NOT NULL ⇔ geometry_source = 'osm'`.
+
+The step also writes `08_processing/geometry_coverage.csv` **derived from
+the `geometry_source` column**: one row
 per **currently valid** entity (`end_date IS NULL`) of the six tables, with
 the source of its contour — `adminexpress` (step 07), `osm` (filled by this
 step) or `none` (NULL column value, still without contour). A per-entity
@@ -137,7 +148,7 @@ flowchart LR
 | Curated elements | `element_overrides` maps an INSEE code to an explicit OSM element (`way/<id>`/`relation/<id>`), fetched by id; malformed reference fails the run; ignored with a warning when the code is not missing a contour | `parse_element_ref`, `assemble_element_geometry` |
 | Member roles | Only `outer`/`inner`/empty way members form the contour; other roles (`admin_centre`…) are ignored | `assemble_relation_geometry` |
 | Ring assembly | Ways are chained end-to-end (reversed as needed); chains that cannot be closed are dropped with a warning; inner rings attach to the smallest containing outer ring | `_chain_way_segments`, `_rings_to_wkt` |
-| Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved; `geometry_source` is set to `osm` on the filled rows (the step-07 value is kept otherwise) | export query |
+| Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved; `geometry_source` is set to `osm` and `osm_id` records the OSM element reference (`relation/<id>`/`way/<id>`) on the filled rows (NULL elsewhere; the step-07 values are kept otherwise) | export query |
 | Resilience | A failing Overpass query (e.g. 502 saturation) only affects its own prefix: logged, skipped, entities keep NULL | `merge_osm_geometry` |
 | Offline | `overpass` is a known offline source: raw JSON responses are read from `<dir>/overpass/` or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped | `merge_osm_geometry`, `main.py` |
 | Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`, read from the `geometry_source` column of the exported files; never fails the run | `write_geometry_coverage_report` |
@@ -178,9 +189,9 @@ sequenceDiagram
         M->>F: cache the raw response (raw/)
         M->>M: assemble WKT (closed way = single outer ring)
     end
-    M->>D: osm_geometries(code, geometry) + validity check
+    M->>D: osm_geometries(code, geometry, osm_id) + validity check
     loop each entity table
-        M->>D: LEFT JOIN ON end_date IS NULL, COALESCE geometry, geometry_source
+        M->>D: LEFT JOIN ON end_date IS NULL, COALESCE geometry, geometry_source, osm_id
         M->>F: COPY TO 08_processing/<entity>.parquet
         M->>F: replace insee_* registry entry
     end
