@@ -533,6 +533,13 @@ def _select_relation_by_name(
             f'"{name}" (score {score:.0f}, admin_level matches the expected '
             f"{expected_admin_level})"
         )
+    elif expected_admin_level is None:
+        # No admin_level preference for this entity type: the match itself is
+        # the expected outcome, it is not a warning.
+        logger.info(
+            f'Name fallback: "{label}" matched OSM relation {relation_id} '
+            f'"{name}" (score {score:.0f})'
+        )
     else:
         logger.warning(
             f'Name fallback: "{label}" matched OSM relation {relation_id} '
