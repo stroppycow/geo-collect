@@ -110,14 +110,14 @@ def get_postal_codes_current_geo_entity(
         laposte_labels.extend(
             [x[2] for x in hexasmal_data_dict[insee_code] if len(x) > 2]
         )
-        laposte_labels = list({x for x in laposte_labels if isinstance(x, str)})
+        laposte_labels = sorted({x for x in laposte_labels if isinstance(x, str)})
         if len(laposte_labels) > 0:
             if re.search(pattern="[(]Canton d", string=insee_label) is not None:
                 for laposte_label in laposte_labels:
                     if is_label_location_similar(
                         laposte_label, insee_label, first_word_only=True
                     ):
-                        return list(
+                        return sorted(
                             {
                                 x[1]
                                 for x in hexasmal_data_dict[insee_code]
@@ -129,7 +129,7 @@ def get_postal_codes_current_geo_entity(
                     if is_label_location_similar(
                         laposte_label, insee_label, first_word_only=False
                     ):
-                        return list(
+                        return sorted(
                             {
                                 x[1]
                                 for x in hexasmal_data_dict[insee_code]
