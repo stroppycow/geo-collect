@@ -361,16 +361,8 @@ def merge_postal_codes(
     insee_colname_insee_code_label = "insee_code"
 
     logger.info(
-        re.sub(
-            string="""
-            Add columns postal_codes and postal_codes_count
-            to the communes and arrondissents_municipaux tables.
-            """.replace("\r\n", "\n")
-            .replace("\n", " ")
-            .replace("\t", " "),
-            pattern=r"[ ]+",
-            repl=" ",
-        )
+        "Add columns postal_codes and postal_codes_count to the communes "
+        "and arrondissements_municipaux tables."
     )
     communes_metadata = current_stored_data.get_data(key="insee_communes")
     communes_path = communes_metadata.path
@@ -660,15 +652,18 @@ def merge_postal_codes(
         )
         for v in graph.vs
     ]
-    current_count_assigned = len(
-        [True for x in graph.vs[graph_postal_codes_attributes] if len(x) > 0]
+    count_with_postal_codes = sum(
+        1 for codes in graph.vs[graph_postal_codes_attributes] if codes
     )
-    previous_count_affected = 0
+    logger.info(
+        f"Hexasmal label matching assigned postal codes to "
+        f"{count_with_postal_codes} entities"
+    )
 
-    print(f"current_count_assigned : {current_count_assigned}")
-    print(f"previous_count_affected : {previous_count_affected}")
-
-    while current_count_assigned > previous_count_affected:
+    previous_count = 0
+    passes = 0
+    while count_with_postal_codes > previous_count:
+        passes += 1
         get_postal_codes_historical_geo_entity(
             graph=graph,
             hexasmal_data_dict=hexasmal_data_dict,
@@ -677,12 +672,19 @@ def merge_postal_codes(
             insee_colname_insee_code_label=insee_colname_insee_code_label,
             postal_codes_attribute=graph_postal_codes_attributes,
         )
-        previous_count_affected = current_count_assigned
-        current_count_assigned = len(
-            [True for x in graph.vs[graph_postal_codes_attributes] if len(x) > 0]
+        previous_count = count_with_postal_codes
+        count_with_postal_codes = sum(
+            1 for codes in graph.vs[graph_postal_codes_attributes] if codes
         )
-        print(f"current_count_assigned : {current_count_assigned}")
-        print(f"previous_count_affected : {previous_count_affected}")
+        logger.info(
+            f"Postal code retrodiction pass {passes}: "
+            f"{count_with_postal_codes - previous_count} entities gained a "
+            f"postal code ({count_with_postal_codes} in total)"
+        )
+    logger.info(
+        f"Postal code retrodiction converged after {passes} passes: "
+        f"{count_with_postal_codes} entities with a postal code"
+    )
 
     assign_postal_codes_from_arrondissements(
         graph=graph,
@@ -827,14 +829,6 @@ def merge_postal_codes(
         ),
     )
     logger.info(
-        re.sub(
-            string="""
-            Added columns postal_codes and postal_codes_count
-            to the communes and arrondissents_municipaux tables.
-            """.replace("\r\n", "\n")
-            .replace("\n", " ")
-            .replace("\t", " "),
-            pattern=r"[ ]+",
-            repl=" ",
-        )
+        "Added columns postal_codes and postal_codes_count to the communes "
+        "and arrondissements_municipaux tables."
     )
