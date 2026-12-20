@@ -8,6 +8,7 @@ what are the data flows and dependencies?**
 ```mermaid
 flowchart TB
     CLI[cli.py<br/>Typer] --> MAIN[main.py<br/>collect_geo_data]
+    CLI --> CACHE[cache/<br/>cache_raw_data<br/>restore_cache]
     MAIN --> ACQ[acquisition/]
     MAIN --> PROC[processings/]
     PROC --> GRAPH[graph/graph_event.py]
@@ -16,6 +17,8 @@ flowchart TB
     ACQ --> CHECKS_IGN[suppliers/adminexpress/checks/<br/>5 checks]
     ACQ --> CONFIG[config.py<br/>pydantic]
     UTILS[utils/<br/>duckdb, logging] --> MAIN
+    UTILS --> CACHE
+    CACHE --> S3[(S3 / local<br/>destination)]
     META[metadata.py<br/>InfoCurrentStoredData] --> MAIN
     META --> PROC
     subgraph DuckDB
@@ -29,12 +32,13 @@ flowchart TB
 
 | Module | Responsibility |
 |---|---|
-| `cli.py` | Typer boundary: command-line options → `main.collect_geo_data` |
-| `main.py` | Pipeline orchestration, working directory management, clean connection shutdown |
+| `cli.py` | Typer boundary: `collect` options → `main.collect_geo_data`; `cache`/`restore` options → `cache.cache_raw_data` / `cache.restore_cache` |
+| `main.py` | Pipeline orchestration, working directory management, offline raw-directory resolution (canonical and pipeline layouts), clean connection shutdown |
+| `cache/` | Export of the raw data of the last computation (raw directories of the acquisition sources) to a local folder or S3 in the canonical offline layout, and restoration of such a cache, with replacement confirmation |
 | `acquisition/config.py` | pydantic models `AcquisitionConfig` / `ErrorHandlerConfig` + YAML/JSON loading |
 | `acquisition/suppliers/{insee,laposte,adminexpress}/requests.py` | HTTP/SPARQL/catalog requests per entity type, raw file writing (CSV / GeoParquet) |
 | `acquisition/suppliers/{insee,laposte,adminexpress}/checks/` | Post-download quality checks (`Check*` classes) |
-| `processings/` | The eight pipeline steps (`download_*`, `*_correction`, `communes_typology`, `postal_codes_merge`, `adminexpress_geometry_merge`, `osm_geometry_merge`) |
+| `processings/` | The nine pipeline steps (`download_*`, `*_correction`, `communes_typology`, `postal_codes_merge`, `adminexpress_geometry_merge`, `osm_geometry_merge`, `historical_geometries_merge`) |
 | `graph/graph_event.py` | `igraph` event graph built from the DuckDB views |
 | `metadata.py` | Registry of loaded data (`InfoCurrentStoredData`) and column typing (`ColumnDataType`) |
 | `utils/duckdb.py` | DuckDB connection setup (ICU/JSON/spatial extensions, memory/thread limits) |
@@ -48,12 +52,12 @@ sequenceDiagram
     participant M as collect_geo_data
     participant D as DuckDB
     participant F as File system
-    U->>C: geo_data_collector --acquisition-config-file ...
+    U->>C: geo_data_collector collect --acquisition-config-file ...
     C->>M: typed options
     M->>F: working directory creation
     M->>D: init (extensions, threads, limits)
-    loop Steps 01 to 06
-        M->>F: read config / write CSV + registry
+    loop Steps 01 to 09
+        M->>F: read config / write CSV or GeoParquet + registry
         M->>D: SQL views + check queries
         D-->>M: results (anomalous row = failure)
     end
@@ -70,7 +74,7 @@ sequenceDiagram
    downstream steps only read this registry.
 3. **Queries in templates**: SQL lives in `.mustashe.sql` files rendered by
    pystache — never SQL concatenated in Python.
-4. **A single graph**: steps 03, 04 and 05 build the event graph through
+4. **A single graph**: steps 03, 04, 05 and 09 build the event graph through
    the same function
    [`build_history_graph_of_geo_entities`](../reference/graph.md).
 5. **GeoParquet stays GeoParquet**: the Admin Express COG layers (step 06)

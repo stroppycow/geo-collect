@@ -130,8 +130,8 @@ class RequestLaPosteHexasmal:
                 url=self.acquisition_config.endpoint_url,
                 data=None,
                 timeout=(
-                    self.acquisition_config.read_timeout,
                     self.acquisition_config.connect_timeout,
+                    self.acquisition_config.read_timeout,
                 ),
             ) as response:
                 if response.status_code != 200:

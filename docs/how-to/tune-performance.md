@@ -14,7 +14,7 @@ limited memory.
 ## Example: 16 GB RAM machine
 
 ```bash
-poetry run geo_data_collector \
+poetry run geo_data_collector collect \
     --threads 4 \
     --duckdb-memory-limit "8GB" \
     --duckdb-max-temp-directory-size "30GB" \
@@ -33,7 +33,7 @@ poetry run geo_data_collector \
 ## Log to diagnose
 
 ```bash
-poetry run geo_data_collector --loglevel DEBUG --log-file collection.log ...
+poetry run geo_data_collector collect --loglevel DEBUG --log-file collection.log ...
 ```
 
 The log file keeps the trace of queries and durations, including when the

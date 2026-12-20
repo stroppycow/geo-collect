@@ -11,7 +11,8 @@ python -m pip install --upgrade pip
 python -m pip install poetry
 poetry install
 
-aws s3 cp --recursive s3://shz42c/geo/cache/ ./data/
+mkdir -p ./raw-data
+aws s3 cp --recursive s3://shz42c/geo/cache/ ./raw-data/
 
 code-server --install-extension ms-pyright.pyright
 

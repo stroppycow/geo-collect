@@ -1,6 +1,6 @@
 # Processings API
 
-Module `rnipp_geo_data_collector.processings`: the eight pipeline steps.
+Module `rnipp_geo_data_collector.processings`: the nine pipeline steps.
 Each function is documented by its step card.
 
 | Function | Card |
@@ -13,6 +13,7 @@ Each function is documented by its step card.
 | `download_adminexpress_data` | [06 — Download Admin Express COG](../explanation/steps/06-download-adminexpress-cog.md) |
 | `merge_adminexpress_geometry` | [07 — Merge Admin Express geometries](../explanation/steps/07-adminexpress-geometry-merge.md) |
 | `merge_osm_geometry` | [08 — Fill missing contours from OpenStreetMap](../explanation/steps/08-osm-geometry-fill.md) |
+| `merge_historical_geometries` | [09 — Deduce the historical contours](../explanation/steps/09-historical-geometries.md) |
 
 ## Download
 
@@ -33,3 +34,5 @@ Each function is documented by its step card.
 ::: rnipp_geo_data_collector.processings.adminexpress_geometry_merge
 
 ::: rnipp_geo_data_collector.processings.osm_geometry_merge
+
+::: rnipp_geo_data_collector.processings.historical_geometries_merge

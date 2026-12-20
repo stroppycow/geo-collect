@@ -203,8 +203,8 @@ class RequestCOG(ABC):
                 data="format=text/csv&query=" + quote_plus(request_str),
                 headers=RequestCOG.headers,
                 timeout=(
-                    self.acquisition_config.read_timeout,
                     self.acquisition_config.connect_timeout,
+                    self.acquisition_config.read_timeout,
                 ),
             ) as response:
                 if response.status_code != 200:

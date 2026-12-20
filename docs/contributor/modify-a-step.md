@@ -45,7 +45,7 @@ Typical changes and where to make them:
 ```bash
 poetry run ruff check .
 poetry run pyright
-poetry run geo_data_collector \
+poetry run geo_data_collector collect \
     --acquisition-config-file config/config-acquisition.yaml \
     --exceptions-handler-config-file config/config-exceptions-handler.yaml \
     --working-directory /tmp/check --overwrite-working-directory

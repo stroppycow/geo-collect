@@ -1,0 +1,344 @@
+"""Cache the raw data of the last computation for the offline mode.
+
+The :func:`cache_raw_data` entry point exports the raw files downloaded by
+a ``collect`` run — the ``raw/`` directory of each acquisition source
+(steps 01 INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass) — to a
+destination: a local directory or an S3 bucket/prefix (``s3://bucket/prefix``),
+in the canonical offline layout (``<dest>/insee/``, ``<dest>/laposte/``,
+``<dest>/adminexpress/``, ``<dest>/overpass/``). The result can be fed back
+to ``collect`` through ``--offline-data-directory`` as-is. The
+:func:`restore_cache` entry point does the reverse for an S3 cache: it
+materialises it into a local directory.
+
+When the destination already holds content, the user is asked to confirm its
+complete removal and the replacement; ``--force`` (``force=True``) skips the
+prompt. The S3 client settings are optional and fall back to the standard
+``AWS_*`` environment variables (boto3 default chain).
+"""
+
+import logging
+import sys
+from pathlib import Path
+
+import typer
+
+from ..utils.logging import configure_logging
+from ..utils.offline import SOURCE_STEP_RAW_DIRS
+from .content import ContentSummary, RawFile, format_size
+from .local import LocalDestination, copy_local_tree
+from .s3 import S3Destination
+
+logger = logging.getLogger(__name__)
+
+_S3_SCHEME_PREFIX = "s3://"
+
+
+def parse_destination(
+    destination: str,
+    s3_endpoint_url: str | None = None,
+    s3_region: str | None = None,
+    s3_access_key_id: str | None = None,
+    s3_secret_access_key: str | None = None,
+    s3_session_token: str | None = None,
+) -> LocalDestination | S3Destination:
+    """Build the destination backend from an ``s3://`` URI or a local path."""
+    if destination.lower().startswith(_S3_SCHEME_PREFIX):
+        return S3Destination(
+            destination,
+            endpoint_url=s3_endpoint_url,
+            region_name=s3_region,
+            access_key_id=s3_access_key_id,
+            secret_access_key=s3_secret_access_key,
+            session_token=s3_session_token,
+        )
+    return LocalDestination(Path(destination).expanduser().resolve())
+
+
+def _check_local_destination_safety(
+    source: Path,
+    destination: Path,
+    *,
+    source_label: str = "working directory",
+    destination_label: str = "Cache destination",
+) -> None:
+    """Refuse a local destination that overlaps the source directory.
+
+    Clearing a destination that is the source itself, an ancestor of it, or
+    a descendant of it would delete (part of) the source before it is
+    copied.
+    """
+    if destination == source:
+        raise RuntimeError(
+            f"{destination_label} {destination} is the {source_label} itself: "
+            "refusing to clear it. Choose another destination."
+        )
+    if destination in source.parents:
+        raise RuntimeError(
+            f"{destination_label} {destination} is a parent of the "
+            f"{source_label} {source}: clearing it would delete the source. "
+            "Choose another destination."
+        )
+    if source in destination.parents:
+        raise RuntimeError(
+            f"{destination_label} {destination} is inside the {source_label} "
+            f"{source}: clearing it would delete part of the source. Choose "
+            "another destination."
+        )
+
+
+def _confirm_replacement(
+    destination: LocalDestination | S3Destination,
+    content: ContentSummary,
+    *,
+    replace_with: str,
+    action: str,
+    extra_warning: str = "",
+) -> None:
+    """Ask the user to confirm the deletion of the destination content.
+
+    ``replace_with`` completes the prompt ("Delete all of it and
+    ..."), ``action`` names the operation in the non-terminal hint, and
+    ``extra_warning`` is appended to the prompt (e.g. the whole-bucket
+    warning). Raises ``RuntimeError`` without a terminal (re-run with
+    ``--force``) and ``typer.Abort`` when the user declines.
+    """
+    if not sys.stdin.isatty():
+        raise RuntimeError(
+            f"The destination {destination.label()} already contains "
+            f"{content.file_count} file(s) "
+            f"({format_size(content.total_bytes)}). Replacing its content "
+            "requires a confirmation that is impossible without a terminal: "
+            f"re-run with --force to delete the existing content and {action}."
+        )
+    confirmed = typer.confirm(
+        f"The destination {destination.label()} contains "
+        f"{content.file_count} file(s) "
+        f"({format_size(content.total_bytes)}).{extra_warning} "
+        f"Delete all of it and {replace_with}?",
+        default=False,
+    )
+    if not confirmed:
+        logger.warning("Aborted by the user")
+        raise typer.Abort()
+
+
+def _collect_raw_files(working_directory: Path) -> list[RawFile]:
+    """Collect the raw files of every present acquisition source.
+
+    Returns ``(file, relative path)`` pairs in the canonical offline layout
+    (``<source>/<filename>``). Sources whose raw directory is missing or
+    empty are skipped (partial runs); raises when no raw file at all was
+    found.
+    """
+    files: list[RawFile] = []
+    for source, step_raw in SOURCE_STEP_RAW_DIRS.items():
+        raw_dir = working_directory / step_raw
+        if not raw_dir.is_dir():
+            logger.info(f"Source {source}: no raw directory {raw_dir} — skipped")
+            continue
+        source_files = sorted(path for path in raw_dir.rglob("*") if path.is_file())
+        if not source_files:
+            logger.info(f"Source {source}: raw directory {raw_dir} is empty — skipped")
+            continue
+        files.extend(
+            (path, f"{source}/{path.relative_to(raw_dir).as_posix()}")
+            for path in source_files
+        )
+        logger.info(
+            f"Source {source}: exporting {len(source_files)} raw file(s) from {raw_dir}"
+        )
+    if not files:
+        raise RuntimeError(
+            f"No raw data found in the working directory {working_directory}: "
+            "nothing to cache (expected at least one of: "
+            + ", ".join(SOURCE_STEP_RAW_DIRS.values())
+            + ")"
+        )
+    return files
+
+
+def cache_raw_data(
+    working_directory: str | Path,
+    destination: str,
+    force: bool = False,
+    s3_endpoint_url: str | None = None,
+    s3_region: str | None = None,
+    s3_access_key_id: str | None = None,
+    s3_secret_access_key: str | None = None,
+    s3_session_token: str | None = None,
+    loglevel: str = "INFO",
+    log_stdout: bool = True,
+    log_file: str | Path | None = None,
+) -> None:
+    """Export the raw data of the last computation to ``destination``.
+
+    ``destination`` is a local directory path or an ``s3://bucket/prefix``
+    URI. The raw files of each acquisition source (the ``raw/`` directories
+    of steps 01, 02, 06 and 08) are exported in the canonical offline
+    layout (``<destination>/insee/``, ``<destination>/laposte/``,
+    ``<destination>/adminexpress/``, ``<destination>/overpass/``), ready to
+    be fed back to ``collect`` through ``--offline-data-directory``.
+    Existing content at the destination is completely removed and replaced:
+    the user is asked to confirm this removal unless ``force`` is set.
+    Errors are raised as ``RuntimeError``; a declined confirmation raises
+    ``typer.Abort``.
+    """
+    configure_logging(loglevel=loglevel, log_stdout=log_stdout, log_file=log_file)
+
+    source = Path(working_directory)
+    if not source.is_dir():
+        raise RuntimeError(
+            f"Working directory {source} does not exist or is not a directory"
+        )
+    source = source.resolve()
+
+    files = _collect_raw_files(source)
+
+    parsed_destination = parse_destination(
+        destination,
+        s3_endpoint_url=s3_endpoint_url,
+        s3_region=s3_region,
+        s3_access_key_id=s3_access_key_id,
+        s3_secret_access_key=s3_secret_access_key,
+        s3_session_token=s3_session_token,
+    )
+    if isinstance(parsed_destination, LocalDestination):
+        _check_local_destination_safety(source, parsed_destination.path)
+
+    logger.info(f"Caching the raw data of {source} to {parsed_destination.label()}")
+    content = parsed_destination.content()
+    if content is not None:
+        if isinstance(parsed_destination, S3Destination) and (
+            not parsed_destination.prefix
+        ):
+            logger.warning(
+                f"The destination s3://{parsed_destination.bucket} targets the "
+                "whole bucket: every object it holds would be deleted"
+            )
+        if force:
+            logger.info(
+                f"Removing the {content.file_count} existing file(s) "
+                f"({format_size(content.total_bytes)}) from "
+                f"{parsed_destination.label()} (--force)"
+            )
+        else:
+            whole_bucket_warning = ""
+            if isinstance(parsed_destination, S3Destination) and (
+                not parsed_destination.prefix
+            ):
+                whole_bucket_warning = (
+                    " WARNING: the destination is the whole bucket — every "
+                    "object it holds would be deleted."
+                )
+            _confirm_replacement(
+                parsed_destination,
+                content,
+                replace_with=f"replace it with the raw data of {source}",
+                action="cache the raw data",
+                extra_warning=whole_bucket_warning,
+            )
+
+    parsed_destination.clear()
+    summary = parsed_destination.upload_files(files)
+    logger.info(
+        f"Cached {summary.file_count} raw file(s) "
+        f"({format_size(summary.total_bytes)}) from {source} to "
+        f"{parsed_destination.label()}"
+    )
+
+
+def restore_cache(
+    source: str,
+    target: str,
+    force: bool = False,
+    s3_endpoint_url: str | None = None,
+    s3_region: str | None = None,
+    s3_access_key_id: str | None = None,
+    s3_secret_access_key: str | None = None,
+    s3_session_token: str | None = None,
+    loglevel: str = "INFO",
+    log_stdout: bool = True,
+    log_file: str | Path | None = None,
+) -> None:
+    """Restore a cached raw-data export into the local ``target`` directory.
+
+    ``source`` is a local directory path or an ``s3://bucket/prefix`` URI
+    (same S3 settings as :func:`cache_raw_data`). The cache tree is
+    materialised below ``target``, so it can be fed back to ``collect``
+    through ``--offline-data-directory``. Existing content at ``target`` is
+    completely removed unless ``force`` is set; errors are raised as
+    ``RuntimeError`` and a declined confirmation raises ``typer.Abort``.
+    """
+    configure_logging(loglevel=loglevel, log_stdout=log_stdout, log_file=log_file)
+
+    parsed_source = parse_destination(
+        source,
+        s3_endpoint_url=s3_endpoint_url,
+        s3_region=s3_region,
+        s3_access_key_id=s3_access_key_id,
+        s3_secret_access_key=s3_secret_access_key,
+        s3_session_token=s3_session_token,
+    )
+    if isinstance(parsed_source, LocalDestination) and (
+        not parsed_source.path.is_dir()
+    ):
+        raise RuntimeError(
+            f"Cache source {parsed_source.path} does not exist or is not a directory"
+        )
+    content = parsed_source.content()
+    if content is None:
+        raise RuntimeError(
+            f"The cache source {parsed_source.label()} is empty or does not "
+            "exist: nothing to restore"
+        )
+    if isinstance(parsed_source, S3Destination) and not parsed_source.prefix:
+        logger.warning(
+            f"The source s3://{parsed_source.bucket} targets the whole bucket: "
+            "every object it holds would be downloaded into the target"
+        )
+
+    target_destination = LocalDestination(Path(target).expanduser().resolve())
+    if isinstance(parsed_source, LocalDestination):
+        _check_local_destination_safety(
+            parsed_source.path,
+            target_destination.path,
+            source_label="cache source",
+            destination_label="Restore target",
+        )
+
+    logger.info(f"Restoring {parsed_source.label()} into {target_destination.label()}")
+    target_content = target_destination.content()
+    if target_content is not None:
+        if force:
+            logger.info(
+                f"Removing the {target_content.file_count} existing file(s) "
+                f"({format_size(target_content.total_bytes)}) from "
+                f"{target_destination.label()} (--force)"
+            )
+        else:
+            whole_bucket_warning = ""
+            if isinstance(parsed_source, S3Destination) and (not parsed_source.prefix):
+                whole_bucket_warning = (
+                    " WARNING: the source is the whole bucket — every object "
+                    "it holds would be downloaded into the target."
+                )
+            _confirm_replacement(
+                target_destination,
+                target_content,
+                replace_with=(
+                    f"replace it with the cached raw data {parsed_source.label()}"
+                ),
+                action="restore the cached raw data",
+                extra_warning=whole_bucket_warning,
+            )
+
+    target_destination.clear()
+    if isinstance(parsed_source, S3Destination):
+        summary = parsed_source.download_to(target_destination.path)
+    else:
+        summary = copy_local_tree(parsed_source.path, target_destination.path)
+    logger.info(
+        f"Restored {summary.file_count} file(s) "
+        f"({format_size(summary.total_bytes)}) from "
+        f"{parsed_source.label()} to {target_destination.label()}"
+    )

@@ -115,7 +115,7 @@ sequenceDiagram
 
 ```bash
 poetry run ruff check . && poetry run pyright
-poetry run geo_data_collector --working-directory /tmp/test-cp \
+poetry run geo_data_collector collect --working-directory /tmp/test-cp \
     --overwrite-working-directory
 python -c "
 import csv

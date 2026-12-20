@@ -54,7 +54,7 @@ For field details, see [Configuration](../reference/configuration.md).
 ## Check that the configuration is loaded
 
 ```bash
-poetry run geo_data_collector --loglevel DEBUG ... 2>&1 | grep "Loading acquisition config"
+poetry run geo_data_collector collect --loglevel DEBUG ... 2>&1 | grep "Loading acquisition config"
 ```
 
 The log shows the loaded file path; any YAML syntax or type error (e.g. a

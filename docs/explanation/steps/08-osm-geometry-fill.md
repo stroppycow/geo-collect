@@ -150,7 +150,7 @@ flowchart LR
 | Ring assembly | Ways are chained end-to-end (reversed as needed); chains that cannot be closed are dropped with a warning; inner rings attach to the smallest containing outer ring | `_chain_way_segments`, `_rings_to_wkt` |
 | Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved; `geometry_source` is set to `osm` and `osm_id` records the OSM element reference (`relation/<id>`/`way/<id>`) on the filled rows (NULL elsewhere; the step-07 values are kept otherwise) | export query |
 | Resilience | A failing Overpass query (e.g. 502 saturation) only affects its own prefix: logged, skipped, entities keep NULL | `merge_osm_geometry` |
-| Offline | `overpass` is a known offline source: raw JSON responses are read from `<dir>/overpass/` or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped | `merge_osm_geometry`, `main.py` |
+| Offline | `overpass` is a known offline source: raw JSON responses are read from the offline directory (`<dir>/overpass/`, or `<dir>/08_processing/raw/` when it holds a previous working directory) or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped | `merge_osm_geometry`, `main.py` |
 | Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`, read from the `geometry_source` column of the exported files; never fails the run | `write_geometry_coverage_report` |
 | Registry | The six `insee_*` entries are replaced by the 08 outputs | `current_stored_data.replace_data` |
 
@@ -225,7 +225,7 @@ sequenceDiagram
 ```bash
 poetry run ruff check . && poetry run pyright
 # Full run, COG sources offline, Overpass online:
-poetry run geo_data_collector \
+poetry run geo_data_collector collect \
     --acquisition-config-file config/config-acquisition.yaml \
     --exceptions-handler-config-file config/config-exceptions-handler.yaml \
     --working-directory /tmp/test-osm --overwrite-working-directory \

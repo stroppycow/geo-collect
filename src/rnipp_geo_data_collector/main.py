@@ -11,6 +11,7 @@ from .processings.communes_typology import typologize_communes
 from .processings.download_adminexpress_data import download_adminexpress_data
 from .processings.download_cog_data import download_cog_data
 from .processings.download_laposte_data import download_laposte_data
+from .processings.historical_geometries_merge import merge_historical_geometries
 from .processings.metropolitan_france_dummy_correction import (
     correct_metropolitan_france_dummy,
 )
@@ -18,6 +19,7 @@ from .processings.osm_geometry_merge import merge_osm_geometry
 from .processings.postal_codes_merge import merge_postal_codes
 from .utils.duckdb import init_duckdb_connection
 from .utils.logging import configure_logging
+from .utils.offline import SOURCE_STEP_RAW_DIRS
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,30 @@ def _close_duckdb_connection(duckdb_connection: duckdb.DuckDBPyConnection) -> No
 
 
 _KNOWN_OFFLINE_SOURCES = ("insee", "laposte", "adminexpress", "overpass")
+
+
+def _resolve_offline_raw_dir(base_dir: Path, source: str) -> Path:
+    """Resolve the raw directory of ``source`` within an offline data
+    directory, accepting both layouts:
+
+    1. the canonical offline layout ``<dir>/<source>/`` (takes precedence,
+       so pre-cache offline directories keep working),
+    2. the pipeline layout ``<dir>/<NN>_processing/raw/`` (the working
+       directory shape, as archived by the ``cache`` command).
+
+    Falls back to the canonical candidate so a missing-file error mentions
+    the expected offline path.
+    """
+    canonical = base_dir / source
+    if canonical.is_dir():
+        return canonical
+    step_raw = base_dir / SOURCE_STEP_RAW_DIRS[source]
+    if step_raw.is_dir():
+        logger.info(
+            f"Source {source}: reading raw files from the pipeline layout {step_raw}"
+        )
+        return step_raw
+    return canonical
 
 
 def _parse_offline_sources(
@@ -141,10 +167,10 @@ def collect_geo_data(
             )
             logger.info(
                 f"Offline sources {strict_sources}: raw files are read from "
-                f"{offline_data_directory_path} "
-                "(<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/, "
-                "<dir>/overpass/); no download will "
-                "be attempted for these sources"
+                f"{offline_data_directory_path} (layout: <dir>/<source>/ or "
+                "<dir>/<NN>_processing/raw/, i.e. also a previous working "
+                "directory); "
+                "no download will be attempted for these sources"
             )
         if overpass_cache_first:
             logger.info(
@@ -207,12 +233,13 @@ def collect_geo_data(
     current_stored_data = InfoCurrentStoredData()
 
     def _offline_raw_dir(source: str) -> Path | None:
-        """Raw directory of an offline source: ``<offline-data-directory>/<source>/``
-        (e.g. ``<dir>/adminexpress/``), named after the source — not after the
-        processing step order."""
+        """Raw directory of an offline source within the offline data
+        directory, in either layout: ``<dir>/<source>/`` (canonical, named
+        after the source) or ``<dir>/<NN>_processing/raw/`` (pipeline layout,
+        as archived by the ``cache`` command)."""
         if offline_data_directory_path is None or source not in active_offline_sources:
             return None
-        return offline_data_directory_path / source
+        return _resolve_offline_raw_dir(offline_data_directory_path, source)
 
     # Download COG data
     try:
@@ -312,7 +339,9 @@ def collect_geo_data(
     if offline_data_directory_path is not None and (
         overpass_strict_offline or overpass_cache_first
     ):
-        overpass_offline_raw_dir = offline_data_directory_path / "overpass"
+        overpass_offline_raw_dir = _resolve_offline_raw_dir(
+            offline_data_directory_path, "overpass"
+        )
 
     try:
         merge_osm_geometry(
@@ -327,6 +356,17 @@ def collect_geo_data(
         _close_duckdb_connection(duckdb_connection)
         logger.error("Failed to merge OpenStreetMap geometries")
         raise RuntimeError(f"Failed to merge OpenStreetMap geometries: {e}") from e
+
+    try:
+        merge_historical_geometries(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "09_processing",
+        )
+    except Exception as e:
+        _close_duckdb_connection(duckdb_connection)
+        logger.error("Failed to deduce the historical geometries")
+        raise RuntimeError(f"Failed to deduce the historical geometries: {e}") from e
 
     try:
         duckdb_connection.close()

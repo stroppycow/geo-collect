@@ -102,7 +102,7 @@ sequenceDiagram
 
 ```bash
 poetry run ruff check . && poetry run pyright
-poetry run geo_data_collector --working-directory /tmp/test-laposte \
+poetry run geo_data_collector collect --working-directory /tmp/test-laposte \
     --overwrite-working-directory
 ls /tmp/test-laposte/02_processing/
 ```

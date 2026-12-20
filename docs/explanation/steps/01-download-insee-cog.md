@@ -124,7 +124,7 @@ sequenceDiagram
 
 ```bash
 poetry run ruff check . && poetry run pyright
-poetry run geo_data_collector --acquisition-config-file config/config-acquisition.yaml \
+poetry run geo_data_collector collect --acquisition-config-file config/config-acquisition.yaml \
     --exceptions-handler-config-file config/config-exceptions-handler.yaml \
     --working-directory /tmp/test-cog --overwrite-working-directory
 ls /tmp/test-cog/01_processing/cleaned/

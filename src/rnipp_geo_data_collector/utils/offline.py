@@ -5,6 +5,17 @@ from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
+# Raw directory of each acquisition source within the pipeline layout — the
+# shape of the working directory produced by ``collect``. Shared by the
+# offline raw-directory resolution (``main.py``) and the raw-data cache
+# export (``cache/``).
+SOURCE_STEP_RAW_DIRS = {
+    "insee": "01_processing/raw",
+    "laposte": "02_processing/raw",
+    "adminexpress": "06_processing/raw",
+    "overpass": "08_processing/raw",
+}
+
 
 class _OutputPathsWithRaw(Protocol):
     @property
@@ -31,10 +42,12 @@ def send_or_use_offline_raw(
     """Download the raw file of a request, or — in offline mode — copy the
     pre-downloaded raw file from ``offline_raw_dir`` instead.
 
-    In offline mode, ``offline_raw_dir`` is the source sub-directory of the
-    offline data directory (``<offline-data-directory>/<source>/``, e.g.
-    ``<dir>/adminexpress/``) and the file is looked up by name. A missing file
-    fails loudly.
+    In offline mode, ``offline_raw_dir`` is the raw directory resolved for
+    the source inside the offline data directory: either the canonical
+    ``<offline-data-directory>/<source>/`` (e.g. ``<dir>/adminexpress/``) or
+    the pipeline layout ``<offline-data-directory>/<NN>_processing/raw/`` of
+    a previous working directory (see ``main._resolve_offline_raw_dir``).
+    The file is looked up by name. A missing file fails loudly.
     """
     if offline_raw_dir is None:
         request.send()

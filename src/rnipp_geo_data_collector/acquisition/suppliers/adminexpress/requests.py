@@ -80,8 +80,8 @@ def _get_json(
             url=url,
             headers={"Accept": "application/json"},
             timeout=(
-                acquisition_config.read_timeout,
                 acquisition_config.connect_timeout,
+                acquisition_config.read_timeout,
             ),
         ) as response:
             if response.status_code != 200:
@@ -274,8 +274,8 @@ class RequestAdminExpressCog(ABC):
                 data=None,
                 stream=True,
                 timeout=(
-                    self.acquisition_config.read_timeout,
                     self.acquisition_config.connect_timeout,
+                    self.acquisition_config.read_timeout,
                 ),
             ) as response:
                 if response.status_code != 200:

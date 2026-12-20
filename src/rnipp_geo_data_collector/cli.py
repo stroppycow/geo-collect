@@ -1,11 +1,14 @@
+from pathlib import Path
+
 import typer
 
+from .cache import cache_raw_data, restore_cache
 from .main import collect_geo_data
 
 app = typer.Typer()
 
 
-@app.command()
+@app.command("collect")
 def cmd_collect_geo_data(
     acquisition_config_file: str | None = typer.Option(
         None, help="Path to the acquisition configuration file"
@@ -28,9 +31,11 @@ def cmd_collect_geo_data(
     ),
     offline_data_directory: str | None = typer.Option(
         None,
-        help="Directory of pre-downloaded raw files, one sub-directory per source "
-        "(<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/); required with "
-        "--offline or --offline-sources",
+        help="Directory of pre-downloaded raw files: either one sub-directory "
+        "per source (<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/, "
+        "<dir>/overpass/) or a previous working directory "
+        "(<dir>/01_processing/raw/, <dir>/02_processing/raw/, ...); required "
+        "with --offline or --offline-sources",
     ),
     offline_sources: str | None = typer.Option(
         None,
@@ -83,6 +88,157 @@ def cmd_collect_geo_data(
         duckdb_extension_directory=duckdb_extension_directory,
         duckdb_memory_limit=duckdb_memory_limit,
         duckdb_max_temp_directory_size=duckdb_max_temp_directory_size,
+        loglevel=loglevel,
+        log_stdout=log_stdout,
+        log_file=log_file,
+    )
+
+
+@app.command("cache")
+def cmd_cache(
+    working_directory: str | None = typer.Option(
+        None,
+        help="Working directory to export the raw data from (the last "
+        "computation); defaults to ./output",
+    ),
+    destination: str = typer.Option(
+        ...,
+        help="Cache destination: a local directory path, or an S3 URI "
+        "('s3://bucket/prefix'). The raw files of each source (steps 01, 02, "
+        "06, 08) are exported in the canonical offline layout "
+        "(<dest>/insee/, <dest>/laposte/, <dest>/adminexpress/, "
+        "<dest>/overpass/), ready for --offline-data-directory. Existing "
+        "content is completely removed and replaced (confirmation prompt "
+        "unless --force)",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Do not prompt: delete the existing destination content and "
+        "replace it without confirmation",
+    ),
+    s3_endpoint_url: str | None = typer.Option(
+        None,
+        help="S3-compatible server endpoint URL; defaults to the "
+        "AWS_ENDPOINT_URL environment variable or the profile configuration",
+    ),
+    s3_region: str | None = typer.Option(
+        None,
+        help="S3 region; defaults to the AWS_REGION/AWS_DEFAULT_REGION "
+        "environment variables or the profile configuration",
+    ),
+    s3_access_key_id: str | None = typer.Option(
+        None,
+        help="S3 access key ID; defaults to the AWS_ACCESS_KEY_ID environment "
+        "variable or the credential chain (shared credentials file, IAM role)",
+    ),
+    s3_secret_access_key: str | None = typer.Option(
+        None,
+        help="S3 secret access key; defaults to the AWS_SECRET_ACCESS_KEY "
+        "environment variable or the credential chain (shared credentials "
+        "file, IAM role)",
+    ),
+    s3_session_token: str | None = typer.Option(
+        None,
+        help="S3 session token; defaults to the AWS_SESSION_TOKEN environment "
+        "variable or the credential chain",
+    ),
+    loglevel: str = typer.Option("INFO", help="Logging level"),
+    log_stdout: bool = typer.Option(
+        True,
+        "--log-stdout/--no-log-stdout",
+        help="Emit log messages to stdout",
+    ),
+    log_file: str | None = typer.Option(
+        None,
+        help="Path to a log file; if set, log messages are also written to this file",
+    ),
+):
+    if working_directory is None:
+        working_directory = str(Path.cwd() / "output")
+    cache_raw_data(
+        working_directory=working_directory,
+        destination=destination,
+        force=force,
+        s3_endpoint_url=s3_endpoint_url,
+        s3_region=s3_region,
+        s3_access_key_id=s3_access_key_id,
+        s3_secret_access_key=s3_secret_access_key,
+        s3_session_token=s3_session_token,
+        loglevel=loglevel,
+        log_stdout=log_stdout,
+        log_file=log_file,
+    )
+
+
+@app.command("restore")
+def cmd_restore(
+    source: str = typer.Option(
+        ...,
+        "--from",
+        help="Raw-data cache to restore (as stored by 'cache'): a local "
+        "directory path, or an S3 URI ('s3://bucket/prefix')",
+    ),
+    target: str = typer.Option(
+        ...,
+        "--to",
+        help="Local directory to restore the raw-data cache into (e.g. to "
+        "feed it back to 'collect --offline --offline-data-directory'); "
+        "existing content is completely removed (confirmation prompt unless "
+        "--force)",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Do not prompt: delete the existing target content and restore "
+        "without confirmation",
+    ),
+    s3_endpoint_url: str | None = typer.Option(
+        None,
+        help="S3-compatible server endpoint URL; defaults to the "
+        "AWS_ENDPOINT_URL environment variable or the profile configuration",
+    ),
+    s3_region: str | None = typer.Option(
+        None,
+        help="S3 region; defaults to the AWS_REGION/AWS_DEFAULT_REGION "
+        "environment variables or the profile configuration",
+    ),
+    s3_access_key_id: str | None = typer.Option(
+        None,
+        help="S3 access key ID; defaults to the AWS_ACCESS_KEY_ID environment "
+        "variable or the credential chain (shared credentials file, IAM role)",
+    ),
+    s3_secret_access_key: str | None = typer.Option(
+        None,
+        help="S3 secret access key; defaults to the AWS_SECRET_ACCESS_KEY "
+        "environment variable or the credential chain (shared credentials "
+        "file, IAM role)",
+    ),
+    s3_session_token: str | None = typer.Option(
+        None,
+        help="S3 session token; defaults to the AWS_SESSION_TOKEN environment "
+        "variable or the credential chain",
+    ),
+    loglevel: str = typer.Option("INFO", help="Logging level"),
+    log_stdout: bool = typer.Option(
+        True,
+        "--log-stdout/--no-log-stdout",
+        help="Emit log messages to stdout",
+    ),
+    log_file: str | None = typer.Option(
+        None,
+        help="Path to a log file; if set, log messages are also written to this file",
+    ),
+):
+    restore_cache(
+        source=source,
+        target=target,
+        force=force,
+        s3_endpoint_url=s3_endpoint_url,
+        s3_region=s3_region,
+        s3_access_key_id=s3_access_key_id,
+        s3_secret_access_key=s3_secret_access_key,
+        s3_session_token=s3_session_token,
         loglevel=loglevel,
         log_stdout=log_stdout,
         log_file=log_file,

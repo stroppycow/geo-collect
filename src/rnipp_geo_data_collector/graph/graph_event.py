@@ -5,7 +5,12 @@ import duckdb
 import igraph
 import pystache
 
-from ..metadata import ColumnDataType, GeoCSVFileMetadata, InfoCurrentStoredData
+from ..metadata import (
+    ColumnDataType,
+    GeoCSVFileMetadata,
+    GeoParquetFileMetadata,
+    InfoCurrentStoredData,
+)
 
 
 def find_column_index_in_duckdb_output(label: str, desc: list[tuple]) -> int:
@@ -192,13 +197,38 @@ def build_history_graph_of_geo_entities(
     tables: list[str],
     keep_columns: list[str] | None = None,
 ) -> igraph.Graph:
+    """Build the directed history graph of the geo entities of ``tables``.
+
+    One vertex per entity row (keyed by its ``uri``); for every geographic
+    event, the rows ending at that event are linked to the rows starting at
+    it (``end_event_uri`` → ``start_event_uri``), so an edge ``A -> B`` means
+    "B descends from A". The rows are read from the DuckDB import queries of
+    the registry metadata (CSV or GeoParquet); ``keep_columns`` restricts the
+    union view to the given columns (used by the step 09 to skip the heavy
+    geometry columns).
+
+    Args:
+        duckdb_connection: Active DuckDB connection.
+        current_stored_data: Registry of the currently stored datasets.
+        tables: Registry keys of the tables to union into the graph.
+        keep_columns: Optional list of column names to keep in the union
+            view (None keeps every column).
+
+    Returns:
+        The directed igraph of the geo entity movements.
+
+    Raises:
+        RuntimeError: If a table is not registered, its metadata is neither
+            a GeoCSVFileMetadata nor a GeoParquetFileMetadata, or a column
+            of the same name is specified differently across tables.
+    """
     table_name = "geo_entities_graph"
-    tables_list_metadata: list[GeoCSVFileMetadata] = []
+    tables_list_metadata: list[GeoCSVFileMetadata | GeoParquetFileMetadata] = []
     colnames: dict[str, ColumnDataType] = {}
     for t in tables:
         if t in current_stored_data.data:
             d = current_stored_data.get_data(t)
-            if isinstance(d, GeoCSVFileMetadata):
+            if isinstance(d, (GeoCSVFileMetadata, GeoParquetFileMetadata)):
                 tables_list_metadata.append(d)
                 for col in d.colnames:
                     if col.name in colnames:
@@ -222,7 +252,10 @@ def build_history_graph_of_geo_entities(
                         if keep_columns is None or col.name in keep_columns:
                             colnames[col.name] = col
             else:
-                raise RuntimeError(f"Table {t} is not a GeoCSVFileMetadata")
+                raise RuntimeError(
+                    f"Table {t} is neither a GeoCSVFileMetadata nor a "
+                    "GeoParquetFileMetadata"
+                )
         else:
             raise RuntimeError(f"Table {t} not found in current_stored_data")
 

@@ -97,7 +97,7 @@ Thumbs.db
 # =========================
 # Data files (à adapter)
 # =========================
-data/
+raw-data/
 *.csv
 *.xlsx
 *.parquet

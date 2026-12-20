@@ -40,6 +40,7 @@ docker run --rm \
     -v "$(pwd)/config:/data/config" \
     -v "$(pwd)/output:/data/output" \
     geo-collect \
+    collect \
     --acquisition-config-file /data/config/config-acquisition.yaml \
     --exceptions-handler-config-file /data/config/config-exceptions-handler.yaml \
     --working-directory /data/output

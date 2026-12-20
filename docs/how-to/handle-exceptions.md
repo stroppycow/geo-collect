@@ -31,7 +31,7 @@ Each `root` list accepts `AddOrReplace` objects (correction: URI
 ## Apply the correction at run time
 
 ```bash
-poetry run geo_data_collector \
+poetry run geo_data_collector collect \
     --exceptions-handler-config-file "./config/config-exceptions-handler.yaml" \
     ...
 ```

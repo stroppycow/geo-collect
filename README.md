@@ -25,10 +25,10 @@ step.
 | [Admin Express COG — IGN](https://data.geopf.fr/telechargement/resource/ADMIN-EXPRESS-COG) | Catalog + GeoParquet | Administrative boundaries millésimé on the same COG (5 layers: communes, départements, municipal arrondissements, territorial collectivities, associated or delegated communes) |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) (Overpass API) | HTTP / JSON | Boundary completion for territories not covered by IGN (French Polynesia, New Caledonia, Wallis and Futuna, TAAF, Clipperton…) — geometries under the [ODbL](https://www.openstreetmap.org/copyright) licence |
 
-### 8-step pipeline
+### 9-step pipeline
 
 The steps run in order and each one writes to its own numbered sub-directory
-(`01_processing` … `08_processing`): all intermediaries stay inspectable and
+(`01_processing` … `09_processing`): all intermediaries stay inspectable and
 runs are comparable.
 
 | Step | Name | Role |
@@ -41,6 +41,7 @@ runs are comparable.
 | 06 | Download Admin Express COG | Fetch the 5 IGN GeoParquet layers (latest edition resolved dynamically from the catalog) + checks |
 | 07 | Merge geometries | LEFT JOIN of the Admin Express contours onto the COG tables via the INSEE code |
 | 08 | OSM completion | Overpass queries (relations tagged `ref:INSEE`) **only** for active rows whose geometry is still NULL after step 07; a second pass matches the remaining codes by OSM name; entities OSM does not map as boundaries (the Île des Faisans) are paired through a curated element mapping; always writes a coverage report (`geometry_coverage.csv`) |
+| 09 | Historical contours | Deduction of the contours of the **historical** rows (`end_date` non-null) from internal data only: the "communes associées ou déléguées" layer of step 06 for the former communes, otherwise the event graph by **transitive closure** within the entity's own table (single reachable contour — exact when it shares the INSEE code, approximate when it is a merge chain — or union of the reachable contours of a split), with a cross-table fallback for the rows whose entity left its table (overseas status changes); always writes a coverage report (`historical_geometry_coverage.csv`) |
 
 Quality checks **fail loudly**: known COG anomalies are not hard-coded but
 declared in an exceptions YAML file (`--exceptions-handler-config-file`),
@@ -82,14 +83,14 @@ runs as an unprivileged user (`collector`, uid 1000).
 From the project root:
 
 ```bash
-poetry run geo_data_collector \
+poetry run geo_data_collector collect \
     --acquisition-config-file "./config/config-acquisition.yaml" \
     --exceptions-handler-config-file "./config/config-exceptions-handler.yaml" \
     --working-directory "./output" \
     --overwrite-working-directory
 ```
 
-The terminal shows the progress of the 8 pipeline steps (default log level:
+The terminal shows the progress of the 9 pipeline steps (default log level:
 `INFO`). The first download (COG + Hexasmal + Admin Express) takes a few
 minutes depending on the network.
 
@@ -110,37 +111,59 @@ output/
 ├── 06_processing/     # Admin Express COG: raw/, cleaned/ (GeoParquet)
 ├── 07_processing/     # GeoParquet with geometry + geometry_source columns
 │                      #   (IGN contours, source per row)
-└── 08_processing/     # Final GeoParquet files, completed by OpenStreetMap
-                           # (geometry + geometry_source + osm_id columns)
+├── 08_processing/     # GeoParquet files completed by OpenStreetMap
+│                      #   (geometry + geometry_source + osm_id columns)
+│   ├── communes.parquet
+│   ├── departements.parquet
+│   ├── collectivites_outremer.parquet
+│   ├── districts.parquet
+│   ├── circonscriptions.parquet
+│   ├── arrondissements_municipaux.parquet
+│   └── geometry_coverage.csv  # contour source of every active entity:
+│                              # adminexpress / osm / none
+└── 09_processing/     # Final GeoParquet files: historical contours deduced
     ├── communes.parquet
     ├── departements.parquet
     ├── collectivites_outremer.parquet
     ├── districts.parquet
     ├── circonscriptions.parquet
     ├── arrondissements_municipaux.parquet
-    └── geometry_coverage.csv  # contour source of every active entity:
-                               # adminexpress / osm / none
+    └── historical_geometry_coverage.csv  # contour source of every
+                                          # historical entity
 ```
 
-The 6 GeoParquet files in `08_processing/` are the **final deliverables**:
-every active row (`end_date IS NULL`) carries its geometry (WGS84), whether it
-comes from IGN or OpenStreetMap, and the trailing `geometry_source` column
-records which one (`adminexpress`, `osm`, NULL when there is no contour —
-the two columns are NULL together). Rows filled by this step also carry the
-OSM element reference they come from (`osm_id`, e.g. `relation/123456` or
+The 6 GeoParquet files in `09_processing/` are the **final deliverables**.
+Every currently valid row (`end_date IS NULL`) carries its geometry (WGS84),
+whether it comes from IGN or OpenStreetMap, recorded in the `geometry_source`
+column (`adminexpress`, `osm`, NULL when there is no contour — the two
+columns are NULL together); rows filled by step 08 also carry the OSM element
+reference they come from (`osm_id`, e.g. `relation/123456` or
 `way/177945817`; NULL elsewhere — the id is read from the same Overpass
-responses, never fetched additionally). Historical versions are kept without
-geometry (IGN only provides contours for the current state). The
-`geometry_coverage.csv` report tracks the coverage: one row per active entity
-with the source of its contour (`adminexpress`, `osm` or `none` — entities
-still without a contour), read from that same column.
+responses, never fetched additionally). The **historical** rows
+(`end_date IS NOT NULL`) carry the contour deduced by step 09 from internal
+data only — the "communes associées ou déléguées" layer of step 06 for the
+former communes (`adminexpress_associee_ou_deleguee`), otherwise the event
+graph: the contour of their single successor (`deduced`) or the union of the
+successors of a split (`deduced_union`); rows no deduction could reach keep a
+NULL geometry. The `historical_geometry_coverage.csv` report tracks that
+coverage: one row per historical entity with the source of its contour. The
+`geometry_coverage.csv` report of step 08 tracks the active entities the
+same way (`adminexpress`, `osm` or `none` — entities still without a
+contour).
 
 Open for instance `01_processing/cleaned/communes.csv`: each row is a dated
 entity (URI, label, start/end dates, links to the parent).
 
 ## CLI options
 
+The CLI is a Typer group with three commands: `geo_data_collector collect ...`
+(the acquisition pipeline, options below), `geo_data_collector cache ...` and
+`geo_data_collector restore ...` (see
+[Cache the raw data](#cache-the-raw-data-cache-command)).
+
 Full reference: [docs/reference/cli.md](docs/reference/cli.md).
+
+### `collect` options
 
 | Option | Default | Description |
 |---|---|---|
@@ -197,8 +220,11 @@ be combined with `overpass` listed explicitly in `--offline-sources`; with
 
 ### Expected layout
 
-The sub-directories are named after the **source** (not the step), so the
-layout does not depend on the pipeline numbering:
+`--offline-data-directory` accepts **two layouts** (the canonical one takes
+precedence when both are present).
+
+**1. Canonical layout** — sub-directories named after the **source** (not
+the step), so the layout does not depend on the pipeline numbering:
 
 ```text
 raw-data/
@@ -226,10 +252,18 @@ raw-data/
     └── overpass_element_way_177945817.json    # curated element match (981)
 ```
 
+**2. Pipeline layout** — the working-directory shape produced by `collect`:
+`01_processing/raw/` feeds `insee`, `02_processing/raw/` feeds `laposte`,
+`06_processing/raw/` feeds `adminexpress`, `08_processing/raw/` feeds
+`overpass`. A previous run can therefore be replayed offline **directly** by
+pointing at its working directory; the recommended way is to export its raw
+data first with the [`cache`
+command](#cache-the-raw-data-cache-command) (example 6).
+
 ### Example 1 — 100 % offline run (no network)
 
 ```bash
-geo_data_collector \
+geo_data_collector collect \
     --acquisition-config-file ./config/config-acquisition.yaml \
     --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
     --working-directory ./output-offline \
@@ -249,7 +283,7 @@ Common case: a large file already available locally, for instance the IGN
 Admin Express archive (~450 MB in GeoParquet format) already downloaded:
 
 ```bash
-geo_data_collector \
+geo_data_collector collect \
     --acquisition-config-file ./config/config-acquisition.yaml \
     --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
     --working-directory ./output \
@@ -266,7 +300,7 @@ download is skipped.
 Documented case to iterate on step 08 without re-downloading the whole COG:
 
 ```bash
-geo_data_collector \
+geo_data_collector collect \
     --acquisition-config-file ./config/config-acquisition.yaml \
     --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
     --working-directory ./output \
@@ -281,7 +315,7 @@ The public Overpass API is often saturated; if you already have the responses
 (those of a previous run are cached in `./output/08_processing/raw/`):
 
 ```bash
-geo_data_collector \
+geo_data_collector collect \
     --acquisition-config-file ./config/config-acquisition.yaml \
     --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
     --working-directory ./output \
@@ -312,7 +346,7 @@ partial download) and want the missing ones fetched automatically, while the
 other sources stay offline:
 
 ```bash
-geo_data_collector \
+geo_data_collector collect \
     --acquisition-config-file ./config/config-acquisition.yaml \
     --exceptions-handler-config-file ./config/config-exceptions-handler.yaml \
     --working-directory ./output \
@@ -329,15 +363,39 @@ prefer the other sources to be downloaded too, drop `--offline` and keep
 `--overpass-cache-first`. Fresh responses fetched this way can be copied back
 into `raw-data/overpass/` to grow the snapshot (example 6).
 
-### Example 6 — build the offline directory from a previous run
+### Example 6 — replay a previous run (raw-data cache)
 
-Each acquisition deposits its raw files in `raw/`. Simply copy (or symlink)
-them under the source name:
+`cache` exports the raw files of the last computation in the canonical
+layout above — the replay is then a two-liner:
+
+```bash
+# Export the raw data of the last computation (locally or to S3):
+geo_data_collector cache --working-directory ./output --destination ./cache-run-2026
+
+# Replay it offline:
+geo_data_collector collect --offline \
+    --offline-data-directory ./cache-run-2026 \
+    --working-directory ./output-rerun
+```
+
+For an S3 cache, materialise it locally first with `restore`:
+
+```bash
+geo_data_collector restore --from s3://my-bucket/raw-data/latest \
+    --to ./cache-run-2026
+```
+
+See [Cache the raw data](#cache-the-raw-data-cache-command).
+
+Alternatively, point `--offline-data-directory` straight at a previous
+working directory (its pipeline layout is accepted), or build a hand-made
+snapshot by copying (or symlinking) the `raw/` folders under their source
+name:
 
 ```bash
 mkdir -p raw-data/insee raw-data/laposte raw-data/adminexpress raw-data/overpass
 
-# Step 01 — INSEE COG (7 CSV files)
+# Step 01 — INSEE COG (8 CSV files)
 cp output/01_processing/raw/*.csv raw-data/insee/
 
 # Step 02 — LaPoste Hexasmal
@@ -399,6 +457,66 @@ on a machine that has never run the pipeline:
 - provide an extensions directory via
   `--duckdb-extension-directory /path/to/extensions`.
 
+## Cache the raw data (`cache` command)
+
+`geo_data_collector cache` exports the **raw data** downloaded by the last
+computation — the `raw/` directory of each acquisition source (steps 01
+INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass) — to a **local folder** or
+an **S3 bucket/prefix**, in the canonical offline layout (`<dest>/insee/`,
+`<dest>/laposte/`, `<dest>/adminexpress/`, `<dest>/overpass/`). Intermediate
+computation artefacts are **not** stored: the cache is small and feeds the
+[offline mode](#offline-mode) directly:
+
+```bash
+# Local destination (prompts before replacing existing content):
+geo_data_collector cache --working-directory ./output --destination ./cache-run-2026
+
+# S3 destination with explicit settings (--force skips the confirmation):
+geo_data_collector cache \
+    --destination s3://my-bucket/raw-data/latest \
+    --s3-endpoint-url https://s3.example.fr \
+    --s3-region fr-par1 \
+    --s3-access-key-id "$AWS_ACCESS_KEY_ID" \
+    --s3-secret-access-key "$AWS_SECRET_ACCESS_KEY" \
+    --force
+```
+
+- **Replacement confirmation**: when the destination already holds content,
+  the run asks for confirmation (file count and size are shown) before
+  deleting everything and replacing it with the raw data; `n` aborts,
+  `--force` skips the prompt. Without a terminal, `--force` is required.
+- **S3 settings**: `--s3-endpoint-url`, `--s3-region`,
+  `--s3-access-key-id`, `--s3-secret-access-key`, `--s3-session-token`. When
+  nothing is given, the standard `AWS_*` environment variables
+  (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
+  `AWS_REGION`/`AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL`) are used, then the
+  shared credentials/config files, then the IAM role (boto3 default chain).
+- **Safety**: a local destination that is (or contains) the working directory
+  is refused; `s3://bucket` without a prefix targets the whole bucket and
+  warns about it.
+- **Partial runs**: sources whose raw directory is missing or empty are
+  skipped (logged); a working directory without any raw data fails with an
+  explicit error.
+
+The cache feeds the offline mode as-is:
+
+```bash
+geo_data_collector collect --offline \
+    --offline-data-directory ./cache-run-2026 \
+    --working-directory ./output-rerun
+```
+
+An **S3 cache** is materialised locally first with the `restore` command
+(« cache = push, restore = pull »), which shares the same options and
+confirmation semantics as `cache`:
+
+```bash
+geo_data_collector restore --from s3://my-bucket/raw-data/latest \
+    --to ./cache-run-2026
+```
+
+Full reference: [docs/reference/cli.md](docs/reference/cli.md#cache-command).
+
 ## Configuration
 
 Two YAML files drive the behaviour:
@@ -424,7 +542,7 @@ site) follows the Diátaxis framework:
   tune performance, run in Docker
 - [Process methodology](docs/explanation/methodology.md) and
   [technical architecture](docs/explanation/architecture.md)
-- [Step cards](docs/explanation/steps/) (01 to 08)
+- [Step cards](docs/explanation/steps/) (01 to 09)
 - [CLI reference](docs/reference/cli.md) (full option details, including
   offline mode)
 
@@ -451,7 +569,7 @@ src/rnipp_geo_data_collector/
 ├── main.py           # Pipeline orchestration
 ├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass)
 │   └── suppliers/    #   Requests + quality checks per source
-├── processings/      # The 8 pipeline steps
+├── processings/      # The 9 pipeline steps
 ├── graph/            # Event graph (igraph)
 ├── metadata.py       # Registry of the data produced by each step
 └── utils/            # DuckDB, logging, offline mode
