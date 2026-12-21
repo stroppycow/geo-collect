@@ -40,13 +40,18 @@ def _new_session(acquisition_config: GeoBoundariesSupplierConfig) -> requests.Se
 
 
 class OutputPathsRequestGeoBoundaries:
-    """Output paths of one geoBoundaries download (the raw release file)."""
+    """Output paths of one geoBoundaries download (the raw release file
+    and the converted Parquet boundary table)."""
 
-    def __init__(self, raw_entities: str | Path):
+    def __init__(self, raw_entities: str | Path, cleaned_entities: str | Path):
         if isinstance(raw_entities, str):
             self.raw_entities = Path(raw_entities)
         else:
             self.raw_entities = raw_entities
+        if isinstance(cleaned_entities, str):
+            self.cleaned_entities = Path(cleaned_entities)
+        else:
+            self.cleaned_entities = cleaned_entities
 
 
 class RequestGeoBoundaries:
@@ -62,10 +67,12 @@ class RequestGeoBoundaries:
     def __init__(
         self,
         output_paths: OutputPathsRequestGeoBoundaries,
+        iso3: str,
         level: str,
         acquisition_config: GeoBoundariesSupplierConfig,
     ):
         self.output_paths = output_paths
+        self.iso3 = iso3
         self.level = level
         self.acquisition_config = acquisition_config
         self.license: str | None = None
@@ -74,16 +81,11 @@ class RequestGeoBoundaries:
 
     @property
     def description(self) -> str:
-        return (
-            f"geoBoundaries {self.acquisition_config.iso3} {self.level} boundary file"
-        )
+        return f"geoBoundaries {self.iso3} {self.level} boundary file"
 
     def _api_metadata(self) -> dict:
         """Query the geoBoundaries API for the current release metadata."""
-        url = (
-            f"{self.acquisition_config.api_url}"
-            f"/{self.acquisition_config.iso3}/{self.level}/"
-        )
+        url = f"{self.acquisition_config.api_url}/{self.iso3}/{self.level}/"
         session = _new_session(self.acquisition_config)
         try:
             with session.get(

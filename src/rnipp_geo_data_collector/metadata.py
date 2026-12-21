@@ -193,22 +193,6 @@ class GeoParquetFileMetadata(FileMetadata):
         )
 
 
-class GeoJSONFileMetadata(FileMetadata):
-    """Metadata of a GeoJSON boundary file (a geoBoundaries release).
-
-    The consuming step parses the GeoJSON directly — the features are
-    boundary entities keyed by the supplier's own property names, not
-    tabular columns — so no import query is provided; the source licence
-    is kept for provenance (ODbL for geoBoundaries).
-    """
-
-    def __init__(self, path: Path, iso3: str, level: str, license: str):
-        super().__init__(path=path)
-        self.iso3 = iso3
-        self.level = level
-        self.license = license
-
-
 class InfoCurrentStoredData:
     def __init__(self):
         self.data: dict[str, FileMetadata] = {}

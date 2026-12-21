@@ -39,14 +39,17 @@ overpass:
     "981": "way/177945817"  # Île des Faisans — condominium franco-espagnol,
                             # mappé place=islet (non frontière administrative)
 geoboundaries:
-  # geoBoundaries API of the current releases (ODbL licence). The step-10
-  # Morocco protectorate partition downloads the MAR ADM0 (country boundary,
-  # emprise base) and ADM2 (provinces, documented exclusion zones).
+  # geoBoundaries API of the current releases (ODbL licence). The step 10
+  # is the shared download step: one entry per country (ISO 3166-1
+  # alpha-3) and the administrative levels to fetch. The step 11 Morocco
+  # partition consumes the MAR ADM0 (country boundary, emprise base) and
+  # ADM2 (provinces, documented exclusion zones) GeoParquet tables.
   api_url: "https://www.geoboundaries.org/api/current/gbOpen"
-  iso3: "MAR"
-  levels:
-    - "ADM0"
-    - "ADM2"
+  countries:
+    - iso3: "MAR"
+      levels:
+        - "ADM0"
+        - "ADM2"
   backoff_factor: 1.0
   max_retries: 5
   connect_timeout: 20

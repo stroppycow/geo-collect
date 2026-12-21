@@ -1,4 +1,4 @@
-"""Step 10 — approximate contours of the 151 COG communes of the French
+"""Step 11 — approximate contours of the 151 COG communes of the French
 protectorate of Morocco (1943-01-01 → 1956-03-02) and of the COM « Maroc »
 (95).
 
@@ -26,9 +26,10 @@ partition** of the protectorate emprise instead:
 
 **Pipeline inputs** (this step consumes the chain, not loose files):
 
-- the geoBoundaries ADM0/ADM2 boundary files downloaded by
-  ``download_geoboundaries_data`` (the ``geoboundaries`` acquisition
-  source), read from the ``current_stored_data`` registry;
+- the geoBoundaries ADM0/ADM2 boundary tables (GeoParquet) downloaded and
+  converted by ``download_geoboundaries_data`` (step 10, the
+  ``geoboundaries`` acquisition source), read from the
+  ``current_stored_data`` registry;
 - the INSEE COG communes of step 01 (registry key ``insee_communes``,
   re-registered by the merge steps — the latest version of the step-01
   table), used to cross-check the 151 seed codes — a seed code absent
@@ -40,7 +41,7 @@ outcome (missing input, gate failure), it logs and, when possible, still
 writes the outputs with loud warnings in ``rapport.md``. Codes without a
 seed or without a status keep NULL attributes instead of failing.
 
-Outputs (in ``10_processing/``): ``maroc_cog_1943_1956.geojson`` and
+Outputs (in ``11_processing/``): ``maroc_cog_1943_1956.geojson`` and
 ``.parquet`` (151 entities + the COM 95 = emprise, registered in
 ``current_stored_data`` as ``morocco_protectorate_1943_1956``),
 ``emprise_protectorat.geojson``, ``emprise_exclusions.csv``,
@@ -67,7 +68,6 @@ from ..metadata import (
     BooleanColumnDataType,
     DateColumnDataType,
     GeoCSVFileMetadata,
-    GeoJSONFileMetadata,
     GeometryColumnDataType,
     GeoParquetFileMetadata,
     InfoCurrentStoredData,
@@ -87,10 +87,11 @@ SEEDS_DIR_RELPATH = Path("config/external/morocco")
 SEEDS_FILENAME = "seeds.csv"
 STATUTS_FILENAME = "statuts_1942_bnsp.csv"
 
-# geoBoundaries inputs: downloaded by ``download_geoboundaries_data`` (the
-# ``geoboundaries`` acquisition source) and registered in
-# ``current_stored_data``; this step needs the country boundary (ADM0, the
-# emprise base) and the provinces (ADM2, the documented exclusion zones).
+# geoBoundaries inputs: downloaded and converted to GeoParquet by
+# ``download_geoboundaries_data`` (step 10, the ``geoboundaries``
+# acquisition source) and registered in ``current_stored_data``; this step
+# needs the country boundary (ADM0, the emprise base) and the provinces
+# (ADM2, the documented exclusion zones).
 GEOBOUNDARIES_ISO3 = "MAR"
 GEOBOUNDARIES_ADM0_LEVEL = "ADM0"
 GEOBOUNDARIES_ADM2_LEVEL = "ADM2"
@@ -212,14 +213,6 @@ def _read_csv_rows(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(csv_file))
 
 
-def _load_first_geojson_feature(path: Path) -> dict[str, Any]:
-    with open(path, encoding="utf-8") as geojson_file:
-        features = json.load(geojson_file)["features"]
-    if not features:
-        raise RuntimeError(f"No feature in {path}")
-    return features[0]["geometry"]
-
-
 def _sql_string_list(values: Iterable[str]) -> str:
     """SQL list of quoted single-quoted strings, sorted for a deterministic
     output (the values are developer-controlled constants; quotes are
@@ -232,30 +225,50 @@ def _sql_string_list(values: Iterable[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _geoboundaries_input_path(
+def _load_geoboundaries_tables(
+    duckdb_connection: duckdb.DuckDBPyConnection,
     current_stored_data: InfoCurrentStoredData,
-    level: str,
-) -> Path:
-    """Path of a downloaded geoBoundaries file (registered by
-    ``download_geoboundaries_data``), with a clear error when the step-10
-    download did not run or produced no registered file."""
-    key = geoboundaries_registry_key(iso3=GEOBOUNDARIES_ISO3, level=level)
-    try:
-        metadata = current_stored_data.get_data(key=key)
-    except RuntimeError as e:
-        raise RuntimeError(
-            f"Step 10 input not found: the geoBoundaries {level} file is not "
-            "registered — the `geoboundaries` acquisition download "
-            "(download_geoboundaries_data) must run before this step"
-        ) from e
-    if not isinstance(metadata, GeoJSONFileMetadata):
-        raise TypeError(
-            f"The metadata for the {key} table is not a GeoJSONFileMetadata "
-            "(is the geoBoundaries download registered?)"
+) -> None:
+    """Load the geoBoundaries boundary tables (registered as GeoParquet by
+    step 10 ``download_geoboundaries_data``) as temporary tables:
+
+    - ``mp_maroc_adm0`` (``g``): the country boundary geometry — the
+      emprise base;
+    - ``mp_adm2`` (``shape_name``, ``g``): the provinces — the documented
+      exclusion zones are looked up by name.
+
+    Raises a clear error when the step-10 download did not run or produced
+    no registered table (the step never fails: the caller logs and the run
+    continues).
+    """
+    con = duckdb_connection
+    for level, table, select_spec in (
+        (GEOBOUNDARIES_ADM0_LEVEL, "mp_maroc_adm0", "geometry AS g"),
+        (GEOBOUNDARIES_ADM2_LEVEL, "mp_adm2", "shape_name, geometry AS g"),
+    ):
+        key = geoboundaries_registry_key(iso3=GEOBOUNDARIES_ISO3, level=level)
+        try:
+            metadata = current_stored_data.get_data(key=key)
+        except RuntimeError as e:
+            raise RuntimeError(
+                f"Step 11 input not found: the geoBoundaries {level} table "
+                "is not registered — the `geoboundaries` download (step 10, "
+                "download_geoboundaries_data) must run before this step"
+            ) from e
+        if not isinstance(metadata, GeoParquetFileMetadata):
+            raise TypeError(
+                f"The metadata for the {key} table is not a GeoParquetFileMetadata "
+                "(is the geoBoundaries download registered?)"
+            )
+        if not metadata.path.is_file():
+            raise FileNotFoundError(f"Step 11 input not found: {metadata.path}")
+        con.execute(
+            f"""
+            CREATE OR REPLACE TEMPORARY TABLE {table} AS
+            SELECT {select_spec}
+            FROM ({metadata.get_duckdb_sql_import_query()})
+            """
         )
-    if not metadata.path.is_file():
-        raise FileNotFoundError(f"Step 10 input not found: {metadata.path}")
-    return metadata.path
 
 
 def _fetch_cog_commune_codes(
@@ -422,28 +435,30 @@ def _load_inputs(
 # ---------------------------------------------------------------------------
 
 
-def _build_emprise(
-    duckdb_connection: duckdb.DuckDBPyConnection,
-    adm0: dict[str, Any],
-    adm2: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
+def _build_emprise(duckdb_connection: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     """Build ``mp_emprise`` (EPSG:4326): the current Morocco minus the
     documented exclusion zones, cleaned of the parts carrying no seed.
 
-    Returns the emprise statistics (geometry count, validity, bbox, area,
-    seeds outside) and the rows of the exclusion table.
+    Reads ``mp_maroc_adm0`` and ``mp_adm2`` (loaded by
+    ``_load_geoboundaries_tables``). Returns the emprise statistics
+    (geometry count, validity, bbox, area, seeds outside) and the rows of
+    the exclusion table.
     """
     con = duckdb_connection
 
-    missing = [name for name in EXCLUDED_PROVINCES if name not in adm2]
+    missing = [
+        row[0]
+        for row in con.execute(
+            f"""
+            SELECT wanted.name
+            FROM (SELECT unnest([{_sql_string_list(EXCLUDED_PROVINCES)}]) AS name)
+                 wanted
+            WHERE wanted.name NOT IN (SELECT shape_name FROM mp_adm2)
+            """
+        ).fetchall()
+    ]
     if missing:
-        raise RuntimeError(f"Excluded ADM2 provinces not found in the file: {missing}")
-
-    con.execute("CREATE OR REPLACE TEMPORARY TABLE mp_maroc_adm0 (g GEOMETRY)")
-    con.execute(
-        "INSERT INTO mp_maroc_adm0 VALUES (ST_GeomFromGeoJSON(?))",
-        [json.dumps(adm0)],
-    )
+        raise RuntimeError(f"Excluded ADM2 provinces not found: {missing}")
 
     con.execute(
         """
@@ -454,8 +469,11 @@ def _build_emprise(
     )
     for name, (motif, confiance) in EXCLUDED_PROVINCES.items():
         con.execute(
-            "INSERT INTO mp_exclusions VALUES (ST_GeomFromGeoJSON(?), ?, ?)",
-            [json.dumps(adm2[name]), motif, confiance],
+            """
+            INSERT INTO mp_exclusions
+            SELECT g, ?, ? FROM mp_adm2 WHERE shape_name = ?
+            """,
+            [motif, confiance, name],
         )
 
     # Rebuilt Oued Ed-Dahab: box clipped to the current Morocco.
@@ -1288,8 +1306,8 @@ def _write_rapport(
     lines.append("| Source | Usage | Licence |")
     lines.append("|---|---|---|")
     lines.append(
-        "| geoBoundaries MAR ADM0/ADM2 (source d'acquisition `geoboundaries`, "
-        "téléchargés par `download_geoboundaries_data` vers `10_processing/raw/`) | "
+        "| geoBoundaries MAR ADM0/ADM2 (étape 10 `download_geoboundaries_data`, "
+        "tables Parquet `geoboundaries_mar_adm0` / `geoboundaries_mar_adm2`) | "
         "emprise (Maroc actuel + provinces) | ODbL |"
     )
     lines.append(
@@ -1479,12 +1497,12 @@ def _write_rapport(
     lines.append("## 8. Reproduction")
     lines.append("")
     lines.append(
-        "Étape 10 du pipeline (`geo_data_collector`, répertoire `10_processing/`) — aucune dépendance "
+        "Étape 11 du pipeline (`geo_data_collector`, répertoire `11_processing/`) — aucune dépendance "
         "nouvelle : DuckDB 2.0 + extension spatial uniquement (`ST_VoronoiDiagram`, `ST_Dump`, "
         "`ST_Intersection`, `ST_Transform`, `ST_Area_Spheroid`). Entrées : `config/external/morocco/"
-        "seeds.csv`, `config/external/morocco/statuts_1942_bnsp.csv` (config curated), les fichiers "
-        "geoBoundaries ADM0/ADM2 téléchargés par `download_geoboundaries_data` (source d'acquisition "
-        "`geoboundaries`, registre `current_stored_data`), et la table `insee_communes` de l'étape 01 "
+        "seeds.csv`, `config/external/morocco/statuts_1942_bnsp.csv` (config curated), les tables "
+        "geoBoundaries ADM0/ADM2 (Parquet) enregistrées par l'étape 10 `download_geoboundaries_data` "
+        "(registre `current_stored_data`), et la table `insee_communes` de l'étape 01 "
         "(contrôle croisé des codes de graines). L'étape n'échoue jamais : une entrée manquante ou "
         "une porte en échec est tracée en erreur et le pipeline continue."
     )
@@ -1515,11 +1533,11 @@ def morocco_protectorate_geometries(
         duckdb_connection: Active DuckDB connection with the spatial
             extension loaded.
         current_stored_data: Registry of the currently stored datasets —
-            reads the geoBoundaries ADM0/ADM2 files (downloaded by
+            reads the geoBoundaries ADM0/ADM2 boundary tables (step 10,
             ``download_geoboundaries_data``) and the step-01 INSEE COG
             communes (cross-check of the seed codes), and registers the
             output GeoParquet.
-        output_dir: Directory of the step outputs (``10_processing``).
+        output_dir: Directory of the step outputs (``11_processing``).
         seeds_dir: Directory holding the curated phase-0 inputs
             (``seeds.csv``, ``statuts_1942_bnsp.csv``). Defaults to the
             repository ``config/external/morocco/``.
@@ -1534,16 +1552,14 @@ def morocco_protectorate_geometries(
     for path in (seeds_path, statuts_path):
         if not path.is_file():
             raise FileNotFoundError(
-                f"Step 10 input not found: {path} — the Morocco protectorate "
+                f"Step 11 input not found: {path} — the Morocco protectorate "
                 "partition needs the phase-0 seeds and the 1942 status table"
             )
-    adm0_path = _geoboundaries_input_path(current_stored_data, GEOBOUNDARIES_ADM0_LEVEL)
-    adm2_path = _geoboundaries_input_path(current_stored_data, GEOBOUNDARIES_ADM2_LEVEL)
 
     seeds = _read_csv_rows(seeds_path)
     statuts = _read_csv_rows(statuts_path)
     logger.info(
-        f"Step 10 inputs: {len(seeds)} seeds ({seeds_path.name}), "
+        f"Step 11 inputs: {len(seeds)} seeds ({seeds_path.name}), "
         f"{len(statuts)} 1942 statuses ({statuts_path.name})"
     )
     if len(seeds) != 151:
@@ -1573,14 +1589,9 @@ def morocco_protectorate_geometries(
 
     _load_inputs(duckdb_connection, seeds, statuts)
 
-    adm0 = _load_first_geojson_feature(adm0_path)
-    with open(adm2_path, encoding="utf-8") as adm2_file:
-        adm2 = {
-            feature["properties"].get("shapeName", "?"): feature["geometry"]
-            for feature in json.load(adm2_file)["features"]
-        }
+    _load_geoboundaries_tables(duckdb_connection, current_stored_data)
 
-    emprise = _build_emprise(duckdb_connection, adm0, adm2)
+    emprise = _build_emprise(duckdb_connection)
     emprise_stats = emprise["stats"]
     logger.info(
         f"Emprise: {emprise_stats['aire_km2']:,} km², "
@@ -1626,11 +1637,11 @@ def morocco_protectorate_geometries(
     failed = [name for name, passed in gates["checks"].items() if not passed]
     if failed:
         logger.warning(
-            f"Step 10 done with {len(failed)} gate(s) in failure: {failed} — "
+            f"Step 11 done with {len(failed)} gate(s) in failure: {failed} — "
             f"see {output_dir / 'rapport.md'}"
         )
     else:
         logger.info(
-            f"Step 10 done: {n_features} entities (151 communes + COM 95), "
+            f"Step 11 done: {n_features} entities (151 communes + COM 95), "
             "all blocking gates passed"
         )

@@ -378,10 +378,11 @@ def collect_geo_data(
         logger.error("Failed to deduce the historical geometries")
         raise RuntimeError(f"Failed to deduce the historical geometries: {e}") from e
 
-    # Steps 10 never fail the run: the geoBoundaries download and the
-    # approximate partition of the Morocco protectorate (1943-1956) are an
-    # add-on deliverable — an error here is logged and the pipeline still
-    # completes (the connection is closed normally below).
+    # Steps 10 and 11 never fail the run: the geoBoundaries download (the
+    # shared acquisition step) and the approximate partition of the Morocco
+    # protectorate (1943-1956) are add-on deliverables — an error here is
+    # logged and the pipeline still completes (the connection is closed
+    # normally below).
     try:
         download_geoboundaries_data(
             acquisition_config=acquisition_config,
@@ -393,7 +394,7 @@ def collect_geo_data(
         morocco_protectorate_geometries(
             duckdb_connection=duckdb_connection,
             current_stored_data=current_stored_data,
-            output_dir=working_directory_path / "10_processing",
+            output_dir=working_directory_path / "11_processing",
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the Morocco protectorate geometries: {e}")

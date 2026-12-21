@@ -10,10 +10,67 @@ from ..acquisition.suppliers.geoboundaries.requests import (
     geoboundaries_filename,
     geoboundaries_registry_key,
 )
-from ..metadata import GeoJSONFileMetadata, InfoCurrentStoredData
+from ..metadata import (
+    GeometryColumnDataType,
+    GeoParquetFileMetadata,
+    InfoCurrentStoredData,
+    StringColumnDataType,
+)
 from ..utils.offline import send_or_use_offline_raw
 
 logger = logging.getLogger(__name__)
+
+# Columns of the converted boundary tables: the geoBoundaries gbOpen
+# feature properties (snake_cased) plus the download identity, so each
+# table is self-describing.
+BOUNDARIES_COLNAMES = [
+    StringColumnDataType(name="iso3"),
+    StringColumnDataType(name="level"),
+    StringColumnDataType(name="shape_name"),
+    StringColumnDataType(name="shape_iso"),
+    StringColumnDataType(name="shape_id"),
+    StringColumnDataType(name="shape_group"),
+    StringColumnDataType(name="shape_type"),
+    GeometryColumnDataType(name="geometry"),
+]
+
+
+def _convert_geojson_to_parquet(
+    duckdb_conn: duckdb.DuckDBPyConnection,
+    geojson_path: Path,
+    parquet_path: Path,
+    iso3: str,
+    level: str,
+) -> int:
+    """Convert one geoBoundaries GeoJSON release file to GeoParquet (pure
+    DuckDB spatial — ``ST_Read``, no new dependency) and return the feature
+    count.
+
+    The gbOpen feature properties (``shapeName``, ``shapeISO``, ``shapeID``,
+    ``shapeGroup``, ``shapeType``) keep their names snake_cased; the
+    download identity (``iso3``, ``level``) is added as constant columns.
+    """
+    duckdb_conn.execute("SET geometry_always_xy = true")
+    duckdb_conn.execute(
+        f"""
+        COPY (
+            SELECT
+                '{iso3}' AS iso3,
+                '{level}' AS level,
+                shapeName AS shape_name,
+                shapeISO AS shape_iso,
+                shapeID AS shape_id,
+                shapeGroup AS shape_group,
+                shapeType AS shape_type,
+                geom AS geometry
+            FROM ST_Read('{geojson_path.resolve()}')
+        ) TO '{parquet_path.resolve()}' (FORMAT PARQUET)
+        """
+    )
+    n_features = duckdb_conn.execute(
+        f"SELECT count(*) FROM read_parquet('{parquet_path.resolve()}')"
+    ).fetchall()[0][0]
+    return n_features
 
 
 def download_geoboundaries_data(
@@ -23,64 +80,88 @@ def download_geoboundaries_data(
     current_stored_data: InfoCurrentStoredData,
     offline_raw_dir: Path | None = None,
 ) -> None:
-    """Download the geoBoundaries boundary files of the configured country
-    (Morocco, ``ADM0`` and ``ADM2`` by default) used by the step-10 French
-    protectorate partition: the current country boundary (the emprise base)
-    and its provinces (the documented exclusion zones).
+    """Download the geoBoundaries boundary files of every configured country
+    and convert them to the boundary GeoParquet tables consumed downstream
+    (step 10 — the shared acquisition step of the pipeline).
 
-    Each configured level is downloaded as a GeoJSON release file named
-    after the supplier convention (``geoBoundaries-MAR-ADM0.geojson``),
-    checked (parseable FeatureCollection, valid OGC geometries) and
-    registered in ``current_stored_data`` as a ``GeoJSONFileMetadata``.
+    Each configured country × administrative level is downloaded as a
+    GeoJSON release file named after the supplier convention
+    (``geoBoundaries-MAR-ADM0.geojson``), checked (parseable
+    FeatureCollection, valid OGC geometries), converted to GeoParquet
+    (``cleaned/geoBoundaries-MAR-ADM0.parquet``) and registered in
+    ``current_stored_data`` as a ``GeoParquetFileMetadata`` under the key
+    ``geoboundaries_<iso3>_<level>``. Further countries can be added to the
+    acquisition configuration without any code change.
 
     In offline mode (``offline_raw_dir`` set), the raw GeoJSON files are
     copied from ``offline_raw_dir`` instead of being downloaded (the API is
-    not queried either); the content checks are unchanged.
+    not queried either); the content checks and the conversion are
+    unchanged.
     """
     geoboundaries_config = acquisition_config.geoboundaries
     output_dir_raw = output_dir / "raw"
+    output_dir_cleaned = output_dir / "cleaned"
     output_dir_raw.mkdir(parents=True, exist_ok=True)
+    output_dir_cleaned.mkdir(parents=True, exist_ok=True)
 
-    for level in geoboundaries_config.levels:
-        filename = geoboundaries_filename(
-            iso3=geoboundaries_config.iso3,
-            level=level,
-        )
-        request = RequestGeoBoundaries(
-            output_paths=OutputPathsRequestGeoBoundaries(
-                raw_entities=output_dir_raw / filename,
-            ),
-            level=level,
-            acquisition_config=geoboundaries_config,
-        )
-        logger.info(f"Downloading {request.description} from geoBoundaries")
-        try:
-            send_or_use_offline_raw(request, offline_raw_dir)
-        except Exception as e:
-            logger.error(f"Error downloading {request.description} data: {e}")
-            raise RuntimeError(
-                f"Failed to download {request.description} data: {e}"
-            ) from e
-        try:
-            request.check_content(duckdb_conn=duckdb_conn)
-        except Exception as e:
-            logger.error(f"Error checking content of {request.description} data: {e}")
-            raise RuntimeError(
-                f"Failed to check content of {request.description} data: {e}"
-            ) from e
-        current_stored_data.add_data(
-            key=geoboundaries_registry_key(
-                iso3=geoboundaries_config.iso3,
+    for country in geoboundaries_config.countries:
+        for level in country.levels:
+            filename = geoboundaries_filename(
+                iso3=country.iso3,
                 level=level,
-            ),
-            value=GeoJSONFileMetadata(
-                path=request.output_paths.raw_entities,
-                iso3=geoboundaries_config.iso3,
+            )
+            request = RequestGeoBoundaries(
+                output_paths=OutputPathsRequestGeoBoundaries(
+                    raw_entities=output_dir_raw / filename,
+                    cleaned_entities=output_dir_cleaned
+                    / filename.replace(".geojson", ".parquet"),
+                ),
+                iso3=country.iso3,
                 level=level,
-                license=request.license or "unknown",
-            ),
-        )
-        logger.info(
-            f"geoBoundaries {level} registered "
-            f"(snapshot {request.boundary_id}, licence {request.license})"
-        )
+                acquisition_config=geoboundaries_config,
+            )
+            logger.info(f"Downloading {request.description} from geoBoundaries")
+            try:
+                send_or_use_offline_raw(request, offline_raw_dir)
+            except Exception as e:
+                logger.error(f"Error downloading {request.description} data: {e}")
+                raise RuntimeError(
+                    f"Failed to download {request.description} data: {e}"
+                ) from e
+            try:
+                request.check_content(duckdb_conn=duckdb_conn)
+            except Exception as e:
+                logger.error(
+                    f"Error checking content of {request.description} data: {e}"
+                )
+                raise RuntimeError(
+                    f"Failed to check content of {request.description} data: {e}"
+                ) from e
+            try:
+                n_features = _convert_geojson_to_parquet(
+                    duckdb_conn=duckdb_conn,
+                    geojson_path=request.output_paths.raw_entities,
+                    parquet_path=request.output_paths.cleaned_entities,
+                    iso3=country.iso3,
+                    level=level,
+                )
+            except Exception as e:
+                logger.error(f"Error converting {request.description} to Parquet: {e}")
+                raise RuntimeError(
+                    f"Failed to convert {request.description} to Parquet: {e}"
+                ) from e
+            current_stored_data.add_data(
+                key=geoboundaries_registry_key(
+                    iso3=country.iso3,
+                    level=level,
+                ),
+                value=GeoParquetFileMetadata(
+                    path=request.output_paths.cleaned_entities,
+                    colnames=BOUNDARIES_COLNAMES,
+                ),
+            )
+            logger.info(
+                f"geoBoundaries {level} ({country.iso3}) registered: "
+                f"{n_features} features (snapshot {request.boundary_id}, "
+                f"licence {request.license})"
+            )

@@ -1,3 +1,3 @@
-from .config import GeoBoundariesSupplierConfig
+from .config import GeoBoundariesCountryConfig, GeoBoundariesSupplierConfig
 
-__all__ = ["GeoBoundariesSupplierConfig"]
+__all__ = ["GeoBoundariesCountryConfig", "GeoBoundariesSupplierConfig"]
