@@ -9,7 +9,7 @@ The entry point is `geo_data_collector` (declared in `pyproject.toml` →
 The CLI is a Typer group with three commands:
 
 ```text
-geo_data_collector collect [OPTIONS]   # run the acquisition pipeline (steps 01–09)
+geo_data_collector collect [OPTIONS]   # run the acquisition pipeline (steps 01–11)
 geo_data_collector cache [OPTIONS]     # export the raw data of the last computation (local folder or S3)
 geo_data_collector restore [OPTIONS]   # restore a raw-data cache into a local directory
 ```
@@ -170,9 +170,10 @@ entities keep a NULL geometry and the run completes.
 
 `geo_data_collector cache` exports the **raw data** downloaded by the last
 computation — the `raw/` directory of each acquisition source (steps 01
-INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass) — to a **local folder** or
-an **S3 bucket/prefix**, in the canonical offline layout (`<dest>/insee/`,
-`<dest>/laposte/`, `<dest>/adminexpress/`, `<dest>/overpass/`). Intermediate
+INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 10 geoBoundaries) — to a
+**local folder** or an **S3 bucket/prefix**, in the canonical offline layout
+(`<dest>/insee/`, `<dest>/laposte/`, `<dest>/adminexpress/`,
+`<dest>/overpass/`, `<dest>/geoboundaries/`). Intermediate
 computation artefacts are **not** stored: the cache is small and feeds the
 [offline mode](#offline-mode) directly. The backend is chosen by the
 `--destination` scheme: a plain path is local, `s3://bucket/prefix` targets

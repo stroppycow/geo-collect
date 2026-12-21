@@ -24,11 +24,12 @@ step.
 | [LaPoste Hexasmal](https://data.laposte.fr/data-fair/api/v1/datasets/laposte-hexasmal/raw) | HTTP / CSV | Operational reference: postal codes attached to commune labels |
 | [Admin Express COG — IGN](https://data.geopf.fr/telechargement/resource/ADMIN-EXPRESS-COG) | Catalog + GeoParquet | Administrative boundaries millésimé on the same COG (5 layers: communes, départements, municipal arrondissements, territorial collectivities, associated or delegated communes) |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) (Overpass API) | HTTP / JSON | Boundary completion for territories not covered by IGN (French Polynesia, New Caledonia, Wallis and Futuna, TAAF, Clipperton…) — geometries under the [ODbL](https://www.openstreetmap.org/copyright) licence |
+| [geoBoundaries](https://www.geoboundaries.org) (gbOpen) | API + GeoJSON | Current administrative boundaries of configured countries (today: Morocco ADM0 + ADM2), under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) licence — the base of the step 11 Morocco protectorate partition |
 
-### 9-step pipeline
+### 11-step pipeline
 
 The steps run in order and each one writes to its own numbered sub-directory
-(`01_processing` … `09_processing`): all intermediaries stay inspectable and
+(`01_processing` … `11_processing`): all intermediaries stay inspectable and
 runs are comparable.
 
 | Step | Name | Role |
@@ -42,6 +43,8 @@ runs are comparable.
 | 07 | Merge geometries | LEFT JOIN of the Admin Express contours onto the COG tables via the INSEE code |
 | 08 | OSM completion | Overpass queries (relations tagged `ref:INSEE`) **only** for active rows whose geometry is still NULL after step 07; a second pass matches the remaining codes by OSM name; entities OSM does not map as boundaries (the Île des Faisans) are paired through a curated element mapping; always writes a coverage report (`geometry_coverage.csv`) |
 | 09 | Historical contours | Deduction of the contours of the **historical** rows (`end_date` non-null) from internal data only: the "communes associées ou déléguées" layer of step 06 for the former communes, otherwise the event graph by **transitive closure** within the entity's own table (single reachable contour — exact when it shares the INSEE code, approximate when it is a merge chain — or union of the reachable contours of a split), with a cross-table fallback for the rows whose entity left its table (overseas status changes); always writes a coverage report (`historical_geometry_coverage.csv`) |
+| 10 | Download geoBoundaries boundaries | **Shared acquisition step** (add-on): downloads the boundary files of the configured countries (ISO 3166-1 alpha-3 × administrative levels, today Morocco ADM0 + ADM2) from geoBoundaries (gbOpen, ODbL), checks them and converts them to GeoParquet boundary tables registered in `current_stored_data` — adding a country is configuration only |
+| 11 | Approximate the Morocco protectorate contours | **Add-on deliverable**: approximate but exact partition of the French protectorate of Morocco (1943–1956) — Voronoi diagram of the 151 user-reviewed chef-lieu seeds clipped to the protectorate emprise (current Morocco minus the documented exclusion zones), each cell carrying its 1942 status and parent (BnSp annex of the COG), with blocking quality gates and a quality report; never fails the run |
 
 Quality checks **fail loudly**: known COG anomalies are not hard-coded but
 declared in an exceptions YAML file (`--exceptions-handler-config-file`),
@@ -90,7 +93,7 @@ poetry run geo_data_collector collect \
     --overwrite-working-directory
 ```
 
-The terminal shows the progress of the 9 pipeline steps (default log level:
+The terminal shows the progress of the 11 pipeline steps (default log level:
 `INFO`). The first download (COG + Hexasmal + Admin Express) takes a few
 minutes depending on the network.
 
@@ -121,19 +124,29 @@ output/
 │   ├── arrondissements_municipaux.parquet
 │   └── geometry_coverage.csv  # contour source of every active entity:
 │                              # adminexpress / osm / none
-└── 09_processing/     # Final GeoParquet files: historical contours deduced
-    ├── communes.parquet
-    ├── departements.parquet
-    ├── collectivites_outremer.parquet
-    ├── districts.parquet
-    ├── circonscriptions.parquet
-    ├── arrondissements_municipaux.parquet
-    └── historical_geometry_coverage.csv  # contour source of every
-                                          # historical entity
+├── 09_processing/     # Final GeoParquet files: historical contours deduced
+│   ├── communes.parquet
+│   ├── departements.parquet
+│   ├── collectivites_outremer.parquet
+│   ├── districts.parquet
+│   ├── circonscriptions.parquet
+│   ├── arrondissements_municipaux.parquet
+│   └── historical_geometry_coverage.csv  # contour source of every
+│                                         # historical entity
+├── 10_processing/     # geoBoundaries download (shared, add-on)
+│   ├── raw/           # geoBoundaries-MAR-ADM0.geojson, ...-ADM2.geojson
+│   └── cleaned/       # geoBoundaries-MAR-ADM0.parquet, ...-ADM2.parquet
+└── 11_processing/     # Morocco protectorate partition (add-on)
+    ├── maroc_cog_1943_1956.parquet      # 152 entities (151 communes + COM 95)
+    ├── maroc_cog_1943_1956.geojson
+    ├── emprise_protectorat.geojson
+    ├── emprise_exclusions.csv
+    ├── rapport.md + rapport_qualite.csv # quality gates and report
+    └── apercu.png                       # preview (matplotlib optional)
 ```
 
-The 6 GeoParquet files in `09_processing/` are the **final deliverables**.
-Every currently valid row (`end_date IS NULL`) carries its geometry (WGS84),
+The 6 GeoParquet files in `09_processing/` are the **final deliverables** of
+the COG chain. Every currently valid row (`end_date IS NULL`) carries its geometry (WGS84),
 whether it comes from IGN or OpenStreetMap, recorded in the `geometry_source`
 column (`adminexpress`, `osm`, NULL when there is no contour — the two
 columns are NULL together); rows filled by step 08 also carry the OSM element
@@ -149,7 +162,9 @@ NULL geometry. The `historical_geometry_coverage.csv` report tracks that
 coverage: one row per historical entity with the source of its contour. The
 `geometry_coverage.csv` report of step 08 tracks the active entities the
 same way (`adminexpress`, `osm` or `none` — entities still without a
-contour).
+contour). Steps 10 and 11 are **add-on deliverables** outside the COG chain
+(geoBoundaries download + Morocco protectorate partition): they never fail
+the run, and an error there leaves the 09 deliverables untouched.
 
 Open for instance `01_processing/cleaned/communes.csv`: each row is a dated
 entity (URI, label, start/end dates, links to the parent).
@@ -200,7 +215,7 @@ Offline mode works **per source**. Five sources are concerned:
 | `laposte` | 02 — LaPoste Hexasmal | `<directory>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<directory>/adminexpress/` (5 GeoParquet files) |
 | `overpass` | 08 — OSM completion | `<directory>/overpass/` (JSON responses) |
-| `geoboundaries` | 10 — Morocco protectorate partition | `<directory>/geoboundaries/` (2 GeoJSON files: MAR ADM0 + ADM2) |
+| `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (2 GeoJSON files: MAR ADM0 + ADM2) |
 
 Two activation modes, **mutually exclusive**:
 
@@ -246,17 +261,21 @@ raw-data/
 │   ├── commune.parquet
 │   ├── commune_associee_ou_deleguee.parquet
 │   └── departement.parquet
-└── overpass/                           # Overpass responses (optional)
-    ├── overpass_ref_insee_977.json     # one file per 3-digit INSEE prefix
-    ├── overpass_ref_insee_984.json     # (977 Saint-Martin, 984 TAAF, 987 POL…)
-    ├── overpass_ref_name_insee_communes.json  # name fallback pass (per entity)
-    └── overpass_element_way_177945817.json    # curated element match (981)
+├── overpass/                           # Overpass responses (optional)
+│   ├── overpass_ref_insee_977.json     # one file per 3-digit INSEE prefix
+│   ├── overpass_ref_insee_984.json     # (977 Saint-Martin, 984 TAAF, 987 POL…)
+│   ├── overpass_ref_name_insee_communes.json  # name fallback pass (per entity)
+│   └── overpass_element_way_177945817.json    # curated element match (981)
+└── geoboundaries/                      # geoBoundaries releases (optional)
+    ├── geoBoundaries-MAR-ADM0.geojson
+    └── geoBoundaries-MAR-ADM2.geojson
 ```
 
 **2. Pipeline layout** — the working-directory shape produced by `collect`:
 `01_processing/raw/` feeds `insee`, `02_processing/raw/` feeds `laposte`,
 `06_processing/raw/` feeds `adminexpress`, `08_processing/raw/` feeds
-`overpass`. A previous run can therefore be replayed offline **directly** by
+`overpass`, `10_processing/raw/` feeds `geoboundaries`. A previous run can
+therefore be replayed offline **directly** by
 pointing at its working directory; the recommended way is to export its raw
 data first with the [`cache`
 command](#cache-the-raw-data-cache-command) (example 6).
@@ -462,9 +481,10 @@ on a machine that has never run the pipeline:
 
 `geo_data_collector cache` exports the **raw data** downloaded by the last
 computation — the `raw/` directory of each acquisition source (steps 01
-INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass) — to a **local folder** or
-an **S3 bucket/prefix**, in the canonical offline layout (`<dest>/insee/`,
-`<dest>/laposte/`, `<dest>/adminexpress/`, `<dest>/overpass/`). Intermediate
+INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 10 geoBoundaries) — to a
+**local folder** or an **S3 bucket/prefix**, in the canonical offline layout
+(`<dest>/insee/`, `<dest>/laposte/`, `<dest>/adminexpress/`,
+`<dest>/overpass/`, `<dest>/geoboundaries/`). Intermediate
 computation artefacts are **not** stored: the cache is small and feeds the
 [offline mode](#offline-mode) directly:
 
@@ -568,9 +588,9 @@ Code structure:
 src/rnipp_geo_data_collector/
 ├── cli.py            # Typer interface
 ├── main.py           # Pipeline orchestration
-├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass)
+├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, geoboundaries)
 │   └── suppliers/    #   Requests + quality checks per source
-├── processings/      # The 9 pipeline steps
+├── processings/      # The 11 pipeline steps
 ├── graph/            # Event graph (igraph)
 ├── metadata.py       # Registry of the data produced by each step
 └── utils/            # DuckDB, logging, offline mode

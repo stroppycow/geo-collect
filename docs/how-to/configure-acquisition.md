@@ -28,6 +28,15 @@ adminexpress:
   max_retries: 5
   connect_timeout: 20
   read_timeout: 600        # the commune layer is ~450 MB
+geoboundaries:
+  api_url: "https://www.geoboundaries.org/api/current/gbOpen"
+  countries:               # one entry per country: add one to download more
+    - iso3: "MAR"          #   boundaries (step 10 — shared download step)
+      levels: ["ADM0", "ADM2"]   # administrative levels to fetch
+  backoff_factor: 1.0
+  max_retries: 5
+  connect_timeout: 20
+  read_timeout: 120
 ```
 
 ## Parameters and their influence on results
@@ -38,13 +47,14 @@ adminexpress:
 | `connect_timeout` / `read_timeout` | Tolerates slow endpoints | Errors earlier on a failing source |
 | `endpoint_url` / `catalog_url` | — | Targets a mirror or another product catalog (IGN) |
 | `adminexpress.zone` / `adminexpress.format` | — | Restricts the Admin Express edition resolved from the catalog (e.g. `FXX`/`GPKG` for a smaller, projected archive) |
+| `geoboundaries.countries` | — | Adds/limits the downloaded boundaries: one entry per country (`iso3`) with its `levels` (step 10) |
 
 ## Configuration source precedence
 
 Parameters are resolved in this order (last wins):
 
 1. Code defaults (`InseeSupplierConfig`, `LaPosteSupplierConfig`,
-   `AdminExpressSupplierConfig`)
+   `AdminExpressSupplierConfig`, `GeoBoundariesSupplierConfig`)
 2. YAML file passed to `--acquisition-config-file`
 3. Environment variables, prefix `GEOCOLLECT_` with `__` separator
    (e.g. `GEOCOLLECT_INSEE__MAX_RETRIES=3`)

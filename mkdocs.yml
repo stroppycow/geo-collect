@@ -85,6 +85,8 @@ nav:
           - "07 — Merge Admin Express geometries": explanation/steps/07-adminexpress-geometry-merge.md
           - "08 — Fill missing contours from OpenStreetMap": explanation/steps/08-osm-geometry-fill.md
           - "09 — Deduce the historical contours": explanation/steps/09-historical-geometries.md
+          - "10 — Download geoBoundaries boundaries": explanation/steps/10-download-geoboundaries.md
+          - "11 — Approximate the Morocco protectorate contours": explanation/steps/11-morocco-protectorate.md
   - Reference:
       - CLI: reference/cli.md
       - Configuration: reference/configuration.md
