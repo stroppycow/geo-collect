@@ -14,6 +14,7 @@ SOURCE_STEP_RAW_DIRS = {
     "laposte": "02_processing/raw",
     "adminexpress": "06_processing/raw",
     "overpass": "08_processing/raw",
+    "geoboundaries": "10_processing/raw",
 }
 
 

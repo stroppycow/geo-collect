@@ -9,6 +9,7 @@ from .suppliers.adminexpress.config import (
     AdminExpressExceptionsToIgnoreOrCorrect,
     AdminExpressSupplierConfig,
 )
+from .suppliers.geoboundaries.config import GeoBoundariesSupplierConfig
 from .suppliers.insee.config import (
     InseeExceptionsToIgnoreOrCorrect,
     InseeSupplierConfig,
@@ -59,6 +60,7 @@ class AcquisitionConfig(BaseModel):
     laposte: LaPosteSupplierConfig = LaPosteSupplierConfig()
     adminexpress: AdminExpressSupplierConfig = AdminExpressSupplierConfig()
     overpass: OverpassSupplierConfig = OverpassSupplierConfig()
+    geoboundaries: GeoBoundariesSupplierConfig = GeoBoundariesSupplierConfig()
 
     model_config = SettingsConfigDict(
         env_prefix="GEOCOLLECT_", env_nested_delimiter="__"
