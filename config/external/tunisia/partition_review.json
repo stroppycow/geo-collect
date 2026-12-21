@@ -1,0 +1,17 @@
+{
+ "entites": {},
+ "final": {
+  "entites": {
+   "a_revoir": 0,
+   "sans_flag": 114,
+   "validees": 0
+  },
+  "horodatage": "2026-12-21T13:35:43",
+  "portes": {
+   "ko": 0,
+   "ok": 6
+  },
+  "valide": true
+ },
+ "note": "Validation finale consignée le 2026-12-21 à la demande de l'utilisateur (relecture de la partition dans l'IHM puis validation explicite en conversation), consignée par l'agent via l'endpoint /api/partition_final de l'IHM."
+}
