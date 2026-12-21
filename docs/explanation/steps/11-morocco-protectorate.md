@@ -102,7 +102,13 @@ or a gate failure is logged as an error and the pipeline completes.
 
 `rnipp_geo_data_collector.processings.morocco_protectorate_geometries`,
 entry point `morocco_protectorate_geometries(duckdb_connection,
-current_stored_data, output_dir, seeds_dir=None)`. Pure DuckDB SQL over the
+current_stored_data, output_dir, seeds_dir=None)`. The module holds the
+Morocco **spec** (constants + rapport narrative) and delegates the whole
+computation to the shared engine
+`rnipp_geo_data_collector.processings.protectorate_partition` — the same
+engine as the Tunisia step 12 (see the [step 12
+card](12-tunisia-protectorate.md)), whose `statut_period_label` spec field
+defaults to « 1942 » (the Morocco BnSp annex). Pure DuckDB SQL over the
 spatial extension (no new dependency). The geoBoundaries download is step
 10, a separate shared processing:
 `download_geoboundaries_data(acquisition_config, duckdb_conn, output_dir,
@@ -151,10 +157,13 @@ outputs still written.
 
 ### Change the behaviour
 
-- exclusion zones: `EXCLUDED_PROVINCES` / `OUED_EDDAHAB_BOX` constants;
-- metric CRS: `METRIC_CRS`; gate tolerances: `GATE_AREA_TOLERANCE_KM2`,
-  `GATE_OVERLAP_TOLERANCE_M2`;
-- discordances to flag: `DISCORDANCE_CODES`;
+- country spec: the constants and the narrative of
+  `morocco_protectorate_geometries.py` — exclusion zones
+  (`EXCLUDED_PROVINCES` / `OUED_EDDAHAB_BOX`), metric CRS (`METRIC_CRS`),
+  discordances to flag (`DISCORDANCE_CODES`);
+- engine behaviour (gates, Voronoi, outputs): `protectorate_partition.py` —
+  shared with the Tunisia step, including the gate tolerances
+  `GATE_AREA_TOLERANCE_KM2` / `GATE_OVERLAP_TOLERANCE_M2`;
 - geoBoundaries acquisition (countries, levels, timeouts): the
   `geoboundaries` section of `config/config-acquisition.yaml` — see the
   [step 10 card](10-download-geoboundaries.md).
