@@ -24,12 +24,12 @@ step.
 | [LaPoste Hexasmal](https://data.laposte.fr/data-fair/api/v1/datasets/laposte-hexasmal/raw) | HTTP / CSV | Operational reference: postal codes attached to commune labels |
 | [Admin Express COG — IGN](https://data.geopf.fr/telechargement/resource/ADMIN-EXPRESS-COG) | Catalog + GeoParquet | Administrative boundaries millésimé on the same COG (5 layers: communes, départements, municipal arrondissements, territorial collectivities, associated or delegated communes) |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) (Overpass API) | HTTP / JSON | Boundary completion for territories not covered by IGN (French Polynesia, New Caledonia, Wallis and Futuna, TAAF, Clipperton…) — geometries under the [ODbL](https://www.openstreetmap.org/copyright) licence |
-| [geoBoundaries](https://www.geoboundaries.org) (gbOpen) | API + GeoJSON | Current administrative boundaries of configured countries (today: Morocco ADM0 + ADM2), under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) licence — the base of the step 11 Morocco protectorate partition |
+| [geoBoundaries](https://www.geoboundaries.org) (gbOpen) | API + GeoJSON | Current administrative boundaries of configured countries (today: Morocco ADM0 + ADM2, Tunisia ADM0), under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) licence — the base of the step 11–12 protectorate partitions |
 
-### 11-step pipeline
+### 12-step pipeline
 
 The steps run in order and each one writes to its own numbered sub-directory
-(`01_processing` … `11_processing`): all intermediaries stay inspectable and
+(`01_processing` … `12_processing`): all intermediaries stay inspectable and
 runs are comparable.
 
 | Step | Name | Role |
@@ -43,8 +43,9 @@ runs are comparable.
 | 07 | Merge geometries | LEFT JOIN of the Admin Express contours onto the COG tables via the INSEE code |
 | 08 | OSM completion | Overpass queries (relations tagged `ref:INSEE`) **only** for active rows whose geometry is still NULL after step 07; a second pass matches the remaining codes by OSM name; entities OSM does not map as boundaries (the Île des Faisans) are paired through a curated element mapping; always writes a coverage report (`geometry_coverage.csv`) |
 | 09 | Historical contours | Deduction of the contours of the **historical** rows (`end_date` non-null) from internal data only: the "communes associées ou déléguées" layer of step 06 for the former communes, otherwise the event graph by **transitive closure** within the entity's own table (single reachable contour — exact when it shares the INSEE code, approximate when it is a merge chain — or union of the reachable contours of a split), with a cross-table fallback for the rows whose entity left its table (overseas status changes); always writes a coverage report (`historical_geometry_coverage.csv`) |
-| 10 | Download geoBoundaries boundaries | **Shared acquisition step** (add-on): downloads the boundary files of the configured countries (ISO 3166-1 alpha-3 × administrative levels, today Morocco ADM0 + ADM2) from geoBoundaries (gbOpen, ODbL), checks them and converts them to GeoParquet boundary tables registered in `current_stored_data` — adding a country is configuration only |
+| 10 | Download geoBoundaries boundaries | **Shared acquisition step** (add-on): downloads the boundary files of the configured countries (ISO 3166-1 alpha-3 × administrative levels, today Morocco ADM0 + ADM2 and Tunisia ADM0) from geoBoundaries (gbOpen, ODbL), checks them and converts them to GeoParquet boundary tables registered in `current_stored_data` — adding a country is configuration only |
 | 11 | Approximate the Morocco protectorate contours | **Add-on deliverable**: approximate but exact partition of the French protectorate of Morocco (1943–1956) — Voronoi diagram of the 151 user-reviewed chef-lieu seeds clipped to the protectorate emprise (current Morocco minus the documented exclusion zones), each cell carrying its 1942 status and parent (BnSp annex of the COG), with blocking quality gates and a quality report; never fails the run |
+| 12 | Approximate the Tunisia protectorate contours | **Add-on deliverable**: approximate but exact partition of the French protectorate of Tunisia (1943–1956) — Voronoi diagram of the 114 user-reviewed chef-lieu seeds clipped to the protectorate emprise (the current Tunisia as-is, no documented exclusion), each cell carrying its 1943-1956 status and parent over 20 regions, with blocking quality gates and a quality report; runs the shared partition engine; never fails the run |
 
 Quality checks **fail loudly**: known COG anomalies are not hard-coded but
 declared in an exceptions YAML file (`--exceptions-handler-config-file`),
@@ -93,7 +94,7 @@ poetry run geo_data_collector collect \
     --overwrite-working-directory
 ```
 
-The terminal shows the progress of the 11 pipeline steps (default log level:
+The terminal shows the progress of the 12 pipeline steps (default log level:
 `INFO`). The first download (COG + Hexasmal + Admin Express) takes a few
 minutes depending on the network.
 
@@ -134,13 +135,20 @@ output/
 │   └── historical_geometry_coverage.csv  # contour source of every
 │                                         # historical entity
 ├── 10_processing/     # geoBoundaries download (shared, add-on)
-│   ├── raw/           # geoBoundaries-MAR-ADM0.geojson, ...-ADM2.geojson
-│   └── cleaned/       # geoBoundaries-MAR-ADM0.parquet, ...-ADM2.parquet
-└── 11_processing/     # Morocco protectorate partition (add-on)
-    ├── maroc_cog_1943_1956.parquet      # 152 entities (151 communes + COM 95)
-    ├── maroc_cog_1943_1956.geojson
+│   ├── raw/           # geoBoundaries-MAR-ADM0.geojson, ...-ADM2.geojson, ...-TUN-ADM0.geojson
+│   └── cleaned/       # geoBoundaries-MAR-ADM0.parquet, ...-ADM2.parquet, ...-TUN-ADM0.parquet
+├── 11_processing/     # Morocco protectorate partition (add-on)
+│   ├── maroc_cog_1943_1956.parquet      # 152 entities (151 communes + COM 95)
+│   ├── maroc_cog_1943_1956.geojson
+│   ├── emprise_protectorat.geojson
+│   ├── emprise_exclusions.csv
+│   ├── rapport.md + rapport_qualite.csv # quality gates and report
+│   └── apercu.png                       # preview (matplotlib optional)
+└── 12_processing/     # Tunisia protectorate partition (add-on)
+    ├── tunisie_cog_1943_1956.parquet    # 115 entities (114 communes + COM 96)
+    ├── tunisie_cog_1943_1956.geojson
     ├── emprise_protectorat.geojson
-    ├── emprise_exclusions.csv
+    ├── emprise_exclusions.csv           # 0 row — no documented exclusion
     ├── rapport.md + rapport_qualite.csv # quality gates and report
     └── apercu.png                       # preview (matplotlib optional)
 ```
@@ -162,9 +170,10 @@ NULL geometry. The `historical_geometry_coverage.csv` report tracks that
 coverage: one row per historical entity with the source of its contour. The
 `geometry_coverage.csv` report of step 08 tracks the active entities the
 same way (`adminexpress`, `osm` or `none` — entities still without a
-contour). Steps 10 and 11 are **add-on deliverables** outside the COG chain
-(geoBoundaries download + Morocco protectorate partition): they never fail
-the run, and an error there leaves the 09 deliverables untouched.
+contour). Steps 10 to 12 are **add-on deliverables** outside the COG chain
+(geoBoundaries download + Morocco and Tunisia protectorate partitions):
+they never fail the run, and an error there leaves the 09 deliverables
+untouched.
 
 Open for instance `01_processing/cleaned/communes.csv`: each row is a dated
 entity (URI, label, start/end dates, links to the parent).
@@ -215,7 +224,7 @@ Offline mode works **per source**. Five sources are concerned:
 | `laposte` | 02 — LaPoste Hexasmal | `<directory>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<directory>/adminexpress/` (5 GeoParquet files) |
 | `overpass` | 08 — OSM completion | `<directory>/overpass/` (JSON responses) |
-| `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (2 GeoJSON files: MAR ADM0 + ADM2) |
+| `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (3 GeoJSON files: MAR ADM0 + ADM2, TUN ADM0) |
 
 Two activation modes, **mutually exclusive**:
 
@@ -268,7 +277,8 @@ raw-data/
 │   └── overpass_element_way_177945817.json    # curated element match (981)
 └── geoboundaries/                      # geoBoundaries releases (optional)
     ├── geoBoundaries-MAR-ADM0.geojson
-    └── geoBoundaries-MAR-ADM2.geojson
+    ├── geoBoundaries-MAR-ADM2.geojson
+    └── geoBoundaries-TUN-ADM0.geojson
 ```
 
 **2. Pipeline layout** — the working-directory shape produced by `collect`:
@@ -590,7 +600,7 @@ src/rnipp_geo_data_collector/
 ├── main.py           # Pipeline orchestration
 ├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, geoboundaries)
 │   └── suppliers/    #   Requests + quality checks per source
-├── processings/      # The 11 pipeline steps
+├── processings/      # The 12 pipeline steps
 ├── graph/            # Event graph (igraph)
 ├── metadata.py       # Registry of the data produced by each step
 └── utils/            # DuckDB, logging, offline mode

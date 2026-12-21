@@ -8,7 +8,9 @@
     registers it in `current_stored_data` (`geoboundaries_<iso3>_<level>`
     keys). Adding a country or an administrative level is **configuration
     only** — no code change. Today it provides the Morocco ADM0/ADM2 tables
-    consumed by step 11 (Morocco protectorate partition). An add-on
+    consumed by step 11 (Morocco protectorate partition) and the Tunisia
+    ADM0 table consumed by step 12 (Tunisia protectorate partition — added
+    by configuration alone, as promised). An add-on
     infrastructure step: it **never fails the run** (to be revisited when the
     first non-add-on consumer appears).
 
@@ -21,8 +23,9 @@ the pipeline-native format (GeoParquet), decoupled from any downstream
 consumer. The COG chain (steps 01–09) covers metropolitan France and the
 DROM; former protectorates and other foreign territories have no COG
 successor, and their current boundaries come from external sources — the
-step 11 Morocco partition is the first consumer, further countries will be
-added by configuration alone.
+step 11 Morocco partition is the first consumer, the step 12 Tunisia
+partition the second (added by configuration alone), further countries will
+be added the same way.
 
 ### Why geoBoundaries
 
@@ -47,10 +50,10 @@ added by configuration alone.
 
 ```mermaid
 flowchart LR
-    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition]
+    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition]
 ```
 
-Steps 10 and 11 are **add-on deliverables** outside the COG chain: both
+Steps 10 to 12 are **add-on deliverables** outside the COG chain: they
 never fail the run (`main.py` catches every error, logs it, and the
 pipeline still completes).
 
