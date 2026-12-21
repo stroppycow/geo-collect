@@ -43,13 +43,20 @@ geoboundaries:
   # is the shared download step: one entry per country (ISO 3166-1
   # alpha-3) and the administrative levels to fetch. The step 11 Morocco
   # partition consumes the MAR ADM0 (country boundary, emprise base) and
-  # ADM2 (provinces, documented exclusion zones) GeoParquet tables.
+  # ADM2 (provinces, documented exclusion zones) GeoParquet tables. The
+  # TUN ADM0 table (country boundary) is the emprise base of the step 12
+  # Tunisia partition — no territorial adjustment is documented between
+  # the protectorate (1943-1956) and the current Tunisia, so no
+  # exclusion level (ADM1/ADM2) is fetched for TUN.
   api_url: "https://www.geoboundaries.org/api/current/gbOpen"
   countries:
     - iso3: "MAR"
       levels:
         - "ADM0"
         - "ADM2"
+    - iso3: "TUN"
+      levels:
+        - "ADM0"
   backoff_factor: 1.0
   max_retries: 5
   connect_timeout: 20
