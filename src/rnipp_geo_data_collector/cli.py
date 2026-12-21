@@ -55,6 +55,16 @@ def cmd_collect_geo_data(
         "strictly offline; cannot be combined with 'overpass' listed in "
         "--offline-sources",
     ),
+    geoboundaries_cache_first: bool = typer.Option(
+        False,
+        "--geoboundaries-cache-first/--no-geoboundaries-cache-first",
+        help="geoBoundaries-only mixed mode: the step 10 raw files are read "
+        "from <--offline-data-directory>/geoboundaries/ when present (then "
+        "from the step cache) and downloaded when missing. Requires "
+        "--offline-data-directory. With --offline, the other sources stay "
+        "strictly offline; cannot be combined with 'geoboundaries' listed in "
+        "--offline-sources",
+    ),
     threads: int = typer.Option(1, help="Number of threads to use"),
     duckdb_extension_directory: str | None = typer.Option(
         None, help="Directory for DuckDB extensions"
@@ -85,6 +95,7 @@ def cmd_collect_geo_data(
         offline_data_directory=offline_data_directory,
         offline_sources=offline_sources,
         overpass_cache_first=overpass_cache_first,
+        geoboundaries_cache_first=geoboundaries_cache_first,
         threads=threads,
         duckdb_extension_directory=duckdb_extension_directory,
         duckdb_memory_limit=duckdb_memory_limit,

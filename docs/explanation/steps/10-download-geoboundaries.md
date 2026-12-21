@@ -82,6 +82,7 @@ pipeline still completes).
 | Parquet schema | `iso3`, `level`, `shape_name`, `shape_iso`, `shape_id`, `shape_group`, `shape_type`, `geometry` (EPSG:4326) — the gbOpen properties snake_cased plus the download identity, so each table is self-describing | `BOUNDARIES_COLNAMES` + `_convert_geojson_to_parquet` |
 | Registry | `geoboundaries_<iso3>_<level>` → `GeoParquetFileMetadata` (importable by any downstream step) | `geoboundaries_registry_key` |
 | Offline mode | The raw GeoJSON files are copied from the offline directory (the API is not queried); the checks and the conversion are unchanged | `send_or_use_offline_raw` |
+| Cache-first mode | `--geoboundaries-cache-first`: each raw file is copied from the offline directory when present, reused from the step cache when present, and downloaded from the API only when missing elsewhere | `send_or_use_cache_first_raw` |
 
 ### Inputs / Outputs / Dependencies
 

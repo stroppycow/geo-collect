@@ -199,6 +199,7 @@ Full reference: [docs/reference/cli.md](docs/reference/cli.md).
 | `--offline-data-directory PATH` | — | Directory of pre-downloaded raw files |
 | `--offline-sources LIST` | — | Subset of sources read locally (mutually exclusive with `--offline`) |
 | `--overpass-cache-first` | `false` | Overpass-only mixed mode: provided responses first, network fills the gaps (see below) |
+| `--geoboundaries-cache-first` | `false` | geoBoundaries-only mixed mode: provided files first, network fills the gaps (see below) |
 | `--threads N` | `1` | DuckDB threads |
 | `--duckdb-memory-limit` | `10GB` | DuckDB memory limit |
 | `--duckdb-max-temp-directory-size` | `50GB` | Maximum DuckDB temporary space |
@@ -235,13 +236,14 @@ Two activation modes, **mutually exclusive**:
 `--offline-data-directory` is **required** in both cases (and rejected outside
 offline mode).
 
-A third, Overpass-only mode refines the strict guarantee:
-`--overpass-cache-first` reads the responses present in the offline directory
-(then in the step cache) and **queries the network for the missing ones** —
-useful when you have a partial snapshot of the Overpass answers and want the
-rest filled automatically. It requires `--offline-data-directory`, and cannot
-be combined with `overpass` listed explicitly in `--offline-sources`; with
-`--offline`, the other sources stay strictly offline.
+A cache-first mode refines the strict guarantee for one source at a time:
+`--overpass-cache-first` (step 08) and `--geoboundaries-cache-first`
+(step 10) each read the files present in the offline directory (then in the
+step cache) and **download the missing ones from the network** — useful when
+you have a partial snapshot and want the rest filled automatically. Each
+requires `--offline-data-directory`, and cannot be combined with its own
+source listed explicitly in `--offline-sources`; with `--offline`, the other
+sources stay strictly offline.
 
 ### Expected layout
 
@@ -469,13 +471,16 @@ run works without any network access, including on the first launch.
 |---|---|
 | `--offline` + `--offline-sources` together | Error: mutually exclusive options |
 | Offline mode without `--offline-data-directory` | Explicit error at startup |
-| `--offline-data-directory` without offline mode (and without `--overpass-cache-first`) | Explicit error at startup |
+| `--offline-data-directory` without offline mode (and without `--overpass-cache-first` or `--geoboundaries-cache-first`) | Explicit error at startup |
 | `--overpass-cache-first` without `--offline-data-directory` | Explicit error at startup |
+| `--geoboundaries-cache-first` without `--offline-data-directory` | Explicit error at startup |
 | `--overpass-cache-first` + `overpass` in `--offline-sources` | Error: the source cannot be strictly offline and cache-first at the same time |
+| `--geoboundaries-cache-first` + `geoboundaries` in `--offline-sources` | Error: the source cannot be strictly offline and cache-first at the same time |
 | Offline directory does not exist | Explicit error at startup |
 | Missing raw file (`insee`, `laposte`, `adminexpress`) | **Run fails** with the name of the expected file and directory — no fallback download is attempted |
 | Missing Overpass response (strict offline) | Warning, `NULL` geometry kept (no failure) |
 | Missing Overpass response (`--overpass-cache-first`) | Fetched online; on network failure: error logged, `NULL` geometry kept (no failure) |
+| Missing geoBoundaries file (`--geoboundaries-cache-first`) | Downloaded from the API; on network failure the step 10 error is logged (add-on, never-fail) and the run completes |
 
 ### Note: DuckDB extensions on a fresh machine
 

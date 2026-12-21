@@ -80,14 +80,16 @@ def _parse_offline_sources(
     offline: bool,
     offline_sources: str | None,
     overpass_cache_first: bool = False,
+    geoboundaries_cache_first: bool = False,
 ) -> set[str]:
     """Resolve which acquisition sources are read offline.
 
     `--offline` means all sources; `--offline-sources` selects a
     comma-separated subset of them (e.g. "adminexpress" or "insee,laposte").
-    `overpass_cache_first` only relaxes the step-08 wiring (the source stays
-    declared offline so that --offline-data-directory is honored) and
-    contradicts an explicit 'overpass' entry in --offline-sources.
+    The cache-first flags only relax the wiring of their own step (the
+    source stays declared offline so that --offline-data-directory is
+    honored) and contradict an explicit entry for their source in
+    --offline-sources.
     """
     if offline and offline_sources is not None:
         raise ValueError("--offline and --offline-sources are mutually exclusive")
@@ -108,6 +110,12 @@ def _parse_offline_sources(
             "the source cannot be declared strictly offline and cache-first at "
             "the same time; remove one of the two"
         )
+    if geoboundaries_cache_first and "geoboundaries" in sources:
+        raise ValueError(
+            "--geoboundaries-cache-first contradicts 'geoboundaries' in "
+            "--offline-sources: the source cannot be declared strictly "
+            "offline and cache-first at the same time; remove one of the two"
+        )
     return sources
 
 
@@ -120,6 +128,7 @@ def collect_geo_data(
     offline_data_directory: None | str | Path = None,
     offline_sources: str | None = None,
     overpass_cache_first: bool = False,
+    geoboundaries_cache_first: bool = False,
     threads: int = 1,
     duckdb_extension_directory: str | None = None,
     duckdb_memory_limit: str = "10GB",
@@ -137,6 +146,7 @@ def collect_geo_data(
         offline=offline,
         offline_sources=offline_sources,
         overpass_cache_first=overpass_cache_first,
+        geoboundaries_cache_first=geoboundaries_cache_first,
     )
     offline_data_directory_path: Path | None = None
     if active_offline_sources and offline_data_directory is None:
@@ -150,14 +160,22 @@ def collect_geo_data(
             "cache-first mode reads the Overpass responses from "
             "<dir>/overpass/ and falls back to the network for the missing ones"
         )
+    if geoboundaries_cache_first and offline_data_directory is None:
+        raise ValueError(
+            "--geoboundaries-cache-first requires --offline-data-directory: the "
+            "cache-first mode reads the geoBoundaries raw files from "
+            "<dir>/geoboundaries/ and falls back to the network for the "
+            "missing ones"
+        )
     if (
         offline_data_directory is not None
         and not active_offline_sources
         and not overpass_cache_first
+        and not geoboundaries_cache_first
     ):
         raise ValueError(
-            "--offline-data-directory requires --offline, --offline-sources or "
-            "--overpass-cache-first"
+            "--offline-data-directory requires --offline, --offline-sources, "
+            "--overpass-cache-first or --geoboundaries-cache-first"
         )
     if offline_data_directory is not None:
         if isinstance(offline_data_directory, str):
@@ -170,14 +188,15 @@ def collect_geo_data(
             )
         offline_data_directory_path = offline_data_directory_path.resolve()
         if active_offline_sources:
-            # With --overpass-cache-first, overpass is no longer strictly
-            # offline (the network fills the gaps): keep it out of the
-            # "no download" message, the cache-first message covers it.
-            strict_sources = (
-                sorted(active_offline_sources - {"overpass"})
-                if overpass_cache_first
-                else sorted(active_offline_sources)
-            )
+            # With a cache-first flag, the relaxed source is no longer
+            # strictly offline (the network fills the gaps): keep it out of
+            # the "no download" message, the cache-first message covers it.
+            relaxed_sources = set()
+            if overpass_cache_first:
+                relaxed_sources.add("overpass")
+            if geoboundaries_cache_first:
+                relaxed_sources.add("geoboundaries")
+            strict_sources = sorted(active_offline_sources - relaxed_sources)
             logger.info(
                 f"Offline sources {strict_sources}: raw files are read from "
                 f"{offline_data_directory_path} (layout: <dir>/<source>/ or "
@@ -190,6 +209,12 @@ def collect_geo_data(
                 "Overpass cache-first: the step 08 Overpass responses are read "
                 f"from {offline_data_directory_path / 'overpass'} when present "
                 "(then from the step cache) and queried online when missing"
+            )
+        if geoboundaries_cache_first:
+            logger.info(
+                "geoBoundaries cache-first: the step 10 raw files are read "
+                f"from {offline_data_directory_path / 'geoboundaries'} when "
+                "present (then from the step cache) and downloaded when missing"
             )
 
     # Set up working directory
@@ -387,13 +412,28 @@ def collect_geo_data(
     # error here is logged and the pipeline still completes (the connection
     # is closed normally below). The two partitions run in separate blocks:
     # a failure in one does not skip the other.
+    # Step 10 geoBoundaries behaviour: strictly offline when the source is
+    # declared offline (no download at all — relaxed by
+    # --geoboundaries-cache-first), cache-first when that flag is set (the
+    # provided files are preferred, the network fills the gaps), fully
+    # online otherwise.
+    geoboundaries_strict_offline = "geoboundaries" in active_offline_sources
+    geoboundaries_offline_raw_dir: Path | None = None
+    if offline_data_directory_path is not None and (
+        geoboundaries_strict_offline or geoboundaries_cache_first
+    ):
+        geoboundaries_offline_raw_dir = _resolve_offline_raw_dir(
+            offline_data_directory_path, "geoboundaries"
+        )
+
     try:
         download_geoboundaries_data(
             acquisition_config=acquisition_config,
             duckdb_conn=duckdb_connection,
             output_dir=working_directory_path / "10_processing",
             current_stored_data=current_stored_data,
-            offline_raw_dir=_offline_raw_dir("geoboundaries"),
+            offline_raw_dir=geoboundaries_offline_raw_dir,
+            cache_first=geoboundaries_cache_first,
         )
         morocco_protectorate_geometries(
             duckdb_connection=duckdb_connection,

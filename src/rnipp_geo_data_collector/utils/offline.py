@@ -67,3 +67,39 @@ def send_or_use_offline_raw(
     logger.info(
         f"Offline mode: using provided raw file '{source}' for {request.description}"
     )
+
+
+def send_or_use_cache_first_raw(
+    request: _DownloadRequest, cache_raw_dir: Path | None
+) -> None:
+    """Cache-first mixed mode: use the raw file of a request from
+    ``cache_raw_dir`` when present, keep the file already in the step raw
+    directory (the step cache) when present, otherwise download it.
+
+    Same lookup order as the Overpass cache-first mode: the provided
+    directory first, then the step cache — the request's own raw output
+    path, left populated by a previous run without
+    ``--overwrite-working-directory`` — then the network, which fills the
+    gaps. The strict offline guarantee is relaxed for this source only.
+    """
+    if cache_raw_dir is not None:
+        source = cache_raw_dir / request.output_paths.raw_entities.name
+        if source.is_file():
+            target = request.output_paths.raw_entities
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                target.unlink()
+            shutil.copyfile(source, target)
+            logger.info(
+                f"Cache-first mode: using provided raw file '{source}' for "
+                f"{request.description}"
+            )
+            return
+    target = request.output_paths.raw_entities
+    if target.exists():
+        logger.info(
+            f"Cache-first mode: reusing the cached raw file '{target}' for "
+            f"{request.description}"
+        )
+        return
+    request.send()

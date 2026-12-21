@@ -16,7 +16,7 @@ from ..metadata import (
     InfoCurrentStoredData,
     StringColumnDataType,
 )
-from ..utils.offline import send_or_use_offline_raw
+from ..utils.offline import send_or_use_cache_first_raw, send_or_use_offline_raw
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,7 @@ def download_geoboundaries_data(
     output_dir: Path,
     current_stored_data: InfoCurrentStoredData,
     offline_raw_dir: Path | None = None,
+    cache_first: bool = False,
 ) -> None:
     """Download the geoBoundaries boundary files of every configured country
     and convert them to the boundary GeoParquet tables consumed downstream
@@ -97,6 +98,14 @@ def download_geoboundaries_data(
     copied from ``offline_raw_dir`` instead of being downloaded (the API is
     not queried either); the content checks and the conversion are
     unchanged.
+
+    In cache-first mode (``cache_first`` set, ``offline_raw_dir`` pointing
+    at the provided directory), each raw file is copied from
+    ``offline_raw_dir`` when present, reused from the step raw directory
+    when a previous run left it there, and downloaded from the API only
+    when missing elsewhere: the network fills the gaps, the strict offline
+    guarantee is relaxed for this source only. The content checks and the
+    conversion are unchanged.
     """
     geoboundaries_config = acquisition_config.geoboundaries
     output_dir_raw = output_dir / "raw"
@@ -122,7 +131,10 @@ def download_geoboundaries_data(
             )
             logger.info(f"Downloading {request.description} from geoBoundaries")
             try:
-                send_or_use_offline_raw(request, offline_raw_dir)
+                if cache_first:
+                    send_or_use_cache_first_raw(request, offline_raw_dir)
+                else:
+                    send_or_use_offline_raw(request, offline_raw_dir)
             except Exception as e:
                 logger.error(f"Error downloading {request.description} data: {e}")
                 raise RuntimeError(
