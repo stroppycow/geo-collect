@@ -1,0 +1,115 @@
+insee_code,label_cog,region_code,region_nom,statut_1942,niveau,parent_code,parent_nom,preuve,confiance,notes
+96111,Bizerte,1,Bizerte,Municipalité,unité,,Contrôle de Bizerte,W67+KH2011,high,siège de communalité ; décret du 16 juillet 1884
+96113,Ferryville,1,Bizerte,Municipalité,unité,96111,Caïdat de Bizerte,W67+KH2011,high,décret du 11 mars 1905 ; nom colonial → moderne : Menzel Bourguiba
+96114,La Galite,1,Bizerte,Dépendance,territoire,,Contrôle de Bizerte,K1931+CON,medium,"île de La Galite (Galita), dépendance du contrôle de Bizerte"
+96115,Mateur,1,Bizerte,Municipalité,unité,,Contrôle de Bizerte,W67+KH2011,high,siège de communalité ; décret du 12 octobre 1898
+96117,Porto-Farina,1,Bizerte,Localité,unité,96111,Caïdat de Bizerte,CON,low,"Porto-Farina = Ghar El Melh ; port/conurbation, nom colonial"
+96118,Sedjenane,1,Bizerte,Localité,unité,96111,Caïdat de Bizerte,CON,low,ville de la région de Bizerte (siège de combat 1943) ; caïdat de rattachement à confirmer
+96119,Zana-Utique,1,Bizerte,Localité,unité,,Contrôle de Bizerte,CON,low,site d'Utique (Utica) et village zlane ; ressort incertain (Bizerte vs Grombalia) — à valider
+96131,Béja,3,Béja,Municipalité,unité,,Contrôle de Béja,W67+KH2011,high,siège de communalité ; décret du 13 juillet 1887
+96133,Djebel-Abiod,3,Béja,Localité,unité,96131,Caïdat de Béja,CON,low,"Jebel Abiod, région de Nefza (Béja) ; combats de novembre 1942"
+96141,Tabarka,2,Tabarka,Municipalité,unité,,Contrôle de Tabarka,W67+KH2011,high,décret du 27 juin 1892
+96142,Aïn-Draham,2,Tabarka,Municipalité,unité,,Contrôle de Tabarka,W67+KH2011,high,siège de communalité ; décret du 27 juin 1892
+96144,Ben-Métir,4,Souk el Arba,Localité,unité,96151,Caïdat de Souk el Arba,K1931+CON,medium,Beni Mtir (Fernana) ; barrage 1954 sur l'oued El Lil au sud d'Aïn Draham
+96151,Souk-El-Arba,4,Souk el Arba,Municipalité,unité,,Contrôle de Souk el Arba,W67+KH2011,high,siège de communalité ; décret du 25 septembre 1887
+96153,Ghardimaou,4,Souk el Arba,Municipalité,unité,96151,Caïdat de Souk el Arba,W67+KH2011,high,décret du 20 novembre 1905
+96155,Souk-El-Khemis,4,Souk el Arba,Municipalité,unité,,Contrôle de Souk el Arba,W67+KH2011,high,siège de communalité ; décret du 25 juillet 1905
+96211,Tunis,5,Tunis,Municipalité (statut spécial),unité,,Contrôle de Tunis (régime municipal spécial),CON,medium,"capitale ; régime municipal propre (décrets béyalicaux 15 sept 1945 et 20 déc 1952), hors liste des 67 communes créées pendant le protectorat"
+96213,Carthage,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 15 juin 1919
+96214,Hammam-Lif,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 9 mars 1899
+96215,Jardins-Miliane,7,Zaghouan,Localité,unité,96231,Caïdat de Zaghouan,CON,low,"oued Miliane (Zaghouan) — point représentatif, à valider"
+96216,La Goulette,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 10 juin 1884
+96217,La Marsa,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 6 avril 1916
+96218,Le Bardo,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 8 mai 1909
+96219,L’Ariana,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 1er juillet 1908
+96221,Fochville-Ben-Arous,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 1er mars 1951 ; nom colonial → moderne : Ben Arous
+96222,Massicault,9,Medjez el Bab,Localité,unité,96351,Caïdat de Medjez el Bab,K1931+CON,medium,"Massicault = Borj El Amri, du nom du résident général Justin Massicault (1886-1892)"
+96223,Maxula-Radès,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 9 mars 1899 ; nom colonial → moderne : Radès
+96224,Saint-Germain,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 11 septembre 1909 ; nom colonial → moderne : Ezzahra
+96225,Sidi-Bou-Saïd,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 5 février 1893
+96226,Tébourba,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 18 mars 1890
+96227,La Manouba,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 23 juillet 1942
+96228,Oued-Ellil,5,Tunis,Dépendance,unité,,Caïdat de la Banlieue de Tunis,K1931+CON,medium,"faubourg de Tunis (Manouba), dépendance de la banlieue"
+96229,Mégrine,5,Tunis,Municipalité,unité,,Caïdat de la Banlieue de Tunis,W67+KH2011,high,décret du 16 décembre 1948
+96231,Zaghouan,7,Zaghouan,Municipalité,unité,,Contrôle de Zaghouan,W67+KH2011,high,siège de communalité ; décret du 18 mars 1891
+96233,Pont-du-Fahs,7,Zaghouan,Municipalité,unité,96231,Caïdat de Zaghouan,W67+KH2011,high,décret du 2 mai 1941 ; nom colonial → moderne : El Fahs
+96241,Grombalia,6,Grombalia,Municipalité,unité,96246,Caïdat de Nabeul,W67+KH2011,high,décret du 19 décembre 1921
+96242,Hammamet,6,Grombalia,Municipalité,unité,96246,Caïdat de Nabeul,W67+KH2011,high,décret du 19 novembre 1942
+96243,Kélibia,6,Grombalia,Localité,unité,96246,Caïdat de Nabeul,K1931+CON,medium,ville côtière de l'est du Cap Bon
+96244,Menzel-Temime,6,Grombalia,Municipalité,unité,96246,Caïdat de Nabeul,W67+KH2011,high,décret du 19 février 1921
+96245,Menzel-Bou-Zelfa,6,Grombalia,Municipalité,unité,96246,Caïdat de Nabeul,W67+KH2011,high,décret du 5 février 1921
+96246,Nabeul,6,Grombalia,Municipalité,unité,,Contrôle de Grombalia,W67+KH2011,high,siège de communalité ; décret du 30 juillet 1887
+96248,Soliman,6,Grombalia,Municipalité,unité,,Contrôle de Grombalia,W67+KH2011,high,siège de communalité ; décret du 29 janvier 1921
+96252,El-Oudiane,6,Grombalia,Localité,unité,96246,Caïdat de Nabeul,K1931+CON,medium,"El Oudiane, Menzel Temime (Nabeul)"
+96311,Le Kef,8,Le Kef,Municipalité,unité,,Contrôle de Le Kef,W67+KH2011,high,siège de communalité ; décret du 8 juillet 1884
+96313,Djérissa,8,Le Kef,Localité,unité,96311,Caïdat de Le Kef,K1931+CON,medium,"Djirissa, frontière algérienne (Kef)"
+96314,Ebba-Ksour,8,Le Kef,Municipalité,unité,96311,Caïdat de Le Kef,W67+KH2011,high,décret du 20 janvier 1921 ; nom colonial → moderne : Dahmani
+96315,Kalla-Djerda,8,Le Kef,Localité,unité,96311,Caïdat de Le Kef,CON,low,Kalâat Khasba (Kalla-Djerda) — à ne pas confondre avec Kalâat el-Andalous ; ressort à valider
+96316,Kalla-Es-Senan,8,Le Kef,Localité,unité,96311,Caïdat de Le Kef,CON,low,Kalâat es-Senan (Kef)
+96317,Le Sers,8,Le Kef,Localité,unité,96311,Caïdat de Le Kef,K1931+CON,medium,Le Sers (Kef)
+96318,Sakiet-Sidi-Youssef,8,Le Kef,Localité,unité,96311,Caïdat de Le Kef,K1931+CON,medium,"Sakiet Sidi Youssef, frontière algérienne (incident de 1958)"
+96319,Tadjerouine,8,Le Kef,Caïdat,territoire,,Contrôle de Le Kef,K1931,medium,"siège du caïdat n°12 (Tadjerouine), contrôle de Le Kef ; Tadjerouine absent de la liste des 67 communes (Khemais 2011) — statut Caïdat retenu, à vérifier"
+96321,Sidi-Amor-Ben-Salem,8,Le Kef,Localité,unité,96319,Caïdat de Tadjerouine,K1931+CON,medium,"Menzel Salem, près de Tajerouine"
+96331,Téboursouk,10,Teboursouk,Municipalité,unité,,Contrôle de Teboursouk,W67+KH2011,high,siège de communalité ; décret du 9 février 1904
+96333,Gafour,9,Medjez el Bab,Dépendance,unité,96351,Caïdat de Medjez el Bab,K1931+CON,medium,annexe de Medjez-el-Bab desservant la mine du Djebel-el-Akhouat (Lambert) ; bloc 9633x proche de Teboursouk — ressort à confirmer
+96334,Le Krib,8,Le Kef,Municipalité,unité,96311,Caïdat de Le Kef,W67+KH2011,high,décret du 9 juin 1920 ; nom colonial → moderne : El Krib
+96341,Maktar,11,Maktar,Localité,unité,,Contrôle de Maktar (caïdats Ouled Aoun/Ouled Ayar non codés),K1931+CON,medium,chef-lieu du contrôle civil de Maktar ; caïdats tribaux non codés
+96343,Siliana,11,Maktar,Municipalité,unité,,Contrôle de Maktar (caïdats Ouled Aoun/Ouled Ayar non codés),W67+KH2011,high,décret du 6 septembre 1945
+96351,Medjez-el-Bab,9,Medjez el Bab,Municipalité,unité,,Contrôle de Medjez el Bab,W67+KH2011,high,siège de communalité ; décret du 15 novembre 1892
+96353,Bou-Arada,10,Teboursouk,Municipalité,unité,,Contrôle de Teboursouk,W67+KH2011,high,décret du 22 janvier 1941 ; nom colonial → moderne : Bou Arada
+96354,El-Aroussa,9,Medjez el Bab,Localité,unité,96351,Caïdat de Medjez el Bab,CON,low,El Aroussa (Siliana/Medjez el Bab) — ressort à valider
+96411,Sousse,12,Sousse,Municipalité,unité,,Contrôle de Sousse,W67+KH2011,high,siège de communalité ; décret du 16 juillet 1884
+96414,Bou-Ficha,12,Sousse,Localité,unité,96411,Caïdat de Sousse,K1931+CON,medium,"Bouficha, ville côtière du Sousse (gsousse.tn)"
+96415,Djemmal,12,Sousse,Municipalité,unité,96422,Caïdat de Monastir,W67+KH2011,high,décret du 19 février 1921 ; nom colonial → moderne : Jemmal
+96416,El-Djem,12,Sousse,Municipalité,unité,96441,Caïdat de Mahdia,W67+KH2011,high,décret du 29 mars 1922 ; nom colonial → moderne : El Jem
+96417,Enfidaville,12,Sousse,Localité,unité,96411,Caïdat de Sousse,K1931+CON,medium,"Enfidha (Enfidaville), Sousse"
+96419,Ksour-Essaf,12,Sousse,Municipalité,unité,96441,Caïdat de Mahdia,W67+KH2011,high,décret du 29 mars 1922
+96422,Monastir,12,Sousse,Municipalité,unité,,Contrôle de Sousse,W67+KH2011,high,siège de communalité ; décret du 24 janvier 1887
+96424,Moknine,12,Sousse,Municipalité,unité,96422,Caïdat de Monastir,W67+KH2011,high,décret du 19 février 1921
+96425,M’Saken,12,Sousse,Municipalité,unité,96411,Caïdat de Sousse,W67+KH2011,high,décret du 19 février 1921
+96426,Sidi-Ali-Nar’s-Allah,13,Kairouan,Dépendance,unité,96456,Caïdat des Zlass,CON,low,"Nasrallah, délégation du caïdat des Zlass (Kairouan)"
+96427,Souassi,12,Sousse,Caïdat,territoire,,Contrôle de Sousse,K1931,high,"siège du caïdat n°20 (Souassi), contrôle de Sousse"
+96428,Kalaa-Kébira,12,Sousse,Municipalité,unité,96411,Caïdat de Sousse,W67+KH2011,high,décret du 19 février 1921
+96429,Ksar-Ellal,12,Sousse,Municipalité,unité,96422,Caïdat de Monastir,W67+KH2011,high,décret du 23 septembre 1948
+96441,Mahdia,12,Sousse,Municipalité,unité,,Contrôle de Sousse,W67+KH2011,high,siège de communalité ; décret du 24 janvier 1887
+96451,Kairouan,13,Kairouan,Municipalité,unité,,Contrôle de Kairouan,W67+KH2011,high,siège de communalité ; décret du 2 juin 1887
+96453,Hadjeb-el-Aïoun,13,Kairouan,Municipalité,unité,96456,Caïdat des Zlass,W67+KH2011,high,décret du 9 mai 1922 ; nom colonial → moderne : Hajeb el Ayoun
+96454,Pichon,13,Kairouan,Localité,unité,96456,Caïdat des Zlass,K1931+CON,medium,"Pichon = Haffouz, délégation du caïdat des Zlass"
+96455,Sbikha,13,Kairouan,Localité,unité,96451,Caïdat de Kairouan,K1931+CON,medium,"Sbikha (السبيخة), nord de Kairouan"
+96456,Zlass,13,Kairouan,Caïdat,territoire,,Contrôle de Kairouan,K1931,medium,"siège du caïdat n°22 (Zlass), contrôle de Kairouan"
+96457,Sidi-Amor-Bou-Adjela,13,Kairouan,Localité,unité,96456,Caïdat des Zlass,K1931+CON,medium,"= Bouhajla (zaouia Sidi Amor Bou Hajla), 5e délégation du caïdat des Zlass, territoire des Jlass du Sud ; homonyme GeoNames (tombe Djebeniana) écarté"
+96458,Ousseltia,13,Kairouan,Localité,unité,96456,Caïdat des Zlass,K1931+CON,medium,"Oueslatia, délégation du caïdat des Zlass (Kairouan)"
+96461,Thala,14,Thala,Municipalité,unité,,Contrôle de Thala (caïdats Fraichiches/Madjeurs non codés),W67+KH2011,high,décret du 5 février 1904
+96462,Fériana,14,Thala,Municipalité,unité,,Caïdat du contrôle de Thala (non codé),W67+KH2011,high,décret du 18 novembre 1920
+96463,Kasserine,14,Thala,Localité,unité,,Contrôle de Thala (caïdats Fraichiches/Madjeurs non codés),K1931+CON,medium,"Kasserine, région du Thala/Kasserine"
+96464,Sbeitla,14,Thala,Municipalité,unité,,Caïdat du contrôle de Thala (non codé),W67+KH2011,high,décret du 29 juin 1927 ; nom colonial → moderne : Sbeïtla
+96467,Foussana,14,Thala,Localité,unité,,Contrôle de Thala (caïdats Fraichiches/Madjeurs non codés),CON,low,Foussana (région du Thala) — ressort à valider
+96511,Sfax,15,Sfax,Municipalité,unité,,Contrôle de Sfax,W67+KH2011,high,siège de communalité ; décret du 16 juillet 1884
+96513,Bou-Thadi,15,Sfax,Localité,unité,96511,Caïdat de Sfax,CON,low,"Bou Thadi (Menzel Chaker, Sfax) — ressort à valider"
+96514,Djebeniana,15,Sfax,Caïdat,territoire,,Contrôle de Sfax,K1931,high,"siège du caïdat n°26 (Djebeniana), contrôle de Sfax"
+96515,La Skhira,15,Sfax,Caïdat,territoire,,Contrôle de Sfax,K1931,high,"siège du caïdat n°27 (Le Skhira), contrôle de Sfax"
+96516,Maharès,15,Sfax,Municipalité,unité,96511,Caïdat de Sfax,W67+KH2011,high,décret du 22 février 1921 ; nom colonial → moderne : Mahrès
+96521,Gabès,17,Gabès,Municipalité,unité,,Contrôle de Gabès (caïdat Aradh),W67+KH2011,high,décret du 24 janvier 1887
+96523,El-Hamma,17,Gabès,Municipalité,unité,,Contrôle de Gabès (caïdat Aradh),W67+KH2011,high,décret du 20 août 1920
+96531,Gafsa,16,Gafsa,Municipalité,unité,,Contrôle de Gafsa,W67+KH2011,high,siège de communalité ; décret du 22 juin 1890
+96533,Aïn-Moularès,16,Gafsa,Localité,unité,96531,Caïdat de Gafsa,CON,low,"Aïn Moularès, bassin phosphatier (Gafsa) — localisation à confirmer"
+96534,Djebel-M’Dilla,16,Gafsa,Localité,unité,96531,Caïdat de Gafsa,K1931+CON,medium,"El Mdhilla, ~10 km au sud de Gafsa"
+96535,Metlaoui,16,Gafsa,Localité,unité,96531,Caïdat de Gafsa,K1931+CON,medium,Métlaoui (ville ancienne) ; voir 96537 Philippe-Thomas (ville usine) — duplication à valider
+96536,Maknassy,16,Gafsa,Localité,unité,96531,Caïdat de Gafsa,CON,low,"Meknassy, bassin phosphatier (Gafsa/Sidi Bou Zid) — ressort à confirmer"
+96537,Philippe-Thomas,16,Gafsa,Municipalité,unité,96531,Caïdat de Gafsa,W67+KH2011,high,décret du 11 novembre 1908
+96538,Sidi-Bou-Zid,16,Gafsa,Localité,unité,96531,Caïdat de Gafsa,CON,low,"Sidi Bou Zid, Tunisie centrale — ressort à confirmer (Gafsa vs Kairouan)"
+96542,Djebel-Trozza,14,Thala,Localité,unité,,Contrôle de Thala (caïdats Fraichiches/Madjeurs non codés),CON,low,sommet Djebel Trozza (El Alâa/Kairouan) — bloc 965xx (Gafsa) mais localisation proche du Thala/Kairouan ; à valider
+96543,Redeyef,16,Gafsa,Localité,unité,96531,Caïdat de Gafsa,K1931+CON,medium,"Redeyef, bassin phosphatier (Gafsa)"
+96551,Tozeur,19,Tozeur,Municipalité,unité,,Contrôle de Tozeur (caïdat Djérid),W67+KH2011,high,décret du 23 juillet 1888
+96553,Nefta,19,Tozeur,Municipalité,unité,,Caïdat Djérid (non codé),W67+KH2011,high,décret du 25 décembre 1919
+96561,Djerba,18,Djerba,Municipalité,unité,,Contrôle de Djerba,W67+KH2011,high,siège de communalité ; décret du 13 septembre 1887
+96800,Les Ex-territoires militaires du Sud,20,Territoires du Sud,Territoire militaire,territoire,,Administration militaire du Sud,K1931+COG,low,"agrégat des 4 caïdats militaires du Sud (33 Nefzaoua, 34 Ouerghemma, 35 Matmata, 36 Tataouine) ; article_code=4, pas de chef-lieu ; point représentatif au centre des 4 caïdats — à valider"
+96801,Médenine,17,Gabès,Municipalité,unité,,Contrôle de Gabès (caïdat Aradh),W67+KH2011,high,décret du 3 décembre 1913
+96803,Ben-Gardane,17,Gabès,Municipalité,unité,,Contrôle de Gabès (caïdat Aradh),W67+KH2011,high,décret du 13 décembre 1906
+96805,Kébili,20,Territoires du Sud,Localité,unité,96806,Caïdat des Nefzaoua,K1931+CON,medium,"Kébili (Kebili), région des Nefzaoua ; siège du caïdat = Douz (Lambert)"
+96806,Nefzaoua,20,Territoires du Sud,Caïdat,territoire,,Administration militaire du Sud,K1931,high,"siège du caïdat militaire n°33 (Nefzaoua), Territoires du Sud"
+96807,Matmata,20,Territoires du Sud,Caïdat,territoire,,Administration militaire du Sud,K1931,high,"siège du caïdat militaire n°35 (Matmata), Territoires du Sud"
+96809,Tatahouine,20,Territoires du Sud,Municipalité,unité,,Contrôle de Territoires du Sud,W67+KH2011,high,siège de communalité ; décret du 6 août 1920
+96813,Zarzis,17,Gabès,Municipalité,unité,,Contrôle de Gabès (caïdat Aradh),W67+KH2011,high,décret du 24 décembre 1893
+96815,Déhibat,20,Territoires du Sud,Localité,unité,96809,Caïdat du Tataouine,CON,low,"Dehiba, frontière libyenne — localisation/ressort à confirmer"
+96816,Mérazigues,20,Territoires du Sud,Localité,unité,96806,Caïdat des Nefzaoua,CON,low,"tribu des Mérazigues (Banu Sulaym) des entours de Douz — point représentatif, à valider"
