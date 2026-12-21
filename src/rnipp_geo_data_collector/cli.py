@@ -26,23 +26,24 @@ def cmd_collect_geo_data(
         False,
         "--offline/--no-offline",
         help="Do not download anything: the acquisition steps (01 INSEE COG, "
-        "02 LaPoste, 06 Admin Express COG) and the Overpass step (08) use "
-        "the raw files provided in --offline-data-directory",
+        "02 LaPoste, 06 Admin Express COG), the Overpass step (08) and the "
+        "geoBoundaries download (10) use the raw files provided in "
+        "--offline-data-directory",
     ),
     offline_data_directory: str | None = typer.Option(
         None,
         help="Directory of pre-downloaded raw files: either one sub-directory "
         "per source (<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/, "
-        "<dir>/overpass/) or a previous working directory "
+        "<dir>/overpass/, <dir>/geoboundaries/) or a previous working directory "
         "(<dir>/01_processing/raw/, <dir>/02_processing/raw/, ...); required "
         "with --offline or --offline-sources",
     ),
     offline_sources: str | None = typer.Option(
         None,
         help="Comma-separated sources to read offline from --offline-data-directory "
-        "(subset of: insee, laposte, adminexpress, overpass), e.g. 'adminexpress' or "
-        "'insee,laposte'. The other sources are downloaded as usual. "
-        "Mutually exclusive with --offline",
+        "(subset of: insee, laposte, adminexpress, overpass, geoboundaries), "
+        "e.g. 'adminexpress' or 'insee,laposte'. The other sources are "
+        "downloaded as usual. Mutually exclusive with --offline",
     ),
     overpass_cache_first: bool = typer.Option(
         False,

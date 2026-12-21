@@ -192,7 +192,7 @@ files — offline mode relaxes no verification.
 
 ### Principle
 
-Offline mode works **per source**. Four sources are concerned:
+Offline mode works **per source**. Five sources are concerned:
 
 | Source | Step concerned | Files read from |
 |---|---|---|
@@ -200,6 +200,7 @@ Offline mode works **per source**. Four sources are concerned:
 | `laposte` | 02 — LaPoste Hexasmal | `<directory>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<directory>/adminexpress/` (5 GeoParquet files) |
 | `overpass` | 08 — OSM completion | `<directory>/overpass/` (JSON responses) |
+| `geoboundaries` | 10 — Morocco protectorate partition | `<directory>/geoboundaries/` (2 GeoJSON files: MAR ADM0 + ADM2) |
 
 Two activation modes, **mutually exclusive**:
 

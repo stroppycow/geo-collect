@@ -1,6 +1,7 @@
 # Processings API
 
-Module `rnipp_geo_data_collector.processings`: the nine pipeline steps.
+Module `rnipp_geo_data_collector.processings`: the pipeline steps (step 10
+bundles the geoBoundaries download and the Morocco protectorate partition).
 Each function is documented by its step card.
 
 | Function | Card |
@@ -14,6 +15,8 @@ Each function is documented by its step card.
 | `merge_adminexpress_geometry` | [07 — Merge Admin Express geometries](../explanation/steps/07-adminexpress-geometry-merge.md) |
 | `merge_osm_geometry` | [08 — Fill missing contours from OpenStreetMap](../explanation/steps/08-osm-geometry-fill.md) |
 | `merge_historical_geometries` | [09 — Deduce the historical contours](../explanation/steps/09-historical-geometries.md) |
+| `download_geoboundaries_data` | [10 — Approximate the Morocco protectorate contours](../explanation/steps/10-morocco-protectorate.md) |
+| `morocco_protectorate_geometries` | [10 — Approximate the Morocco protectorate contours](../explanation/steps/10-morocco-protectorate.md) |
 
 ## Download
 
@@ -22,6 +25,8 @@ Each function is documented by its step card.
 ::: rnipp_geo_data_collector.processings.download_laposte_data
 
 ::: rnipp_geo_data_collector.processings.download_adminexpress_data
+
+::: rnipp_geo_data_collector.processings.download_geoboundaries_data
 
 ## Enrichment
 
@@ -36,3 +41,5 @@ Each function is documented by its step card.
 ::: rnipp_geo_data_collector.processings.osm_geometry_merge
 
 ::: rnipp_geo_data_collector.processings.historical_geometries_merge
+
+::: rnipp_geo_data_collector.processings.morocco_protectorate_geometries

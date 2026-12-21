@@ -10,10 +10,14 @@ from .processings.adminexpress_geometry_merge import merge_adminexpress_geometry
 from .processings.communes_typology import typologize_communes
 from .processings.download_adminexpress_data import download_adminexpress_data
 from .processings.download_cog_data import download_cog_data
+from .processings.download_geoboundaries_data import download_geoboundaries_data
 from .processings.download_laposte_data import download_laposte_data
 from .processings.historical_geometries_merge import merge_historical_geometries
 from .processings.metropolitan_france_dummy_correction import (
     correct_metropolitan_france_dummy,
+)
+from .processings.morocco_protectorate_geometries import (
+    morocco_protectorate_geometries,
 )
 from .processings.osm_geometry_merge import merge_osm_geometry
 from .processings.postal_codes_merge import merge_postal_codes
@@ -36,7 +40,13 @@ def _close_duckdb_connection(duckdb_connection: duckdb.DuckDBPyConnection) -> No
         logger.error(f"Failed to close DuckDB connection: {e}")
 
 
-_KNOWN_OFFLINE_SOURCES = ("insee", "laposte", "adminexpress", "overpass")
+_KNOWN_OFFLINE_SOURCES = (
+    "insee",
+    "laposte",
+    "adminexpress",
+    "overpass",
+    "geoboundaries",
+)
 
 
 def _resolve_offline_raw_dir(base_dir: Path, source: str) -> Path:
@@ -367,6 +377,26 @@ def collect_geo_data(
         _close_duckdb_connection(duckdb_connection)
         logger.error("Failed to deduce the historical geometries")
         raise RuntimeError(f"Failed to deduce the historical geometries: {e}") from e
+
+    # Steps 10 never fail the run: the geoBoundaries download and the
+    # approximate partition of the Morocco protectorate (1943-1956) are an
+    # add-on deliverable — an error here is logged and the pipeline still
+    # completes (the connection is closed normally below).
+    try:
+        download_geoboundaries_data(
+            acquisition_config=acquisition_config,
+            duckdb_conn=duckdb_connection,
+            output_dir=working_directory_path / "10_processing",
+            current_stored_data=current_stored_data,
+            offline_raw_dir=_offline_raw_dir("geoboundaries"),
+        )
+        morocco_protectorate_geometries(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "10_processing",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Failed to build the Morocco protectorate geometries: {e}")
 
     try:
         duckdb_connection.close()
