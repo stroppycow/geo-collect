@@ -101,6 +101,8 @@ raw-data/
 *.csv
 *.xlsx
 *.parquet
+# Curated external-source mappings are config, not data artifacts
+!config/external/**/*.csv
 
 # =========================
 # Environment variables

@@ -1,0 +1,152 @@
+insee_code,label_cog,region_code,region_nom,statut_1942,niveau,parent_code,parent_nom,preuve,confiance,notes
+95101,Casablanca,1,Casablanca-Blanca,Municipalité,unité,95100,Casablanca (région),p5,medium,ville chef-lieu du cercle Chaouïa-Nord (bureau 95111) mais listée au niveau région
+95110,Chaouïa-Nord,1,Casablanca-Blanca,Cercle (sans autre précision),territoire,,—,p5,high,
+95112,Berrechid,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95110,Chaouïa-Nord (cercle),p5,high,
+95113,Boucheron,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95110,Chaouïa-Nord (cercle),p5,high,
+95114,Boulhaut,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95110,Chaouïa-Nord (cercle),p5,high,
+95116,Fédala,1,Casablanca-Blanca,Municipalité,unité,95110,Chaouïa-Nord (cercle),p5,high,95115 = Pédala annexe contrôle civil (hors liste)
+95120,Chaouïa-Sud,1,Casablanca-Blanca,Cercle (sans autre précision),territoire,,—,p5,high,
+95122,Settat,1,Casablanca-Blanca,Municipalité,unité,95120,Chaouïa-Sud (cercle),p5,high,
+95123,Benahmed,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95120,Chaouïa-Sud (cercle),p5,high,
+95124,El-Borouj,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95120,Chaouïa-Sud (cercle),p5,high,
+95125,Oulad-Saïd,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95120,Chaouïa-Sud (cercle),p5,high,
+95131,Oued-Zem,1,Casablanca-Blanca,Bureau du territoire,unité,95130,Oued-Zem (territoire),p5,high,territoire 95130 absent des 151
+95132,Khouribga,1,Casablanca-Blanca,Poste de contrôle civil,unité,95130,Oued-Zem (territoire),p5,high,territoire 95130 absent des 151
+95133,Dar-Ould-Zidouh,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95130,Oued-Zem (territoire),p5,high,territoire 95130 absent des 151
+95134,Kasba-Tadla,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95130,Oued-Zem (territoire),p5,high,territoire 95130 absent des 151
+95135,Boujad,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95130,Oued-Zem (territoire),p5,high,territoire 95130 absent des 151
+95136,Beni-Mellal,1,Casablanca-Blanca,Annexe de contrôle civil,unité,95130,Oued-Zem (territoire),p5,high,territoire 95130 absent des 151
+95142,Mazagan,1,Casablanca-Blanca,Municipalité,unité,95140,Mazagan (territoire),p6,high,territoire 95140 absent des 151
+95144,Azemmour,1,Casablanca-Blanca,Municipalité,unité,95140,Mazagan (territoire),p6,high,territoire 95140 absent des 151
+95145,Sidi-Bennour,1,Casablanca-Blanca,Circonscription de contrôle civil,unité,95140,Mazagan (territoire),p6,high,territoire 95140 absent des 151
+95201,Fès,2,Fès,Municipalité,unité,95200,Fès (région),p7,medium,pas de cercle Fès codé ; siège=listée au niveau région
+95211,Fès-Banlieue,2,Fès,Circonscription de contrôle civil,unité,95210,Fès (territoire),p7,high,territoire 95210 absent des 151
+95212,Karia-Ba-Mohammed,2,Fès,Circonscription de contrôle civil,unité,95210,Fès (territoire),p7,high,territoire 95210 absent des 151
+95213,El-Kelaa-des-Slès,2,Fès,Poste de contrôle civil,unité,95210,Fès (territoire),p7,high,territoire 95210 absent des 151
+95214,Tissa,2,Fès,Circonscription de contrôle civil,unité,95210,Fès (territoire),p7,high,territoire 95210 absent des 151
+95222,Séfrou,2,Fès,Municipalité,unité,95220,Séfrou (cercle),p7,high,
+95223,Ahermoumou,2,Fès,Annexe d'affaires indigènes,unité,95220,Séfrou (cercle),p7,high,
+95224,Boulemane,2,Fès,Annexe d'affaires indigènes,unité,95220,Séfrou (cercle),p7,high,95225 bureau état-civil supprimé 1-1-42
+95226,Immouzer-des-Marmoucha,2,Fès,Annexe d'affaires indigènes,unité,95220,Séfrou (cercle),p7,high,
+95230,Haut-Ouerrha,2,Fès,Cercle (sans autre précision),territoire,,—,p7,high,
+95231,Taounate,2,Fès,Bureau du cercle,unité,95230,Haut-Ouerrha (cercle),p7,high,
+95232,Le Tléta-des-Béni-Oulid,2,Fès,Annexe d'affaires indigènes,unité,95230,Haut-Ouerrha (cercle),p7,high,
+95240,Moyen-Ouerrha,2,Fès,Cercle (sans autre précision),territoire,,—,p7,high,
+95241,Rafsaï,2,Fès,Bureau du cercle,unité,95240,Moyen-Ouerrha (cercle),p7,high,
+95242,Tafrannt-de-l'Ouerrha,2,Fès,Annexe des affaires indigènes,unité,95240,Moyen-Ouerrha (cercle),p7,high,
+95262,Taza,2,Fès,Municipalité,unité,95260,Taza (cercle),p8,high,
+95263,Merhaoua,2,Fès,Annexe des affaires indigènes,unité,95260,Taza (cercle),p8,high,
+95264,Tahaïa,2,Fès,Annexe des affaires indigènes,unité,95260,Taza (cercle),p8,high,OCR : Tahala
+95271,Guercif,2,Fès,Annexe de contrôle civil,unité,95270,Guercif (cercle),p8,high,cercle 95270 absent des 151
+95272,Berkine,2,Fès,Annexe d'affaires indigènes,unité,95270,Guercif (cercle),p8,high,cercle 95270 absent des 151
+95273,Missour,2,Fès,Annexe d'affaires indigènes,unité,95270,Guercif (cercle),p8,high,cercle 95270 absent des 151
+95274,Outat-Oulad-El-Haj,2,Fès,Annexe d'affaires indigènes,unité,95270,Guercif (cercle),p8,high,cercle 95270 absent des 151
+95276,Saka,2,Fès,Annexe d'affaires indigènes,unité,95270,Guercif (cercle),p8,high,cercle 95270 absent des 151 ; 95275/95277 supprimés hors liste
+95280,Haut-Leben,2,Fès,Cercle (sans autre précision),territoire,,—,p8,high,
+95281,Taïneste,2,Fès,Bureau du cercle,unité,95280,Haut-Leben (cercle),p8,high,
+95282,Bab-el-Mrouj,2,Fès,Annexe d'affaires indigènes,unité,95280,Haut-Leben (cercle),p8,high,
+95283,Kef-el-Rhar,2,Fès,Annexe d'affaires indigènes,unité,95280,Haut-Leben (cercle),p8,high,
+95284,Tahar-Souk,2,Fès,Annexe d'affaires indigènes,unité,95280,Haut-Leben (cercle),p8,high,
+95285,Beni-Lennt,2,Fès,Annexe d'affaires indigènes,unité,95280,Haut-Leben (cercle),p8,high,
+95290,Haut-Msoun,2,Fès,Cercle (sans autre précision),territoire,,—,p8,high,
+95291,Aknoul,2,Fès,Bureau du cercle,unité,95290,Haut-Msoun (cercle),p8,high,
+95292,Mezguitem,2,Fès,Annexe d'affaires indigènes,unité,95290,Haut-Msoun (cercle),p8,high,95101
+95301,Marrakech,3,Marrakech,Municipalité,unité,95300,Marrakech (région),p9,medium,pas de cercle Marrakech codé ; listée au niveau région
+95311,Marrakech-Banlieue,3,Marrakech,Circonscription de contrôle civil,unité,95310,Marrakech (territoire),p9,high,territoire 95310 absent des 151
+95313,Skhour-des-Rehamna,3,Marrakech,Poste de contrôle civil,unité,95310,Marrakech (territoire),p9,high,territoire 95310 absent des 151
+95314,El-Kelaa-des-Srarhna,3,Marrakech,Circonscription de contrôle civil Srarhna-Zemrane,unité,95310,Marrakech (territoire),p9,high,territoire 95310 absent des 151
+95315,Sidi-Rahhal,3,Marrakech,Annexe de contrôle civil,unité,95310,Marrakech (territoire),p9,high,territoire 95310 absent des 151
+95316,Amismiz,3,Marrakech,Circonscription de contrôle civil,unité,95310,Marrakech (territoire),p9,high,territoire 95310 absent des 151
+95317,Imi-N'Tanoute,3,Marrakech,Circonscription d'affaires indigènes,unité,95310,Marrakech (territoire),p9,high,territoire 95310 absent des 151
+95318,Chichaoua,3,Marrakech,Annexe de contrôle civil,unité,95310,Marrakech (territoire),p9,high,territoire 95310 absent des 151
+95322,Safi,3,Marrakech,Municipalité,unité,95320,Safi (territoire),p9,high,territoire 95320 absent des 151
+95323,Chemaïa,3,Marrakech,Annexe de contrôle civil,unité,95320,Safi (territoire),p9,high,territoire 95320 absent des 151 ; OCR Chemalia
+95332,Mogador,3,Marrakech,Municipalité,unité,95330,Mogador (cercle),p9,high,
+95333,Tamanar,3,Marrakech,Annexe de contrôle civil,unité,95330,Mogador (cercle),p9,high,
+95341,Azilal,3,Marrakech,Bureau du cercle,unité,95340,Azilal (cercle),p9,high,
+95342,Ouaouizarht,3,Marrakech,Circonscription d'affaires indigènes,unité,95340,Azilal (cercle),p9,high,
+95343,Aït-Mehammed,3,Marrakech,Annexe des affaires indigènes,unité,95340,Azilal (cercle),p9,high,
+95351,Aït-Ourir,3,Marrakech,Bureau de la circonscription,unité,95350,Aït-Ourir (circonscription),p10,high,cas « très rare » de la NOTA : circonscription au chiffre des dizaines ; 95350 absent des 151
+95352,Demnate,3,Marrakech,Annexe des affaires indigènes,unité,95350,Aït-Ourir (circonscription),p10,high,
+95371,Ouarzazate,3,Marrakech,Bureau du cercle,unité,95370,Ouarzazate (cercle),p10,high,territoire 95360 absent des 151
+95372,Sjoura-des-Ahl-el-Ouste,3,Marrakech,Annexe d'affaires indigènes,unité,95370,Ouarzazate (cercle),p10,high,OCR Skoura-des-Ahl-el-Oust
+95373,Taliouine,3,Marrakech,Annexe d'affaires indigènes,unité,95370,Ouarzazate (cercle),p10,high,
+95375,Tazenakht,3,Marrakech,Bureau d'état-civil,unité,95370,Ouarzazate (cercle),p10,high,95374 annexe supprimée 1-7-35
+95380,Dadès-Todrha,3,Marrakech,Cercle (sans autre précision),territoire,,—,p10,high,
+95381,Boumaine-du-Dadès,3,Marrakech,Bureau du cercle,unité,95380,Dadès-Todrha (cercle),p10,high,
+95382,El-Kelaa-des-Mgouna,3,Marrakech,Annexe d'affaires indigènes,unité,95380,Dadès-Todrha (cercle),p10,high,
+95383,Semir,3,Marrakech,Annexe d'affaires indigènes,unité,95380,Dadès-Todrha (cercle),p10,high,
+95384,Tinerhir,3,Marrakech,Annexe d'affaires indigènes,unité,95380,Dadès-Todrha (cercle),p10,high,
+95391,Zagora,3,Marrakech,Bureau du cercle,unité,95390,Zagora (cercle),p10,high,cercle 95390 absent des 151
+95392,Agdz,3,Marrakech,Circonscription de contrôle civil,unité,95390,Zagora (cercle),p10,high,cercle 95390 absent des 151
+95393,Tagounite,3,Marrakech,Annexe d'affaires indigènes,unité,95390,Zagora (cercle),p10,high,cercle 95390 absent des 151
+95394,Tazzarine-des-Aït-Atta,3,Marrakech,Annexe d'affaires indigènes,unité,95390,Zagora (cercle),p10,high,cercle 95390 absent des 151
+95401,Meknès,4,Meknès,Municipalité,unité,95400,Meknès (région),p11,medium,listée au niveau région
+95410,Meknès-Banlieue,4,Meknès,Circonscription de contrôle civil (sans autre précision),territoire,,—,p11,high,circonscription au chiffre des dizaines (cas NOTA)
+95421,El-Hajeb,4,Meknès,Bureau de la circonscription,unité,95420,El-Hajeb (circonscription),p11,high,circonscription au dizaines ; 95420 absent des 151
+95422,Ifrane,4,Meknès,Poste de contrôle,unité,95420,El-Hajeb (circonscription),p11,high,
+95431,Azrou,4,Meknès,Bureau du cercle,unité,95430,Azrou (cercle),p11,high,
+95432,Aïn-Leuh,4,Meknès,Annexe d'affaires indigènes,unité,95430,Azrou (cercle),p11,high,
+95433,El-Hamman,4,Meknès,Annexe d'affaires indigènes,unité,95430,Azrou (cercle),p11,high,
+95441,Midelt,4,Meknès,Bureau du cercle,unité,95440,Midelt (cercle),p11,high,
+95442,Itzer,4,Meknès,Circonscription d'affaires indigènes,unité,95440,Midelt (cercle),p11,high,OCR Itzer
+95443,Tounfite,4,Meknès,Circonscription d'affaires indigènes,unité,95440,Midelt (cercle),p11,high,OCR Tcunfite
+95451,Khénifra,4,Meknès,Bureau du cercle,unité,95450,Khénifra (cercle),p11,high,
+95452,Moulay-Bouâzza,4,Meknès,Poste de contrôle civil,unité,95450,Khénifra (cercle),p11,high,
+95453,El-Kbab,4,Meknès,Circonscription d'affaires indigènes,unité,95450,Khénifra (cercle),p11,high,
+95454,Arhbala,4,Meknès,Annexe d'affaires indigènes,unité,95450,Khénifra (cercle),p11,high,95455 bureau état-civil supprimé 1-1-40
+95456,El-Ksiba,4,Meknès,Circonscription d'affaires indigènes,unité,95450,Khénifra (cercle),p12,high,
+95460,Tafilalet,4,Meknès,Territoire (sans autre précision),territoire,,—,p12,high,
+95461,Ksar-Es-Souk,4,Meknès,Annexe d'affaires indigènes,unité,95460,Tafilalet (territoire),p12,high,
+95470,Aït-Morrhad,4,Meknès,Cercle (sans autre précision),territoire,,—,p12,high,
+95471,Goulmina,4,Meknès,Bureau du cercle,unité,95470,Aït-Morrhad (cercle),p12,high,OCR Goulmima
+95472,Assoul,4,Meknès,Circonscription d'affaires indigènes,unité,95470,Aït-Morrhad (cercle),p12,high,
+95473,Imilchil,4,Meknès,Annexe d'affaires indigènes,unité,95470,Aït-Morrhad (cercle),p12,high,
+95474,Rich,4,Meknès,Annexe d'affaires indigènes,unité,95470,Aït-Morrhad (cercle),p12,high,
+95479,Tinejdad,4,Meknès,Annexe d'affaires indigènes,unité,95470,Aït-Morrhad (cercle),p12,low,DISCORDEANCE : le document 1942 code Tinejdad 95477 (95475/95476 bureaux état-civil supprimés) ; le COG du projet porte 95479 — à vérifier
+95481,Erfoud,4,Meknès,Bureau du cercle,unité,95480,Erfoud (cercle),p12,high,
+95482,Rissani,4,Meknès,Annexe d'affaires indigènes,unité,95480,Erfoud (cercle),p12,high,95483 Taouz bureau état-civil supprimé 1-1-42
+95484,Alnif,4,Meknès,Annexe d'affaires indigènes,unité,95480,Erfoud (cercle),p12,high,
+95491,Boudenib,4,Meknès,Bureau du cercle,unité,95490,Boudenib (cercle),p12,high,
+95492,Talsinnt,4,Meknès,Annexe d'affaires indigènes,unité,95490,Boudenib (cercle),p12,high,95493 Gourrama bureau état-civil supprimé 1-3-29
+95501,Oujda,5,Oujda,Municipalité,unité,95500,Oujda (région),p13,medium,listée au niveau région
+95512,El-Aïoun,5,Oujda,Annexe de contrôle civil,unité,95510,Oujda (circonscription),p13,high,circonscription au dizaines ; 95510 absent des 151
+95513,Berguent,5,Oujda,Annexe de contrôle civil,unité,95510,Oujda (circonscription),p13,high,
+95521,Berkane,5,Oujda,Bureau de la circonscription,unité,95520,Berkane (circonscription),p13,high,circonscription au dizaines ; 95520 absent des 151
+95522,Martimprey-du-Kiss,5,Oujda,Poste de contrôle civil,unité,95520,Berkane (circonscription),p13,high,95523 Taforhalt supprimé 1-10-29
+95531,Figuig,5,Oujda,Bureau du cercle,unité,95530,Figuig (cercle),p13,high,
+95532,Tendrara,5,Oujda,Poste de contrôle civil,unité,95530,Figuig (cercle),p13,high,
+95541,Taourirt,5,Oujda,Bureau de la circonscription,unité,95540,Taourirt (circonscription),p13,high,circonscription au dizaines ; 95540 absent des 151
+95542,Debdou,5,Oujda,Annexe de contrôle civil,unité,95540,Taourirt (circonscription),p13,high,
+95601,Rabat,6,Rabat,Municipalité,unité,95600,Rabat (région),p14,medium,listée au niveau région
+95610,Rabat-Banlieue,6,Rabat,Circonscription de contrôle civil (sans autre précision),territoire,,—,p14,high,circonscription au chiffre des dizaines (cas NOTA)
+95622,Salé,6,Rabat,Municipalité,unité,95620,Salé (circonscription),p14,high,circonscription au dizaines ; 95620 absent des 151
+95631,Marchand,6,Rabat,Bureau de la circonscription,unité,95630,Marchand (circonscription),p14,high,circonscription au dizaines ; 95630 absent des 151
+95640,Zemmour,6,Rabat,Circonscription de contrôle civil (sans autre précision),territoire,,—,p14,high,circonscription au chiffre des dizaines (cas NOTA)
+95641,Khémisset,6,Rabat,Bureau de la circonscription,unité,95640,Zemmour (circonscription),p14,high,
+95642,Oulmès,6,Rabat,Annexe de contrôle civil,unité,95640,Zemmour (circonscription),p14,high,
+95643,Tedders,6,Rabat,Annexe de contrôle civil,unité,95640,Zemmour (circonscription),p14,high,95644 Tiflet supprimé 1-4-25
+95652,Ouezzane,6,Rabat,Municipalité,unité,95650,Ouezzane (territoire),p14,high,
+95653,Zoumi,6,Rabat,Circonscription d'affaires indigènes,unité,95650,Ouezzane (territoire),p14,high,
+95654,Arbaoua,6,Rabat,Annexe d'affaires indigènes,unité,95650,Ouezzane (territoire),p14,high,
+95655,Teroual,6,Rabat,Annexe d'affaires indigènes,unité,95650,Ouezzane (territoire),p14,high,
+95661,Port-Lyautey,6,Rabat,Municipalité,unité,95660,Port-Lyautey (territoire),p14,high,
+95681,Petitjean,6,Rabat,Bureau de la circonscription,unité,95680,Petitjean (circonscription),p15,high,circonscription au dizaines ; 95680 absent des 151
+95691,Souk-el-Arba-du-Rharb,6,Rabat,Bureau du cercle,unité,95690,Souk-el-Arba-du-Rharb (cercle),p15,high,
+95692,Mechrâ-Bel-Ksiri,6,Rabat,Poste de contrôle civil,unité,95690,Souk-el-Arba-du-Rharb (cercle),p15,high,
+95693,Had-Koourt,6,Rabat,Annexe de contrôle civil,unité,95690,Souk-el-Arba-du-Rharb (cercle),p15,high,OCR Had-Kourt ; 95694 Aïn-Defali supprimé 1-10-35
+95711,Agadir,7,Agadir-Confins,Municipalité,unité,95710,Agadir (territoire),p16,high,
+95720,Agadir-Banlieue à Innezgane,7,Agadir-Confins,Circonscription des affaires indigènes,territoire,,—,p16,high,circonscription au chiffre des dizaines (cas NOTA) ; 95721 supprimé 19-5-40
+95730,Ida-ou-Tanane à Immouzer-des-Ida-ou-Tanane,7,Agadir-Confins,Annexe d'affaires indigènes,unité,,—,p16,medium,EXCEPTION : annexe au chiffre des dizaines
+95741,Taroudannt,7,Agadir-Confins,Bureau du cercle,unité,95740,Taroudannt (cercle),p16,high,
+95742,Tafinegoult,7,Agadir-Confins,Annexe d'affaires indigènes,unité,95740,Taroudannt (cercle),p16,high,
+95743,Irhem,7,Agadir-Confins,Annexe d'affaires indigènes,unité,95740,Taroudannt (cercle),p16,high,
+95744,Argana,7,Agadir-Confins,Annexe d'affaires indigènes,unité,95740,Taroudannt (cercle),p16,high,
+95750,Confins,7,Agadir-Confins,(Sans autre précision),territoire,,—,p16,high,entité territoriale Confins au chiffre des dizaines
+95761,Tiznit,7,Agadir-Confins,Bureau du cercle,unité,95760,Tiznit (cercle),p16,high,
+95770,Bou-Izakarn,7,Agadir-Confins,Circonscription d'affaires indigènes,territoire,,—,p16,high,circonscription au chiffre des dizaines (cas NOTA)
+95771,Anezi,7,Agadir-Confins,Circonscription d'affaires indigènes,unité,95770,Bou-Izakarn (circonscription),p16,medium,circonscription au chiffre des unités (cas non prévu par la NOTA)
+95772,Tafraoute,7,Agadir-Confins,Annexe d'affaires indigènes,unité,95770,Bou-Izakarn (circonscription),p16,medium,rattachement Bou-Izakarn plausible non explicite
+95780,Goulimine,7,Agadir-Confins,Circonscription d'affaires indigènes,territoire,,—,p16,high,circonscription au chiffre des dizaines (cas NOTA)
+95790,Akka,7,Agadir-Confins,Annexe d'affaires indigènes,unité,95780,Goulimine (circonscription),p16,medium,EXCEPTION : annexe au chiffre des dizaines ; groupe 90x sans code parent
+95791,Tata,7,Agadir-Confins,Annexe d'affaires indigènes,unité,95780,Goulimine (circonscription),p16,medium,groupe 90x sans code parent

@@ -1,0 +1,152 @@
+insee_code,label,nom_moderne,lat,lon,source,confiance,remarque
+95101,Casablanca,Casablanca,33.5945,-7.6200,connaissance + geocodage Nominatim ('Casablanca ⵜⴰⴷⴷⴰⵔⵜ ⵜⵓⵎⵍⵉⵍⵜ الدار البيضاء'),high,homonyme moderne ; géocodé via Nominatim
+95110,Chaouïa-Nord,Chaouïa (nord),33.3924,-7.3251,connaissance (map curée phase 0) — point territorial,low,territoire tribal — point représentatif approximatif
+95112,Berrechid,Berrechid,33.2677,-7.5811,connaissance + geocodage Nominatim ('Berrechid برشيد'),high,homonyme moderne ; géocodé via Nominatim
+95113,Boucheron,El Gara,33.2764,-7.2336,Wikipédia FR « El Gara »,low,résolu via Wikipédia — l'article mentionne le nom colonial — piste à explorer
+95114,Boulhaut,Ben Slimane,33.6229,-7.1267,connaissance + geocodage Nominatim ('Benslimane ابن سليمان'),high,fourni dans la méthode utilisateur (Boulhaut) ; géocodé via Nominatim
+95116,Fédala,Mohammedia,33.6958,-7.3893,connaissance + geocodage Nominatim ('Mohammédia المحمدية'),high,fourni dans la méthode utilisateur (Fédala) ; géocodé via Nominatim
+95120,Chaouïa-Sud,Chaouïa (sud),32.6000,-7.5009,connaissance (map curée phase 0) — point territorial,low,territoire tribal — point représentatif approximatif
+95122,Settat,Settat,33.0024,-7.6199,connaissance + geocodage Nominatim ('Settat ⵥⵟⵟⴰⵟ سطات'),high,homonyme moderne ; géocodé via Nominatim
+95123,Benahmed,Ben Ahmed,33.0674,-7.2400,Wikidata Q2294808 (city in Morocco),medium,résolu via Wikidata — à valider
+95124,El-Borouj,El Borouj,32.5000,-7.2000,"Wikidata Q3049747 (town in Casablanca-Settat, Morocco)",medium,résolu via Wikidata — à valider
+95125,Oulad-Saïd,Oulad Saïd,32.9686,-7.8147,Wikidata Q28909578 (douar in Morocco),low,résolu via Wikidata — à valider ; INCOHÉRENCE RÉGIONALE (~307 km du bloc 9512 « Chaouïa-Ouardigha sud ») — coordonnées réinitialisées au point du bloc (résolution écartée)
+95131,Oued-Zem,Oued Zem,32.8625,-6.5711,connaissance + geocodage Nominatim ('Oued Zem ⵡⴰⴷ ⵣⴰⵎ وادي زم'),high,homonyme moderne ; géocodé via Nominatim
+95132,Khouribga,Khouribga,32.8856,-6.9088,connaissance + geocodage Nominatim ('Khouribga ⵅⵯⵔⵉⴱⴳⴰ خريبكة'),high,homonyme moderne ; géocodé via Nominatim
+95133,Dar-Ould-Zidouh,Dar Oulad Zidouh,32.3167,-6.9000,Wikidata Q3015955 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95134,Kasba-Tadla,Kasba Tadla,32.6029,-6.2697,connaissance + geocodage Nominatim ('Kasba Tadla ⵇⵚⴱⵜ ⵜⴰⴷⵍⴰ قصبة تادلة'),high,homonyme moderne ; géocodé via Nominatim
+95135,Boujad,Bejaeed,32.7600,-6.4000,Wikidata Q895029 (Beutifull city in morroco),medium,résolu via Wikidata — à valider
+95136,Beni-Mellal,Béni Mellal,32.3342,-6.3533,connaissance + geocodage Nominatim ('Beni Mellal ⴰⵢⵜ ⵎⵍⵍⴰⵍ بني ملال'),high,homonyme moderne ; géocodé via Nominatim
+95142,Mazagan,El Jadida,33.2293,-8.4994,connaissance + geocodage Nominatim ('El Jadida ⵍⵊⴰⴷⵉⴷⴰ الجديدة'),high,fourni dans la méthode utilisateur (Mazagan) ; géocodé via Nominatim
+95144,Azemmour,Azemmour,33.2750,-8.3433,connaissance + geocodage Nominatim ('Azemmour'),high,homonyme moderne ; géocodé via Nominatim
+95145,Sidi-Bennour,Sidi Bennour,32.6508,-8.4242,connaissance + geocodage Nominatim ('Sidi Bennour ⵙⵉⴷⵉ ⴱⵏⵏⵓⵕ سيدي بنور'),high,homonyme moderne ; géocodé via Nominatim
+95201,Fès,Fès,34.0347,-5.0162,connaissance + geocodage Nominatim ('Fès ⴼⴰⵙ فاس'),high,homonyme moderne ; géocodé via Nominatim
+95211,Fès-Banlieue,Fès (banlieue),34.0919,-4.7207,connaissance (map curée phase 0) — point territorial,medium,périphérie de Fès — point représentatif approximatif
+95212,Karia-Ba-Mohammed,Karia Ba Mohamed,34.3640,-5.2150,connaissance (map curée phase 0) — point territorial,high,"Nominatim (Pachalik du Karia, prov. de Taounate) — variante orthographique"
+95213,El-Kelaa-des-Slès,,34.4862,-4.9617,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9521 « entourons de Fès » ; point indicatif, à valider par un humain"
+95214,Tissa,Tissa,34.2833,-4.6667,"Wikidata Q2436732 (town in Fès-Meknès, Morocco)",medium,résolu via Wikidata — à valider
+95222,Séfrou,Sefrou,33.8249,-4.8333,connaissance + geocodage Nominatim ('Sefrou ⵚⴼⵕⵓ صفرو'),high,homonyme moderne ; géocodé via Nominatim
+95223,Ahermoumou,Ahermoumou,33.8155,-4.4069,connaissance + geocodage Nominatim ('Ahermoumou هرمومو'),high,homonyme moderne ; géocodé via Nominatim
+95224,Boulemane,Boulemane,33.3660,-4.7300,connaissance (map curée phase 0) — point territorial,medium,Nominatim (Pachalik de Boulemane) — Wikidata Q895063 = centroïde province
+95226,Immouzer-des-Marmoucha,Imouzzer Marmoucha,33.4667,-4.2833,Wikidata Q2557021 (City in Morocco),medium,résolu via Wikidata — à valider
+95230,Haut-Ouerrha,,34.5886,-4.5051,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9523 « couloir Fès-Taza (Ouerrha) » ; point indicatif, à valider par un humain"
+95231,Taounate,Taounate,34.5385,-4.6360,connaissance + geocodage Nominatim ('Taounate ⵜⴰⵡⵏⴰⵜ تاونات'),high,homonyme moderne ; géocodé via Nominatim
+95232,Le Tléta-des-Béni-Oulid,,34.5889,-4.4498,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9523 « couloir Fès-Taza (Ouerrha) » ; point indicatif, à valider par un humain"
+95240,Moyen-Ouerrha,,34.3000,-4.5000,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9524 « couloir Fès-Taza (Ouerrha) » ; point indicatif, à valider par un humain"
+95241,Rafsaï,Ghafsai,34.6280,-4.9109,Wikidata Q3104753 (city in Morocco),medium,résolu via Wikidata — à valider
+95242,Tafrannt-de-l’Ouerrha,,34.6257,-5.1239,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9524 « couloir Fès-Taza (Ouerrha) » ; point indicatif, à valider par un humain"
+95262,Taza,Taza,34.2302,-4.0101,connaissance + geocodage Nominatim ('Taza تازة'),high,homonyme moderne ; géocodé via Nominatim
+95263,Merhaoua,,33.9320,-4.0455,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9526 « Taza » ; point indicatif, à valider par un humain"
+95264,Tahaïa,,34.2500,-4.0500,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9526 « Taza » ; point indicatif, à valider par un humain"
+95271,Guercif,Guercif,34.2256,-3.3523,connaissance + geocodage Nominatim ('Guercif جرسيف'),high,homonyme moderne ; géocodé via Nominatim
+95272,Berkine,Berkine Centre Primary School,33.7657,-3.8456,Wikidata Q123961400 (sans coordonnées — point du bloc « cercle de Guercif (prov. Guercif) »),low,Wikidata mentionne Maroc mais sans coordonnées — à valider
+95273,Missour,Missour,33.0470,-3.9930,connaissance (map curée phase 0) — point territorial,medium,"seul Missour du Maroc : Pachalik de Missour, prov. de Boulemane (Nominatim/Wikidata) — discordance avec le bloc 9527 (Guercif), À VALIDER"
+95274,Outat-Oulad-El-Haj,,33.3380,-3.6980,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9527 « cercle de Guercif (prov. Guercif) » ; point indicatif, à valider par un humain"
+95276,Saka,Saka,34.6186,-3.4146,Wikidata Q16864736 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95280,Haut-Leben,Bataille de l'Oued-el-Leben,34.4964,-4.1669,Wikipédia FR « Bataille de l'Oued-el-Leben »,medium,résolu via Wikipédia — titre correspond au nom colonial — à valider
+95281,Taïneste,Taïneste,34.5560,-4.1350,connaissance (map curée phase 0) — point territorial,high,"Wikidata Q3516558 + Nominatim (Cercle de Taïneste, prov. de Taza)"
+95282,Bab-el-Mrouj,Bab El Mrouj,34.4141,-4.0431,Nominatim (village),medium,nom colonial toujours en usage — à valider
+95283,Kef-el-Rhar,Kef el Rharbi,34.5068,-4.2628,Wikidata Q27511433 (mountain in Morocco),medium,résolu via Wikidata — à valider
+95284,Tahar-Souk,Thar Essouk,34.6521,-4.2786,"Wikidata Q3519588 (town in Fès-Meknès, Morocco)",medium,résolu via Wikidata — à valider
+95285,Beni-Lennt,Beni Lennt,34.4737,-4.1666,Nominatim (post_office),medium,nom colonial toujours en usage — à valider
+95290,Haut-Msoun,Taza,34.5835,-3.7779,Wikipédia FR « Taza »,low,résolu via Wikipédia — l'article mentionne le nom colonial — piste à explorer
+95291,Aknoul,Ajdir Province de Taza,34.6500,-3.8667,Wikidata Q603331 (human settlement of Morocco),medium,résolu via Wikidata — à valider
+95292,Mezguitem,Mezguitem,34.4996,-3.6415,Wikidata Q3303130 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95301,Marrakech,Marrakech,31.6258,-7.9892,connaissance + geocodage Nominatim ('Marrakech ⵎⵕⵕⴰⴽⵯⵛ مراكش'),high,homonyme moderne ; géocodé via Nominatim
+95311,Marrakech-Banlieue,Marrakech (banlieue),31.6000,-8.0500,connaissance (map curée phase 0) — point territorial,medium,périphérie de Marrakech — point représentatif approximatif
+95313,Skhour-des-Rehamna,Skhour des Rehamna,32.4793,-7.9150,connaissance (map curée phase 0) — point territorial,medium,tribu Rehamna — point représentatif approximatif
+95314,El-Kelaa-des-Srarhna,Kelaâ des Sraghna,32.0516,-7.4070,connaissance + geocodage Nominatim ('Cercle de Kelaa'),medium,El-Kelaa-des-Srarhna ≈ Sraghna ; géocodé via Nominatim
+95315,Sidi-Rahhal,Sidi Rahhal,31.6466,-7.4717,connaissance + geocodage Nominatim ('Pachalik de Sidi Rahhal'),medium,homophone probable — à confirmer ; géocodé via Nominatim
+95316,Amismiz,,31.2169,-8.2351,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9531 « Rehamna » ; point indicatif, à valider par un humain"
+95317,Imi-N’Tanoute,Imintanoute,31.1600,-8.8500,Wikipédia FR « Imintanoute »,medium,résolu via Wikipédia — titre correspond au nom colonial — à valider
+95318,Chichaoua,Chichaoua,31.5463,-8.7603,connaissance + geocodage Nominatim ('Chichaoua ⵛⵉⵛⴰⵡⴰ شيشاوة'),high,homonyme moderne ; géocodé via Nominatim
+95322,Safi,Safi,32.2994,-9.2395,connaissance + geocodage Nominatim ('Pachalik de Safi باشوية آسفي'),high,homonyme moderne ; géocodé via Nominatim
+95323,Chemaïa,Echemmaia,32.0705,-8.6532,Wikipédia FR « Echemmaia »,low,résolu via Wikipédia — l'article mentionne le nom colonial — piste à explorer
+95332,Mogador,Essaouira,31.5118,-9.7621,connaissance + geocodage Nominatim ('Essaouira الصويرة'),high,nom colonial célèbre (Mogador) ; géocodé via Nominatim
+95333,Tamanar,Tamanar,31.0000,-9.6756,"Wikidata Q2579094 (village in Marrakech-Tensift-Al Haouz, Morocco)",medium,résolu via Wikidata — à valider
+95341,Azilal,Azilal,31.9593,-6.5710,connaissance + geocodage Nominatim ('Azilal ⴰⵣⵉⵍⴰⵍ أزيلال'),high,homonyme moderne ; géocodé via Nominatim
+95342,Ouaouizarht,Ouaouizarht,32.1574,-6.3552,Nominatim (post_office),medium,nom colonial toujours en usage — à valider
+95343,Aït-Mehammed,,31.8786,-6.4738,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9534 « Azilal / vers Aït Hadiddou » ; point indicatif, à valider par un humain"
+95351,Aït-Ourir,Ait Ourir circle,31.5622,-7.6626,Wikidata Q28874658 (sans coordonnées — point du bloc « Demnate / Haouz-Haha »),low,Wikidata mentionne Maroc mais sans coordonnées — à valider
+95352,Demnate,Demnate,31.7322,-7.0027,connaissance + geocodage Nominatim ('Demnate ⴷⵎⵏⴰⵜ دمنات'),high,homonyme moderne ; géocodé via Nominatim
+95371,Ouarzazate,Ouarzazate,30.9202,-6.9109,connaissance + geocodage Nominatim ('Ouarzazate ورزازات'),high,homonyme moderne ; géocodé via Nominatim
+95372,Sjoura-des-Ahl-el-Ouste,,31.0605,-6.5569,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9537 « Ouarzazate / Todgha » ; point indicatif, à valider par un humain"
+95373,Taliouine,Taliouine,30.5310,-7.9220,connaissance (map curée phase 0) — point territorial,high,"homonyme moderne — géocodage désambiguïsé (Pachalik de Taliouine, prov. Taroudant ; l'homonyme rifain 35.05/-4.11 est écarté)"
+95375,Tazenakht,Tazenakht,30.5773,-7.2048,connaissance + geocodage Nominatim ('Taznakht ⵜⴰⵣⵏⴰⵅⵜ تازناخت'),high,homonyme moderne ; géocodé via Nominatim
+95380,Dadès-Todrha,Dadès / Todgha,31.3513,-5.8173,connaissance (map curée phase 0) — point territorial,medium,zone de gorges — point représentatif approximatif
+95381,Boumaine-du-Dadès,,31.3733,-5.9838,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9538 « Dadès / Todgha » ; point indicatif, à valider par un humain"
+95382,El-Kelaa-des-Mgouna,Kelaâ M'Gouna,31.2406,-6.1193,connaissance + geocodage Nominatim ('CCA Kelâa Mgouna'),medium,El-Kelaa-des-Mgouna homophone ; géocodé via Nominatim
+95383,Semir,,31.6952,-5.8190,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9538 « Dadès / Todgha » ; point indicatif, à valider par un humain"
+95384,Tinerhir,Tinghir,31.5213,-5.5312,connaissance + geocodage Nominatim ('Tinghir ⵜⵉⵏⵖⵉⵔ تنغير'),high,homonyme moderne (Tinerhir) ; géocodé via Nominatim
+95391,Zagora,Zagora,30.3279,-5.8370,connaissance + geocodage Nominatim ('Zagora ⵣⴰⴳⵓⵔⴰ زاكورة'),high,homonyme moderne ; géocodé via Nominatim
+95392,Agdz,Agdz,30.6943,-6.4489,connaissance + geocodage Nominatim ('Agdz ⴰⴳⴷⵣ أكدز'),high,homonyme moderne ; géocodé via Nominatim
+95393,Tagounite,Tagounite,29.9833,-5.5667,Wikidata Q3980137 (Community in Morocco),medium,résolu via Wikidata — à valider
+95394,Tazzarine-des-Aït-Atta,Tazzarine,30.7830,-5.5630,connaissance (map curée phase 0) — point territorial,high,"Nominatim (Cercle de Tazarine, prov. de Zagora) — « Djebel Saghro » écarté"
+95401,Meknès,Meknes,33.8984,-5.5322,connaissance + geocodage Nominatim ('Meknès ⴰⵎⴽⵏⴰⵙ مكناس'),high,homonyme moderne ; géocodé via Nominatim
+95410,Meknès-Banlieue,Meknes (banlieue),33.8653,-5.5666,connaissance (map curée phase 0) — point territorial,medium,périphérie de Meknès — point représentatif approximatif
+95421,El-Hajeb,El Hajeb,33.6928,-5.3711,"Wikidata Q2606723 (place in Fès-Meknès, Morocco)",medium,résolu via Wikidata — à valider
+95422,Ifrane,Ifrane,33.5276,-5.1074,connaissance + geocodage Nominatim ('Ifrane ⵉⴼⵔⴰⵏ إفران'),high,homonyme moderne ; géocodé via Nominatim
+95431,Azrou,Azrou,33.4420,-5.2230,connaissance (map curée phase 0) — point territorial,high,"homonyme moderne — géocodage désambiguïsé (Pachalik d'Azrou, prov. Ifrane ; l'homonyme rifain 35.13/-3.54 est écarté)"
+95432,Aïn-Leuh,Aïn Leuh,33.2921,-5.3384,connaissance + geocodage Nominatim ('Aïn Leuh عين اللوح'),medium,homophone probable (province Khénifra) ; géocodé via Nominatim
+95433,El-Hamman,Hammam,33.1746,-5.4703,Wikidata Q28898876 (douar in Morocco),low,résolu via Wikidata — à valider ; INCOHÉRENCE RÉGIONALE (~282 km du bloc 9543 « Azrou / Moyen Atlas ») — coordonnées réinitialisées au point du bloc (résolution écartée)
+95441,Midelt,Midelt,32.6803,-4.7399,connaissance + geocodage Nominatim ('Midelt ميدلت'),high,homonyme moderne ; géocodé via Nominatim
+95442,Itzer,Itzer,32.8791,-5.0541,Wikidata Q3156016 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95443,Tounfite,Tounfite,32.4723,-5.2439,connaissance + geocodage Nominatim ('Tounfit تونفيت'),high,homonyme moderne ; géocodé via Nominatim
+95451,Khénifra,Khenifra,32.9358,-5.6697,connaissance + geocodage Nominatim ('Khenifra الخنيفرة'),high,homonyme moderne ; géocodé via Nominatim
+95452,Moulay-Bouâzza,Moulay Bouazza,33.2245,-6.1979,Wikidata Q3325534 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95453,El-Kbab,El Kebab,32.7419,-5.5231,Wikidata Q3051316 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95454,Arhbala,Arhbala,32.4804,-5.6438,Nominatim (post_office),medium,nom colonial toujours en usage — à valider
+95456,El-Ksiba,El Ksiba,32.5681,-6.0308,"Wikidata Q3050022 (town in Béni-Mellal Province, Tadla-Azilal, Morocc)",medium,résolu via Wikidata — à valider
+95460,Tafilalet,Tafilalet,31.7398,-4.3259,connaissance (map curée phase 0) — point territorial,medium,région oasis du Ziz — point représentatif approximatif
+95461,Ksar-Es-Souk,Errachidia,31.9319,-4.4244,Wikidata Q1980885 (City in Morocco),medium,résolu via Wikidata — à valider
+95470,Aït-Morrhad,,31.9000,-5.3000,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9547 « couloir Midelt-Tafilalet » ; point indicatif, à valider par un humain"
+95471,Goulmina,Goulmima,31.6926,-4.9533,connaissance + geocodage Nominatim ('Goulmima كلميمة'),high,homonyme moderne ; géocodé via Nominatim
+95472,Assoul,Assoul,31.9458,-5.2083,Wikidata Q4810308 (human settlement in Morocco),medium,résolu via Wikidata — à valider
+95473,Imilchil,Imilchil,32.1561,-5.6336,connaissance + geocodage Nominatim ('Imilchil إملشيل'),high,homonyme moderne ; géocodé via Nominatim
+95474,Rich,Er-Rich,32.2727,-4.5071,Wikipédia FR « Er-Rich »,medium,résolu via Wikipédia — titre correspond au nom colonial — à valider
+95479,Tinejdad,Tinejdad,31.5102,-5.0338,connaissance + geocodage Nominatim ('Tinejdad تنجداد'),high,homonyme moderne ; géocodé via Nominatim
+95481,Erfoud,Erfoud,31.4350,-4.2328,connaissance + geocodage Nominatim ('Erfoud أرفود'),high,homonyme moderne ; géocodé via Nominatim
+95482,Rissani,Rissani,31.2841,-4.2667,connaissance + geocodage Nominatim ('Er-Rissani الريصاني'),high,homonyme moderne ; géocodé via Nominatim
+95484,Alnif,Alnif,31.1163,-5.1669,connaissance + geocodage Nominatim ('Alnif النيف'),high,homonyme moderne ; géocodé via Nominatim
+95491,Boudenib,Boudenib,31.9517,-3.6080,connaissance + geocodage Nominatim ('Boudnib ⴱⵓⴷⵏⵉⴱ بوذنيب'),high,homonyme moderne ; géocodé via Nominatim
+95492,Talsinnt,,32.5362,-3.4384,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9549 « Tafilalet sud-est » ; point indicatif, à valider par un humain"
+95501,Oujda,Oujda,34.6779,-1.9293,connaissance + geocodage Nominatim ('Oujda وجدة'),high,homonyme moderne ; géocodé via Nominatim
+95512,El-Aïoun,El Aïoun,34.5828,-2.5065,Wikidata Q28900372 (douar in Morocco),low,résolu via Wikidata — à valider ; INCOHÉRENCE RÉGIONALE (~325 km du bloc 9551 « Oujda / Oriental ») — coordonnées réinitialisées au point du bloc (résolution écartée)
+95513,Berguent,Aïn Bni Mathar,34.0130,-2.0230,connaissance (map curée phase 0) — point territorial,high,"OSM old_name='Berguent' sur Aïn Bni Mathar + Nominatim (Pachalik d'Aïn Bni Mathar, prov. de Jerada)"
+95521,Berkane,Berkane,34.9267,-2.3294,connaissance + geocodage Nominatim ('Berkane ⴱⴻⵔⴽⴰⵏ بركان'),high,homonyme moderne ; géocodé via Nominatim
+95522,Martimprey-du-Kiss,Ahfir,34.9553,-2.1008,connaissance + geocodage Nominatim ('Ahfir أحفير'),high,Wikidata Q2544620 (Martimprey-du-Kiss) ; géocodé via Nominatim
+95531,Figuig,Figuig,32.1157,-1.2298,connaissance + geocodage Nominatim ('Province de Figuig إقليم الناظور'),high,homonyme moderne ; géocodé via Nominatim
+95532,Tendrara,Tendrara,33.0500,-2.0000,Wikidata Q3518036 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95541,Taourirt,Taourirt,34.4134,-2.8938,connaissance + geocodage Nominatim ('Taourirt تاوريرت'),high,homonyme moderne ; géocodé via Nominatim
+95542,Debdou,Debdou,33.9866,-3.0391,Wikidata Q654695 (urban commune of Morocco),medium,résolu via Wikidata — à valider
+95601,Rabat,Rabat,34.0218,-6.8409,connaissance + geocodage Nominatim ('Rabat ⵔⴱⴰⵟ الرباط'),high,homonyme moderne ; géocodé via Nominatim
+95610,Rabat-Banlieue,Rabat (banlieue),33.9700,-6.9000,connaissance (map curée phase 0) — point territorial,medium,périphérie de Rabat — point représentatif approximatif
+95622,Salé,Sale,34.0449,-6.8140,connaissance + geocodage Nominatim ('Salé سلا'),high,homonyme moderne ; géocodé via Nominatim
+95631,Marchand,,33.5288,-6.6040,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9563 « entre Salé et Khémisset » ; point indicatif, à valider par un humain"
+95640,Zemmour,Zemmour,33.6637,-6.2114,Wikidata Q137469630 (sans coordonnées — point du bloc « Zemmour / Khémisset »),low,Wikidata mentionne Maroc mais sans coordonnées — à valider
+95641,Khémisset,Khemisset,33.8303,-6.0726,connaissance + geocodage Nominatim ('Khémisset ⵅⴻⵎⵉⵙⵙⴻⵜ الخميسات'),high,homonyme moderne ; géocodé via Nominatim
+95642,Oulmès,Oulmes,33.4167,-6.0167,Wikidata Q3087932 (Moroccan city located in the Atlas (Middle Atlas) ),medium,résolu via Wikidata — à valider
+95643,Tedders,,33.5681,-6.2665,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9564 « Zemmour / Khémisset » ; point indicatif, à valider par un humain"
+95652,Ouezzane,Ouezzane,34.7979,-5.5819,connaissance + geocodage Nominatim ('Ouazzane ⵡⴰⵣⴰⵏ وزان'),high,homonyme moderne ; géocodé via Nominatim
+95653,Zoumi,Zoumi,34.7977,-5.3494,Wikidata Q8074648 (rural commune of Morocco),medium,résolu via Wikidata — à valider
+95654,Arbaoua,Arbaoua,34.9070,-5.9286,Wikidata Q2859627 (town in Morocco),medium,résolu via Wikidata — à valider
+95655,Teroual,Teroual,34.6748,-5.2717,Wikidata Q7702998 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95661,Port-Lyautey,Kenitra,34.2646,-6.5702,connaissance + geocodage Nominatim ('Kénitra القنيطرة'),high,fourni dans la méthode utilisateur (Port-Lyautey); old_name OSM + Wikidata Q478207 ; géocodé via Nominatim
+95681,Petitjean,Sidi Kacem,34.2264,-5.7114,connaissance + geocodage Nominatim ('Sidi Kacem ⵙⵉⴷⵉ ⵇⴰⵙⴰⵎ سيدي قاسم'),high,fourni dans la méthode utilisateur (Petitjean) ; géocodé via Nominatim
+95691,Souk-el-Arba-du-Rharb,Souk El Arbaa,34.6847,-5.9996,connaissance (map curée phase 0) — point territorial,medium,"fourni dans la méthode utilisateur — point du bloc Rharb (le géocodage Nominatim ne retournait qu'un homonyme d'Al Hoceïma), coordonnées à affiner"
+95692,Mechrâ-Bel-Ksiri,Mechra Bel Ksiri,34.5734,-5.9566,connaissance + geocodage Nominatim ('Mechra Bel Ksiri ⵎⵛⵕⵄ ⴱⵍⵍⵇⵚⵉⵕⵉ مشرع بلقصيري'),medium,homophone probable — à confirmer ; géocodé via Nominatim
+95693,Had-Koourt,,34.6147,-5.7295,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9569 « Rharb (Souk El Arbaa) » ; point indicatif, à valider par un humain"
+95711,Agadir,Agadir,30.4205,-9.5839,connaissance + geocodage Nominatim ('Agadir ⴰⴳⴰⴷⵉⵔ أكادير'),high,homonyme moderne ; géocodé via Nominatim
+95720,Agadir-Banlieue à Innezgane,Inezgane,30.3563,-9.5459,connaissance + geocodage Nominatim ('Inezgane ⵉⵏⴻⵣⴳⴰⵏ إنزگان'),medium,« Agadir-Banlieue à Innezgane » → Inezgane moderne ; géocodé via Nominatim
+95730,Ida-ou-Tanane à Immouzer-des-Ida-ou-Tanane,Imouzzer,30.6749,-9.4791,Wikipédia FR « Imouzzer »,low,résolu via Wikipédia — l'article mentionne le nom colonial — piste à explorer
+95741,Taroudannt,Taroudant,30.4707,-8.8779,connaissance + geocodage Nominatim ('Taroudant تارودانت'),high,homonyme moderne ; géocodé via Nominatim
+95742,Tafinegoult,,30.7642,-8.3905,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9574 « Taroudant / Souss » ; point indicatif, à valider par un humain"
+95743,Irhem,,30.0897,-8.4607,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9574 « Taroudant / Souss » ; point indicatif, à valider par un humain"
+95744,Argana,Argana,30.7804,-9.1237,Wikidata Q2860899 (rural commune in Morocco),medium,résolu via Wikidata — à valider
+95750,Confins,,29.1809,-8.9044,supposition régionale (bloc de codes),low,"NON RÉSOLU automatiquement — bloc 9575 « Confins (entre Ida-ou-Tanane et Tiznit) » ; point indicatif, à valider par un humain"
+95761,Tiznit,Tiznit,29.6986,-9.7313,connaissance + geocodage Nominatim ('Tiznit ⵜⵉⵣⵏⵉⵜ تزنيت'),high,homonyme moderne ; géocodé via Nominatim
+95770,Bou-Izakarn,Bouizakarne,29.1776,-9.7115,Wikipédia FR « Bouizakarne »,low,résolu via Wikipédia — titre correspond au nom colonial — à valider ; INCOHÉRENCE RÉGIONALE (~120 km du bloc 9577 « entre Tafraoute et Tiznit ») — coordonnées réinitialisées au point du bloc (résolution écartée)
+95771,Anezi,Anezi,29.6629,-9.3627,Wikidata Q2857902 (human settlement in Morocco),medium,résolu via Wikidata — à valider
+95772,Tafraoute,Tafraoute,29.7200,-8.9740,connaissance (map curée phase 0) — point territorial,high,"homonyme moderne — géocodage désambiguïsé (Pachalik de Tafraout, prov. Tiznit ; l'homonyme rifain 35.11/-4.92 est écarté)"
+95780,Goulimine,Guelmim,28.9864,-10.0574,connaissance + geocodage Nominatim ('Guelmim ⴳⵍⵎⵉⵎ كلميم'),high,homonyme moderne ; géocodé via Nominatim
+95790,Akka,Akka,29.3908,-8.2564,Wikidata Q2626422 (town in Morocco),medium,résolu via Wikidata — à valider
+95791,Tata,Tata,29.7464,-7.9696,connaissance + geocodage Nominatim ('Tata ⵟⴰⵟⴰ طاطا'),high,homonyme moderne ; géocodé via Nominatim
