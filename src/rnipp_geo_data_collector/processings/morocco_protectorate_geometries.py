@@ -29,9 +29,11 @@ partition** of the protectorate emprise instead:
 - the geoBoundaries ADM0/ADM2 boundary files downloaded by
   ``download_geoboundaries_data`` (the ``geoboundaries`` acquisition
   source), read from the ``current_stored_data`` registry;
-- the INSEE COG communes of step 01 (registry key ``insee_communes``),
-  used to cross-check the 151 seed codes — a seed code absent from the
-  current COG keeps its cell but is flagged for human validation.
+- the INSEE COG communes of step 01 (registry key ``insee_communes``,
+  re-registered by the merge steps — the latest version of the step-01
+  table), used to cross-check the 151 seed codes — a seed code absent
+  from the current COG keeps its cell but is flagged for human
+  validation.
 
 The step is an add-on deliverable and **never fails the run**: whatever the
 outcome (missing input, gate failure), it logs and, when possible, still
@@ -260,17 +262,18 @@ def _fetch_cog_commune_codes(
     duckdb_connection: duckdb.DuckDBPyConnection,
     current_stored_data: InfoCurrentStoredData,
 ) -> set[str] | None:
-    """INSEE codes of the current COG communes (the step-01 table
-    registered as ``insee_communes``), used to cross-check the seed codes.
+    """INSEE codes of the current COG communes (the ``insee_communes``
+    registry entry — the step-01 table, re-registered by the merge steps
+    as CSV then as GeoParquet), used to cross-check the seed codes.
 
-    Returns ``None`` when the table is not registered (the cross-check is
-    then skipped: the step never fails on it).
+    Returns ``None`` when the table is not registered or of an unexpected
+    type (the cross-check is then skipped: the step never fails on it).
     """
     try:
         metadata = current_stored_data.get_data(key=INSEE_COMMUNES_REGISTRY_KEY)
     except RuntimeError:
         return None
-    if not isinstance(metadata, GeoCSVFileMetadata):
+    if not isinstance(metadata, (GeoCSVFileMetadata, GeoParquetFileMetadata)):
         return None
     rows = duckdb_connection.execute(
         f"""
@@ -1556,8 +1559,9 @@ def morocco_protectorate_geometries(
     if cog_codes is None:
         codes_hors_cog: list[str] = []
         logger.warning(
-            f"{INSEE_COMMUNES_REGISTRY_KEY} not registered: the COG "
-            "cross-check of the seed codes is skipped"
+            f"{INSEE_COMMUNES_REGISTRY_KEY} not registered or of an "
+            "unexpected type: the COG cross-check of the seed codes is "
+            "skipped"
         )
     else:
         codes_hors_cog = sorted(set(seeds_by_code) - cog_codes)
