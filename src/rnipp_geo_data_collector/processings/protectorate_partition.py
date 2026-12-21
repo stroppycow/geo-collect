@@ -166,6 +166,11 @@ class ProtectoratePartitionSpec:
     """Directory of the curated phase-0 inputs (relative to the repo root)."""
     seeds_filename: str
     statuts_filename: str
+    statut_period_label: str = "1942"
+    """Period label of the status table in the rapport and log texts
+    (Morocco: the BnSp 1942 annex; Tunisia: the 1943-1956 protectorate).
+    The status CSV column stays ``statut_1942`` — engine contract, not a
+    display label."""
     expected_seed_count: int
     """Number of expected seeds (the COG commune codes of the protectorate);
     a different count is warned, never fatal."""
@@ -375,6 +380,7 @@ def _register_output(
 
 
 def _load_inputs(
+    spec: ProtectoratePartitionSpec,
     duckdb_connection: duckdb.DuckDBPyConnection,
     seeds: list[dict[str, str]],
     statuts: list[dict[str, str]],
@@ -465,10 +471,14 @@ def _load_inputs(
     statut_codes = {row["insee_code"] for row in statuts}
     for code in sorted(seed_codes - statut_codes):
         logger.warning(
-            f"Seed {code} has no 1942 status: NULL attributes in the outputs"
+            f"Seed {code} has no {spec.statut_period_label} status: "
+            "NULL attributes in the outputs"
         )
     for code in sorted(statut_codes - seed_codes):
-        logger.warning(f"1942 status {code} has no seed: no cell will be built for it")
+        logger.warning(
+            f"{spec.statut_period_label} status {code} has no seed: "
+            "no cell will be built for it"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1484,7 +1494,7 @@ def _write_rapport(
     lines.append(
         "Confiances des graines : "
         + ", ".join(f"{k} = {v}" for k, v in sorted(seed_conf_counts.items()))
-        + ". Confiances des statuts 1942 : "
+        + f". Confiances des statuts {spec.statut_period_label} : "
         + ", ".join(f"{k} = {v}" for k, v in sorted(statut_conf_counts.items()))
         + "."
     )
@@ -1546,7 +1556,10 @@ def _write_rapport(
     lines.append(
         "- `rapport_qualite.csv` — qualité par entité (attributs, aire, voisins, drapeaux)"
     )
-    lines.append("- `apercu.png` — carte de la partition par région 1942")
+    lines.append(
+        f"- `apercu.png` — carte de la partition par région "
+        f"{spec.statut_period_label}"
+    )
     lines.append("- `rapport.md` — ce rapport")
     lines.append("")
     lines.append("## 8. Reproduction")
@@ -1618,14 +1631,15 @@ def run_protectorate_partition(
             raise FileNotFoundError(
                 f"{step} input not found: {path} — the {spec.country_en} "
                 "protectorate partition needs the phase-0 seeds and the "
-                "1942 status table"
+                f"{spec.statut_period_label} status table"
             )
 
     seeds = _read_csv_rows(seeds_path)
     statuts = _read_csv_rows(statuts_path)
     logger.info(
         f"{step} inputs: {len(seeds)} seeds ({seeds_path.name}), "
-        f"{len(statuts)} 1942 statuses ({statuts_path.name})"
+        f"{len(statuts)} {spec.statut_period_label} statuses "
+        f"({statuts_path.name})"
     )
     if len(seeds) != spec.expected_seed_count:
         logger.warning(
@@ -1655,7 +1669,7 @@ def run_protectorate_partition(
                 "(step 01): the cell is built but flagged for human validation"
             )
 
-    _load_inputs(duckdb_connection, seeds, statuts)
+    _load_inputs(spec, duckdb_connection, seeds, statuts)
 
     _load_geoboundaries_tables(spec, duckdb_connection, current_stored_data)
 

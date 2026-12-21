@@ -21,6 +21,9 @@ from .processings.morocco_protectorate_geometries import (
 )
 from .processings.osm_geometry_merge import merge_osm_geometry
 from .processings.postal_codes_merge import merge_postal_codes
+from .processings.tunisia_protectorate_geometries import (
+    tunisia_protectorate_geometries,
+)
 from .utils.duckdb import init_duckdb_connection
 from .utils.logging import configure_logging
 from .utils.offline import SOURCE_STEP_RAW_DIRS
@@ -378,11 +381,12 @@ def collect_geo_data(
         logger.error("Failed to deduce the historical geometries")
         raise RuntimeError(f"Failed to deduce the historical geometries: {e}") from e
 
-    # Steps 10 and 11 never fail the run: the geoBoundaries download (the
-    # shared acquisition step) and the approximate partition of the Morocco
-    # protectorate (1943-1956) are add-on deliverables — an error here is
-    # logged and the pipeline still completes (the connection is closed
-    # normally below).
+    # Steps 10 to 12 never fail the run: the geoBoundaries download (the
+    # shared acquisition step) and the approximate partitions of the Morocco
+    # and Tunisia protectorates (1943-1956) are add-on deliverables — an
+    # error here is logged and the pipeline still completes (the connection
+    # is closed normally below). The two partitions run in separate blocks:
+    # a failure in one does not skip the other.
     try:
         download_geoboundaries_data(
             acquisition_config=acquisition_config,
@@ -398,6 +402,15 @@ def collect_geo_data(
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the Morocco protectorate geometries: {e}")
+
+    try:
+        tunisia_protectorate_geometries(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "12_processing",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Failed to build the Tunisia protectorate geometries: {e}")
 
     try:
         duckdb_connection.close()
