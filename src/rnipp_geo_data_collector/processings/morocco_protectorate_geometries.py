@@ -175,7 +175,7 @@ RAPPORT_TITLE = (
 )
 
 RAPPORT_INTRO = (
-    "Étape 10 de `geo_data_collector`. Contours **approximatifs** mais "
+    "Étape 11 de `geo_data_collector`. Contours **approximatifs** mais "
     "**partition exacte** (aucune lacune, aucun chevauchement) des 151 "
     "communes COG du protectorat (codes 95101–95791) et de la COM "
     "« Maroc » (95), période 1943-01-01 → 1956-03-02."
