@@ -22,9 +22,9 @@ geo_data_collector restore [OPTIONS]   # restore a raw-data cache into a local d
 | `--exceptions-handler-config-file PATH` | `None` | Exceptions file (ignored/corrected). |
 | `--working-directory PATH` | `./output` | Output and temporary working directory. |
 | `--overwrite-working-directory / --no-overwrite-working-directory` | `False` | Allow deleting the directory if it already exists. |
-| `--offline / --no-offline` | `False` | Do not download anything: all acquisition sources (insee, laposte, adminexpress, overpass) read the raw files provided in `--offline-data-directory`. |
-| `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, in either layout: one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/` — the format exported by `cache`) or a working directory (`<dir>/01_processing/raw/`, …). Required with `--offline` or `--offline-sources`; rejected without them. |
-| `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
+| `--offline / --no-offline` | `False` | Do not download anything: all acquisition sources (insee, laposte, adminexpress, overpass, geoboundaries) read the raw files provided in `--offline-data-directory`. |
+| `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, in either layout: one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/`, `<dir>/geoboundaries/` — the format exported by `cache`) or a working directory (`<dir>/01_processing/raw/`, …). Required with `--offline` or `--offline-sources`; rejected without them. |
+| `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`, `geoboundaries`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
 | `--overpass-cache-first / --no-overpass-cache-first` | `False` | Overpass-only mixed mode: the step 08 responses are read from `<--offline-data-directory>/overpass/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `overpass` listed in `--offline-sources`. |
 | `--geoboundaries-cache-first / --no-geoboundaries-cache-first` | `False` | geoBoundaries-only mixed mode: the step 10 raw files are read from `<--offline-data-directory>/geoboundaries/` when present (then from the step cache) and downloaded when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `geoboundaries` listed in `--offline-sources`. |
 | `--threads INT` | `1` | DuckDB threads. |
@@ -72,6 +72,7 @@ are unaffected.
 | `laposte` | 02 — LaPoste Hexasmal | `<dir>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<dir>/adminexpress/` (5 GeoParquet) |
 | `overpass` | 08 — OSM completion | `<dir>/overpass/` (`overpass_ref_insee_<prefix>.json`, `overpass_ref_name_<entity>.json`, `overpass_element_<type>_<id>.json`) |
+| `geoboundaries` | 10 — geoBoundaries download | `<dir>/geoboundaries/` (3 GeoJSON: MAR ADM0 + ADM2, TUN ADM0) |
 
 Two layouts are accepted for `--offline-data-directory`, and the canonical
 one takes precedence when both are present:
@@ -84,8 +85,9 @@ sources (not after the processing order):
 ├── insee/         # communes.csv, departements.csv, ... (8 CSV)
 ├── laposte/       # laposte_hexasmal.csv
 ├── adminexpress/  # commune.parquet, departement.parquet, ... (5 files)
-└── overpass/      # overpass_ref_insee_<prefix>.json, overpass_ref_name_<entity>.json,
-                   # overpass_element_<type>_<id>.json
+├── overpass/      # overpass_ref_insee_<prefix>.json, overpass_ref_name_<entity>.json,
+│                  # overpass_element_<type>_<id>.json
+└── geoboundaries/ # geoBoundaries-<ISO3>-<LEVEL>.geojson (MAR ADM0 + ADM2, TUN ADM0)
 ```
 
 **2. Pipeline layout** — the working directory shape produced by `collect`:

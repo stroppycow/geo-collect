@@ -425,7 +425,7 @@ snapshot by copying (or symlinking) the `raw/` folders under their source
 name:
 
 ```bash
-mkdir -p raw-data/insee raw-data/laposte raw-data/adminexpress raw-data/overpass
+mkdir -p raw-data/insee raw-data/laposte raw-data/adminexpress raw-data/overpass raw-data/geoboundaries
 
 # Step 01 — INSEE COG (8 CSV files)
 cp output/01_processing/raw/*.csv raw-data/insee/
@@ -438,6 +438,9 @@ cp output/06_processing/raw/*.parquet raw-data/adminexpress/
 
 # Step 08 — Overpass responses cached by the pipeline
 cp output/08_processing/raw/*.json raw-data/overpass/ 2>/dev/null || true
+
+# Step 10 — geoBoundaries boundary files
+cp output/10_processing/raw/*.geojson raw-data/geoboundaries/
 ```
 
 The resulting `raw-data/` directory can be versioned, archived or copied to
@@ -558,8 +561,8 @@ Full reference: [docs/reference/cli.md](docs/reference/cli.md#cache-command).
 Two YAML files drive the behaviour:
 
 - **`config/config-acquisition.yaml`** — endpoints, retries and timeouts per
-  source (`insee`, `laposte`, `adminexpress`, `overpass`); see
-  [docs/how-to/configure-acquisition.md](docs/how-to/configure-acquisition.md).
+  source (`insee`, `laposte`, `adminexpress`, `overpass`, `geoboundaries`);
+  see [docs/how-to/configure-acquisition.md](docs/how-to/configure-acquisition.md).
 - **`config/config-exceptions-handler.yaml`** — known anomalies to ignore or
   correct, per entity type; see
   [docs/how-to/handle-exceptions.md](docs/how-to/handle-exceptions.md).
