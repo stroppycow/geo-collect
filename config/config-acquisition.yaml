@@ -47,7 +47,10 @@ geoboundaries:
   # TUN ADM0 table (country boundary) is the emprise base of the step 12
   # Tunisia partition — no territorial adjustment is documented between
   # the protectorate (1943-1956) and the current Tunisia, so no
-  # exclusion level (ADM1/ADM2) is fetched for TUN.
+  # exclusion level (ADM1/ADM2) is fetched for TUN. The DZA ADM0 table
+  # (country boundary) is the emprise base of the step 13 Algeria
+  # partition — the 1943-1962 French Algeria covers the whole of the
+  # current country, no exclusion level is fetched for DZA.
   api_url: "https://www.geoboundaries.org/api/current/gbOpen"
   countries:
     - iso3: "MAR"
@@ -55,6 +58,9 @@ geoboundaries:
         - "ADM0"
         - "ADM2"
     - iso3: "TUN"
+      levels:
+        - "ADM0"
+    - iso3: "DZA"
       levels:
         - "ADM0"
   backoff_factor: 1.0

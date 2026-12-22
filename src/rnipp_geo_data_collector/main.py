@@ -7,6 +7,9 @@ import duckdb
 from .acquisition.config import AcquisitionConfig, ErrorHandlerConfig
 from .metadata import InfoCurrentStoredData
 from .processings.adminexpress_geometry_merge import merge_adminexpress_geometry
+from .processings.algeria_departments_geometries import (
+    algeria_departments_geometries,
+)
 from .processings.communes_typology import typologize_communes
 from .processings.download_adminexpress_data import download_adminexpress_data
 from .processings.download_cog_data import download_cog_data
@@ -406,12 +409,13 @@ def collect_geo_data(
         logger.error("Failed to deduce the historical geometries")
         raise RuntimeError(f"Failed to deduce the historical geometries: {e}") from e
 
-    # Steps 10 to 12 never fail the run: the geoBoundaries download (the
+    # Steps 10 to 13 never fail the run: the geoBoundaries download (the
     # shared acquisition step) and the approximate partitions of the Morocco
-    # and Tunisia protectorates (1943-1956) are add-on deliverables — an
+    # and Tunisia protectorates (1943-1956) and of the four French
+    # departments of Algeria (1943-1962) are add-on deliverables — an
     # error here is logged and the pipeline still completes (the connection
-    # is closed normally below). The two partitions run in separate blocks:
-    # a failure in one does not skip the other.
+    # is closed normally below). The partitions run in separate blocks:
+    # a failure in one does not skip the others.
     # Step 10 geoBoundaries behaviour: strictly offline when the source is
     # declared offline (no download at all — relaxed by
     # --geoboundaries-cache-first), cache-first when that flag is set (the
@@ -451,6 +455,15 @@ def collect_geo_data(
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the Tunisia protectorate geometries: {e}")
+
+    try:
+        algeria_departments_geometries(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "13_processing",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Failed to build the Algeria departments geometries: {e}")
 
     try:
         duckdb_connection.close()
