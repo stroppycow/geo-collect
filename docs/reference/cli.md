@@ -72,7 +72,7 @@ are unaffected.
 | `laposte` | 02 — LaPoste Hexasmal | `<dir>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<dir>/adminexpress/` (5 GeoParquet) |
 | `overpass` | 08 — OSM completion | `<dir>/overpass/` (`overpass_ref_insee_<prefix>.json`, `overpass_ref_name_<entity>.json`, `overpass_element_<type>_<id>.json`) |
-| `geoboundaries` | 10 — geoBoundaries download | `<dir>/geoboundaries/` (3 GeoJSON: MAR ADM0 + ADM2, TUN ADM0) |
+| `geoboundaries` | 10 — geoBoundaries download | `<dir>/geoboundaries/` (4 GeoJSON: MAR ADM0 + ADM2, TUN ADM0, DZA ADM0) |
 
 Two layouts are accepted for `--offline-data-directory`, and the canonical
 one takes precedence when both are present:
@@ -87,7 +87,7 @@ sources (not after the processing order):
 ├── adminexpress/  # commune.parquet, departement.parquet, ... (5 files)
 ├── overpass/      # overpass_ref_insee_<prefix>.json, overpass_ref_name_<entity>.json,
 │                  # overpass_element_<type>_<id>.json
-└── geoboundaries/ # geoBoundaries-<ISO3>-<LEVEL>.geojson (MAR ADM0 + ADM2, TUN ADM0)
+└── geoboundaries/ # geoBoundaries-<ISO3>-<LEVEL>.geojson (MAR ADM0 + ADM2, TUN ADM0, DZA ADM0)
 ```
 
 **2. Pipeline layout** — the working directory shape produced by `collect`:

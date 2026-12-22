@@ -1,8 +1,8 @@
 # Processings API
 
 Module `rnipp_geo_data_collector.processings`: the pipeline steps (steps
-10–12 are the add-on deliverables: the shared geoBoundaries download and
-the Morocco and Tunisia protectorate partitions). Each function is
+10–13 are the add-on deliverables: the shared geoBoundaries download and
+the Morocco, Tunisia and Algeria partitions). Each function is
 documented by its step card.
 
 | Function | Card |
@@ -19,6 +19,7 @@ documented by its step card.
 | `download_geoboundaries_data` | [10 — Download geoBoundaries boundaries](../explanation/steps/10-download-geoboundaries.md) |
 | `morocco_protectorate_geometries` | [11 — Approximate the Morocco protectorate contours](../explanation/steps/11-morocco-protectorate.md) |
 | `tunisia_protectorate_geometries` | [12 — Approximate the Tunisia protectorate contours](../explanation/steps/12-tunisia-protectorate.md) |
+| `algeria_departments_geometries` | [13 — Approximate the Algeria departments contours](../explanation/steps/13-algeria-departments.md) |
 
 ## Download
 
@@ -47,3 +48,5 @@ documented by its step card.
 ::: rnipp_geo_data_collector.processings.morocco_protectorate_geometries
 
 ::: rnipp_geo_data_collector.processings.tunisia_protectorate_geometries
+
+::: rnipp_geo_data_collector.processings.algeria_departments_geometries

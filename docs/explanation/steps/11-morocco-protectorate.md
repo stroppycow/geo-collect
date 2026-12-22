@@ -106,10 +106,12 @@ current_stored_data, output_dir, seeds_dir=None)`. The module holds the
 Morocco **spec** (constants + rapport narrative) and delegates the whole
 computation to the shared engine
 `rnipp_geo_data_collector.processings.protectorate_partition` — the same
-engine as the Tunisia step 12 (see the [step 12
-card](12-tunisia-protectorate.md)), whose `statut_period_label` spec field
-defaults to « 1942 » (the Morocco BnSp annex). Pure DuckDB SQL over the
-spatial extension (no new dependency). The geoBoundaries download is step
+engine as the Tunisia step 12 and the Algeria step 13 (see the
+[step 12 card](12-tunisia-protectorate.md) and the
+[step 13 card](13-algeria-departments.md)), whose `statut_period_label`
+spec field defaults to « 1942 » (the Morocco BnSp annex). Pure DuckDB SQL
+over the spatial extension (no new dependency). The geoBoundaries download
+is step
 10, a separate shared processing:
 `download_geoboundaries_data(acquisition_config, duckdb_conn, output_dir,
 current_stored_data, offline_raw_dir=None)`, wired just before in `main.py`
@@ -162,7 +164,7 @@ outputs still written.
   (`EXCLUDED_PROVINCES` / `OUED_EDDAHAB_BOX`), metric CRS (`METRIC_CRS`),
   discordances to flag (`DISCORDANCE_CODES`);
 - engine behaviour (gates, Voronoi, outputs): `protectorate_partition.py` —
-  shared with the Tunisia step, including the gate tolerances
+  shared with the Tunisia and Algeria steps, including the gate tolerances
   `GATE_AREA_TOLERANCE_KM2` / `GATE_OVERLAP_TOLERANCE_M2`;
 - geoBoundaries acquisition (countries, levels, timeouts): the
   `geoboundaries` section of `config/config-acquisition.yaml` — see the

@@ -107,7 +107,8 @@ the `current_stored_data` registry, and its seed codes are cross-checked
 against the step-01 INSEE COG communes (`insee_communes`). Its output
 GeoParquet is registered as `tunisia_protectorate_1943_1956`. It never fails
 the run — and it runs in its **own** never-fail block in `main.py`, so a
-Tunisia failure does not skip the Morocco step (and vice versa).
+Tunisia failure does not skip the Morocco and Algeria steps (and vice
+versa).
 
 ## 2. Functional level
 
@@ -119,8 +120,9 @@ current_stored_data, output_dir, seeds_dir=None)`. The module holds the
 Tunisia **spec** (constants + rapport narrative) and delegates the whole
 computation to the shared engine
 `rnipp_geo_data_collector.processings.protectorate_partition` — the same
-engine as the Morocco step 11, whose `statut_period_label` spec field
-renders the « 1943-1956 » texts (default « 1942 »: the Morocco BnSp annex).
+engine as the Morocco step 11 and the Algeria step 13, whose
+`statut_period_label` spec field renders the « 1943-1956 » texts (default
+« 1942 »: the Morocco BnSp annex).
 Pure DuckDB SQL over the spatial extension (no new dependency). The
 geoBoundaries download is step 10, a separate shared processing:
 `download_geoboundaries_data(acquisition_config, duckdb_conn, output_dir,
