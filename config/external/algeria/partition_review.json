@@ -1,0 +1,17 @@
+{
+ "entites": {},
+ "final": {
+  "entites": {
+   "a_revoir": 0,
+   "sans_flag": 433,
+   "validees": 0
+  },
+  "horodatage": "2026-12-22T15:10:16",
+  "portes": {
+   "ko": 0,
+   "ok": 6
+  },
+  "valide": true
+ },
+ "note": "Validation finale consignée le 2026-12-22 : relecture de la partition des départements algériens dans l'IHM (port 5002) puis validation explicite de l'ensemble — sidecar écrit par l'IHM via son endpoint /api/partition_final."
+}
