@@ -20,7 +20,10 @@ The method (per protectorate):
    ``seeds.csv``) are reprojected to the metric CRS of the spec, a Voronoi
    diagram (``ST_VoronoiDiagram``) is computed over them, every cell is
    clipped to the emprise and reprojected back to EPSG:4326 — an exact
-   partition by construction (no gap, no overlap);
+   partition by construction (no gap, no overlap); when the spec configures
+   ring pairs (:class:`RingPairConfig` — the Algeria « communes mixtes
+   entourées »), each paired mixed-commune seed leaves the diagram and
+   receives the ring around its partner's town core;
 3. each cell is enriched with its historical status and parent (phase-0
    status table), cross-checked against the current COG communes of step
    01, and the blocking gates are measured (one entity per seed, valid
@@ -28,11 +31,13 @@ The method (per protectorate):
    computation CRS, pairwise disjoint) and written to a quality report.
 
 Outputs (in the step directory): ``<output_basename>.geojson`` and
-``.parquet`` (the seed entities + the COM = emprise, registered in
-``current_stored_data`` under ``spec.output_registry_key``),
-``emprise_protectorat.geojson``, ``emprise_exclusions.csv``,
-``rapport_qualite.csv``, ``rapport.md`` and ``apercu.png`` (matplotlib is
-optional: the preview is skipped when it is not importable).
+``.parquet`` (the seed entities + the container entities — the COM =
+emprise for Morocco/Tunisia, the four départements for Algeria —
+registered in ``current_stored_data`` under ``spec.output_registry_key``),
+the emprise GeoJSON (``spec.emprise_filename``),
+``emprise_exclusions.csv``, ``rapport_qualite.csv``, ``rapport.md`` and
+``apercu.png`` (matplotlib is optional: the preview is skipped when it is
+not importable).
 
 The step calling this engine is an add-on deliverable and **never fails the
 run**: whatever the outcome (missing input, gate failure), it logs and,
@@ -48,7 +53,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 
@@ -83,9 +88,13 @@ GATE_OVERLAP_TOLERANCE_M2 = 1.0
 # seed codes).
 INSEE_COMMUNES_REGISTRY_KEY = "insee_communes"
 
-# Name of the emprise GeoJSON feature collection (every protectorate
-# partition covers the 1943-1956 period).
+# Default name of the emprise GeoJSON feature collection (the protectorate
+# partitions cover the 1943-1956 period) and of the emprise GeoJSON file.
+# The spec can override both (the Algeria partition covers 1943-1962 and
+# names its outputs after the country).
 EMPRAISE_COLLECTION_NAME = "emprise_protectorat_1943_1956"
+
+EMPRAISE_FILENAME = "emprise_protectorat.geojson"
 
 # GeoParquet schema of the partition outputs (country-independent: the
 # attributes are the phase-0 seeds and status table columns).
@@ -122,6 +131,59 @@ class BoxExclusion:
 
 
 @dataclass(frozen=True, kw_only=True)
+class RingPairConfig:
+    """« Commune mixte entourée » ring pairs (optional — Algeria only).
+
+    A mixed commune whose seat was annotated at the town centre of a
+    full-exercise commune shares its seed point: a plain Voronoi diagram
+    would merge the two seeds into a single cell and one of the two
+    communes would lose its territory. The user-validated answer is the
+    peripheral ring: the full-exercise commune keeps the town core (a
+    disk of ``core_radius_m`` around its seed), the mixed commune
+    receives the ring (its partner's Voronoi cell minus the disk, up to
+    the natural Voronoi boundary) — an exact partition by construction.
+
+    Pairs are detected automatically: every mixed-commune seed
+    (``statut_1942 == mixte_statut``) whose nearest non-mixed seed lies
+    within ``threshold_m`` is paired with it (a full-exercise seed is
+    paired with at most one mixed commune — the closest).
+    """
+
+    threshold_m: float
+    """Maximum distance (metres, computation CRS) between a mixed-commune
+    seed and its full-exercise partner for the ring pairing."""
+    core_radius_m: float
+    """Radius (metres) of the town core disk kept by the full-exercise
+    commune."""
+    mixte_statut: str = "Commune mixte"
+    """Value of ``statut_1942`` identifying the mixed communes in the
+    status table."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ContainerEntity:
+    """Container entity of a partition output: the administrative entity
+    containing the seed entities (the protectorate COM for Morocco/
+    Tunisia, one of the four historical départements for Algeria).
+
+    ``geometry_kind`` is ``"emprise"`` (the container geometry is the
+    emprise — the COM behaviour) or ``"union_cells"`` (the container
+    geometry is the union of the cells whose ``parent_code`` equals
+    ``insee_code`` — the départements behaviour).
+    """
+
+    insee_code: str
+    label: str
+    notes: str
+    geometry_kind: Literal["emprise", "union_cells"] = "emprise"
+    region_code: str | None = None
+    """Region code of the container row (``union_cells`` containers
+    only; the emprise COM row keeps NULL — the Morocco/Tunisia outputs
+    are unchanged)."""
+    region_nom: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class ProtectoratePartitionSpec:
     """Country constants and narrative of one protectorate partition step.
 
@@ -151,17 +213,21 @@ class ProtectoratePartitionSpec:
     extremes: the whole protectorate fits in it)."""
     start_date: date
     end_date: date
-    com_insee_code: str
-    """INSEE code of the COM (the emprise entity, e.g. « 95 »)."""
-    com_label: str
-    com_notes: str
+    containers: tuple[ContainerEntity, ...]
+    """Container entities of the outputs, written after the seed cells
+    (the COM = emprise feature for Morocco/Tunisia; the four historical
+    départements for Algeria)."""
     geometry_source: str
     """Provenance of every geometry written by the step."""
     output_registry_key: str
     output_basename: str
     """Output file basename (``<basename>.geojson`` / ``<basename>.parquet``)."""
     emprise_feature_name: str
-    """Name of the emprise feature in ``emprise_protectorat.geojson``."""
+    """Name of the emprise feature in the emprise GeoJSON."""
+    emprise_collection_name: str = EMPRAISE_COLLECTION_NAME
+    """Name of the emprise GeoJSON FeatureCollection."""
+    emprise_filename: str = EMPRAISE_FILENAME
+    """Filename of the emprise GeoJSON in the step directory."""
     curated_dir_relp: Path
     """Directory of the curated phase-0 inputs (relative to the repo root)."""
     seeds_filename: str
@@ -189,6 +255,9 @@ class ProtectoratePartitionSpec:
     kept_shapes: dict[str, str] = field(default_factory=dict)
     """Shapes deliberately kept (not in the exclusion list) → reason,
     reported in the rapport."""
+    ring_pairs: RingPairConfig | None = None
+    """« Commune mixte entourée » ring pairs (``None`` — the default —
+    disables the mechanism: no Morocco/Tunisia seed pair is colocalised)."""
 
     # --- Quality report ---
     discordance_codes: dict[str, str] = field(default_factory=dict)
@@ -268,6 +337,32 @@ def _sql_string_list(values: Iterable[str]) -> str:
     output (the values are developer-controlled constants; quotes are
     escaped)."""
     return ", ".join("'" + code.replace("'", "''") + "'" for code in sorted(values))
+
+
+def _sql_literal(value: str | None) -> str:
+    """SQL literal of a developer-controlled constant (``None`` → ``NULL``;
+    single quotes escaped — the France d'outre-mer labels carry
+    apostrophes)."""
+    if value is None:
+        return "NULL"
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _parse_seed_coordinates(
+    row: dict[str, str],
+) -> tuple[float | None, float | None]:
+    """Seed lat/lon as floats, or ``(None, None)`` when the seed carries
+    no usable coordinates (empty-coordinate tolerance: the seed keeps its
+    attributes, no cell is built for it and the gates flag it — the step
+    never fails on a missing coordinate)."""
+    lat_text = (row.get("lat") or "").strip()
+    lon_text = (row.get("lon") or "").strip()
+    if not lat_text or not lon_text:
+        return None, None
+    try:
+        return float(lat_text), float(lon_text)
+    except ValueError:
+        return None, None
 
 
 # ---------------------------------------------------------------------------
@@ -407,24 +502,37 @@ def _load_inputs(
         )
         """
     )
-    duckdb_connection.executemany(
-        """
-        INSERT INTO pp_seeds
-        VALUES (?, ?, ?, ?, ?, ?, ST_MakePoint(?, ?)::GEOMETRY)
-        """,
-        [
+    seed_rows: list[tuple[str, str, float | None, float | None, str, str]] = []
+    for row in seeds:
+        lat, lon = _parse_seed_coordinates(row)
+        if lat is None or lon is None:
+            logger.warning(
+                f"Seed {row['insee_code']} has no usable coordinates: "
+                "no cell will be built for it (it keeps its attributes)"
+            )
+        seed_rows.append(
             (
                 row["insee_code"],
                 row["label"],
-                float(row["lat"]),
-                float(row["lon"]),
+                lat,
+                lon,
                 row["confiance"],
                 row["remarque"],
-                float(row["lon"]),
-                float(row["lat"]),
             )
-            for row in seeds
-        ],
+        )
+    duckdb_connection.executemany(
+        """
+        INSERT INTO pp_seeds
+        VALUES (?, ?, ?, ?, ?, ?, NULL)
+        """,
+        seed_rows,
+    )
+    duckdb_connection.execute(
+        """
+        UPDATE pp_seeds
+        SET g = ST_MakePoint(lon, lat)::GEOMETRY
+        WHERE lat IS NOT NULL AND lon IS NOT NULL
+        """
     )
 
     duckdb_connection.execute(
@@ -657,11 +765,12 @@ def _write_emprise_outputs(
     output_dir: Path,
     exclusions_rows: list[tuple[str, str, int]],
 ) -> None:
-    """Write ``emprise_protectorat.geojson`` and ``emprise_exclusions.csv``."""
+    """Write the emprise GeoJSON (``spec.emprise_filename``) and
+    ``emprise_exclusions.csv``."""
     geojson = _fetch_one(duckdb_connection, "SELECT ST_AsGeoJSON(g) FROM pp_emprise")[0]
     feature_collection = {
         "type": "FeatureCollection",
-        "name": EMPRAISE_COLLECTION_NAME,
+        "name": spec.emprise_collection_name,
         "features": [
             {
                 "type": "Feature",
@@ -673,7 +782,7 @@ def _write_emprise_outputs(
             }
         ],
     }
-    emprise_path = output_dir / "emprise_protectorat.geojson"
+    emprise_path = output_dir / spec.emprise_filename
     with open(emprise_path, "w", encoding="utf-8") as emprise_file:
         json.dump(feature_collection, emprise_file, ensure_ascii=False)
     logger.info(f"Emprise written to {emprise_path}")
@@ -693,16 +802,120 @@ def _write_emprise_outputs(
 # ---------------------------------------------------------------------------
 
 
+def _build_ring_pairs(
+    spec: ProtectoratePartitionSpec,
+    duckdb_connection: duckdb.DuckDBPyConnection,
+) -> list[tuple[str, str, float]]:
+    """Detect the « commune mixte entourée » ring pairs and build
+    ``pp_ring_pairs`` (``mixte_code``, ``full_code``, ``dist_m``,
+    ``core_radius_m``) in the computation CRS.
+
+    Each mixed-commune seed (``statut_1942 == mixte_statut``) whose
+    nearest non-mixed seed lies within ``threshold_m`` is paired with
+    it; a full-exercise seed is paired with at most one mixed commune
+    (the closest). The pairs are user-validated knowledge expressed as
+    a distance rule — for the 1943-1962 Algeria seeds the rule
+    reproduces the validated list exactly (every pair below 1.4 km, the
+    nearest non-pair at 4.9 km). Returns the pairs sorted by mixed-commune
+    code. The table is always created (empty when the mechanism is
+    disabled or no pair is found) — the gates read it unconditionally.
+    """
+    con = duckdb_connection
+    con.execute(
+        """
+        CREATE OR REPLACE TEMPORARY TABLE pp_ring_pairs (
+            mixte_code VARCHAR,
+            full_code VARCHAR,
+            dist_m DOUBLE,
+            core_radius_m DOUBLE
+        )
+        """
+    )
+    config = spec.ring_pairs
+    if config is None:
+        return []
+
+    rows = con.execute(
+        f"""
+        WITH mixtes AS (
+            SELECT s.insee_code, s.g_m
+            FROM pp_seeds_m s
+            JOIN pp_statuts st ON st.insee_code = s.insee_code
+            WHERE st.statut_1942 = {_sql_literal(config.mixte_statut)}
+              AND s.g_m IS NOT NULL
+        ),
+        autres AS (
+            SELECT insee_code, g_m
+            FROM pp_seeds_m
+            WHERE g_m IS NOT NULL
+              AND insee_code NOT IN (SELECT insee_code FROM mixtes)
+        ),
+        candidats AS (
+            SELECT m.insee_code AS mixte_code,
+                   o.insee_code AS full_code,
+                   ST_Distance(m.g_m, o.g_m) AS dist_m,
+                   row_number() OVER (
+                       PARTITION BY m.insee_code
+                       ORDER BY ST_Distance(m.g_m, o.g_m), o.insee_code
+                   ) AS rn_mixte
+            FROM mixtes m
+            JOIN autres o
+              ON ST_Distance(m.g_m, o.g_m) <= {config.threshold_m}
+        )
+        SELECT mixte_code, full_code, dist_m
+        FROM candidats
+        WHERE rn_mixte = 1
+        QUALIFY row_number() OVER (
+            PARTITION BY full_code ORDER BY dist_m, mixte_code
+        ) = 1
+        ORDER BY mixte_code
+        """
+    ).fetchall()
+
+    pairs = [(mixte_code, full_code, dist_m) for mixte_code, full_code, dist_m in rows]
+    if pairs:
+        duckdb_connection.executemany(
+            "INSERT INTO pp_ring_pairs VALUES (?, ?, ?, ?)",
+            [
+                (mixte_code, full_code, dist_m, config.core_radius_m)
+                for mixte_code, full_code, dist_m in pairs
+            ],
+        )
+    n_mixtes = _fetch_one(
+        con,
+        f"""
+        SELECT count(*)
+        FROM pp_seeds s
+        JOIN pp_statuts st ON st.insee_code = s.insee_code
+        WHERE st.statut_1942 = {_sql_literal(config.mixte_statut)}
+        """,
+    )[0]
+    logger.info(
+        f"Ring pairs: {len(pairs)} « commune mixte entourée » pair(s) "
+        f"(threshold {config.threshold_m:g} m, town core radius "
+        f"{config.core_radius_m:g} m); {n_mixtes - len(pairs)} other "
+        f"mixed-commune seed(s) keep a normal cell"
+    )
+    return pairs
+
+
 def _partition(
     spec: ProtectoratePartitionSpec,
     duckdb_connection: duckdb.DuckDBPyConnection,
-) -> None:
+) -> tuple[list[tuple[str, str, float]], int]:
     """Voronoi partition of the emprise over the seeds.
 
     Builds ``pp_cells`` (EPSG:4326) and ``pp_cells_m`` (the metric CRS of
-    the spec): one cell per seed, the cell clipped to the emprise. The
-    whole pipeline stays in SQL (no intermediate geometry round-trip
-    through Python).
+    the spec): one cell per seed, the cell clipped to the emprise. When
+    ring pairs are configured (``spec.ring_pairs``), the mixed-commune
+    seed of each pair leaves the Voronoi diagram: the full-exercise
+    commune keeps the town core (the intersection of its cell with the
+    core disk) and the mixed commune receives the ring (its partner's
+    cell minus the disk) — the partition stays exact by construction.
+    The whole pipeline stays in SQL (no intermediate geometry round-trip
+    through Python). Returns the ring pairs and the number of cells
+    repaired with ``ST_MakeValid`` after the EPSG:4326 reprojection (a
+    round-trip artifact, reported not gated).
     """
     con = duckdb_connection
 
@@ -722,14 +935,22 @@ def _partition(
         """
     )
 
+    ring_pairs = _build_ring_pairs(spec, con)
+
     con.execute(
         """
-        CREATE OR REPLACE TEMPORARY TABLE pp_cells_m AS
-        WITH dumped AS (
+        CREATE OR REPLACE TEMPORARY TABLE pp_cells_voronoi_m AS
+        WITH diagram AS (
+            SELECT insee_code, g_m
+            FROM pp_seeds_m
+            WHERE g_m IS NOT NULL
+              AND insee_code NOT IN (SELECT mixte_code FROM pp_ring_pairs)
+        ),
+        dumped AS (
             SELECT unnest(ST_Dump(d)).geom AS cell
             FROM (
                 SELECT ST_VoronoiDiagram(ST_Collect(list(g_m::GEOMETRY))) AS d
-                FROM pp_seeds_m
+                FROM diagram
             )
         ),
         numbered AS (
@@ -742,7 +963,7 @@ def _partition(
                        ORDER BY ST_Distance(n.cell, s.g_m), s.insee_code
                    ) AS rn
             FROM numbered n
-            CROSS JOIN pp_seeds_m s
+            CROSS JOIN diagram s
         )
         SELECT m.insee_code,
                ST_Intersection(n.cell, e.g_m) AS geom_m
@@ -753,20 +974,88 @@ def _partition(
         """
     )
 
+    if ring_pairs:
+        # Ring pairs: the full-exercise commune keeps the town core
+        # (cell ∩ disk), the mixed commune receives the ring (cell −
+        # disk, up to the natural Voronoi boundary). The core/ring split
+        # of a cell is exact: the two pieces are disjoint and their union
+        # is the cell — the partition stays exact.
+        con.execute(
+            """
+            CREATE OR REPLACE TEMPORARY TABLE pp_cells_m AS
+            SELECT c.insee_code,
+                   CASE
+                       WHEN rp.full_code IS NOT NULL
+                       THEN ST_Intersection(
+                                c.geom_m, ST_Buffer(f.g_m, rp.core_radius_m)
+                            )
+                       ELSE c.geom_m
+                   END AS geom_m
+            FROM pp_cells_voronoi_m c
+            LEFT JOIN pp_ring_pairs rp ON rp.full_code = c.insee_code
+            LEFT JOIN pp_seeds_m f ON f.insee_code = rp.full_code
+            UNION ALL
+            SELECT rp.mixte_code,
+                   ST_Difference(
+                       c.geom_m, ST_Buffer(f.g_m, rp.core_radius_m)
+                   ) AS geom_m
+            FROM pp_ring_pairs rp
+            JOIN pp_cells_voronoi_m c ON c.insee_code = rp.full_code
+            JOIN pp_seeds_m f ON f.insee_code = rp.full_code
+            """
+        )
+    else:
+        con.execute(
+            """
+            CREATE OR REPLACE TEMPORARY TABLE pp_cells_m AS
+            SELECT insee_code, geom_m
+            FROM pp_cells_voronoi_m
+            """
+        )
+
+    # The EPSG:4326 image of a cell can be invalid even when the metric
+    # cell is valid: the reprojection rounding can make a Voronoi edge
+    # cross the boundary of a ring-pair town-core disk (an edge grazing
+    # the disk at ~core_radius_m from the seed). Such a cell is repaired
+    # with ST_MakeValid (the exact geometry stays the metric one — the
+    # exchange CRS is an approximation by construction). Cells that are
+    # valid keep their geometry untouched (Morocco/Tunisia: no repair).
     con.execute(
         f"""
         CREATE OR REPLACE TEMPORARY TABLE pp_cells AS
         SELECT insee_code,
-               ST_Transform(geom_m, '{spec.metric_crs}', '{EXCHANGE_CRS}') AS geom,
-               geom_m
-        FROM pp_cells_m
+               CASE
+                   WHEN ST_IsValid(geom_4326) THEN geom_4326
+                   ELSE ST_MakeValid(geom_4326)
+               END AS geom,
+               geom_m,
+               NOT ST_IsValid(geom_4326) AS repaired_4326
+        FROM (
+            SELECT insee_code,
+                   geom_m,
+                   ST_Transform(
+                       geom_m, '{spec.metric_crs}', '{EXCHANGE_CRS}'
+                   ) AS geom_4326
+            FROM pp_cells_m
+        )
         """
     )
+
+    n_repaired = _fetch_one(
+        con, "SELECT count(*) FROM pp_cells WHERE repaired_4326"
+    )[0]
+    if n_repaired:
+        logger.warning(
+            f"{n_repaired} cell(s) repaired with ST_MakeValid after the "
+            f"EPSG:4326 reprojection (round-trip artifact — the exact "
+            f"geometry is the {spec.metric_crs} one)"
+        )
 
     count = _fetch_one(con, "SELECT count(*) FROM pp_cells")[0]
     logger.info(
         f"Voronoi partition built: {count} cells (metric CRS {spec.metric_crs})"
     )
+    return ring_pairs, n_repaired
 
 
 # ---------------------------------------------------------------------------
@@ -778,21 +1067,27 @@ def _run_gates(duckdb_connection: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     """Measure the blocking gates of the method and log each one.
 
     Gates: one entity per seed; valid geometries (both CRS); no empty cell;
-    every seed covered by its own cell; union of the cells = emprise in the
-    computation CRS of the spec (where the partition is exact by
-    construction), within ``GATE_AREA_TOLERANCE_KM2``; pairwise disjoint
-    (within ``GATE_OVERLAP_TOLERANCE_M2``). The EPSG:4326 union difference
-    is also measured and logged — it is a projection round-trip artifact
+    every seed covered by its own cell — except the mixed-commune seeds
+    of a ring pair, whose seat lies inside the partner's town core by
+    construction (the coverage is then checked against the partner's
+    cell), and the seeds outside the emprise, whose cell is clipped to
+    the emprise and cannot contain them (reported in §3 of the rapport);
+    union of the cells = emprise in the computation CRS of the
+    spec (where the partition is exact by construction), within
+    ``GATE_AREA_TOLERANCE_KM2``; pairwise disjoint (within
+    ``GATE_OVERLAP_TOLERANCE_M2``). The EPSG:4326 union difference is
+    also measured and logged — it is a projection round-trip artifact
     (clipped vertices reproject onto a piecewise-linear image of the
-    emprise boundary), reported in the report but not gated. A gate failure
-    is logged as an error and recorded in the returned dict — it never
-    fails the step.
+    emprise boundary), reported in the report but not gated. A gate
+    failure is logged as an error and recorded in the returned dict — it
+    never fails the step.
     """
     con = duckdb_connection
     gates: dict[str, Any] = {}
 
     gates["n_cells"] = _fetch_one(con, "SELECT count(*) FROM pp_cells")[0]
     gates["n_seeds"] = _fetch_one(con, "SELECT count(*) FROM pp_seeds")[0]
+    gates["ring_pairs"] = _fetch_one(con, "SELECT count(*) FROM pp_ring_pairs")[0]
 
     invalid = _fetch_one(
         con,
@@ -805,32 +1100,73 @@ def _run_gates(duckdb_connection: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     )
     gates["invalid_4326"], gates["invalid_metric"], gates["empty_cells"] = invalid
 
+    # A seed is covered when its own cell contains it — or, for the mixed
+    # commune of a ring pair, when the partner's core cell contains it
+    # (the two seeds share the same point: the mixed-commune seat is
+    # inside the town core by construction, the ring excludes it). Seeds
+    # outside the emprise are excluded from the gate: their cell is
+    # clipped to the emprise and cannot contain a seed outside it (a
+    # boundary-resolution artifact — the seeds are reported in §3 of the
+    # rapport, not gated).
     gates["seeds_non_couverts"] = _fetch_one(
         con,
         """
         SELECT count(*)
         FROM pp_seeds_m s
+        JOIN pp_seeds s_exchange
+          ON s_exchange.insee_code = s.insee_code
+        JOIN pp_emprise e
+          ON ST_Covers(e.g, s_exchange.g)
         WHERE NOT EXISTS (
             SELECT 1 FROM pp_cells_m c
             WHERE c.insee_code = s.insee_code AND ST_Covers(c.geom_m, s.g_m)
         )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM pp_ring_pairs rp
+            JOIN pp_cells_m pc ON pc.insee_code = rp.full_code
+            WHERE rp.mixte_code = s.insee_code
+              AND ST_Covers(pc.geom_m, s.g_m)
+        )
+        """,
+    )[0]
+    gates["ring_seeds_dans_core"] = _fetch_one(
+        con,
+        """
+        SELECT count(*)
+        FROM pp_ring_pairs rp
+        JOIN pp_seeds_m s ON s.insee_code = rp.mixte_code
+        JOIN pp_cells_m c ON c.insee_code = rp.full_code
+        WHERE ST_Covers(c.geom_m, s.g_m)
         """,
     )[0]
 
     # Union = emprise: symmetric difference measured both ways, in both CRS.
-    gates["diff_union_km2_4326"] = _fetch_one(
-        con,
-        """
-        SELECT round((
-                   ST_Area_Spheroid(ST_Difference(
-                       (SELECT ST_Union_Agg(geom) FROM pp_cells),
-                       (SELECT g FROM pp_emprise)))
-                 + ST_Area_Spheroid(ST_Difference(
-                       (SELECT g FROM pp_emprise),
-                       (SELECT ST_Union_Agg(geom) FROM pp_cells)))
-               ) / 1e6, 9)
-        """,
-    )[0]
+    # The EPSG:4326 measurement is a reported diagnostic (the gated one is
+    # the metric CRS difference below): the union of 400+ reprojected cells
+    # can hit a GEOS topology exception on a degenerate configuration — the
+    # step never fails on it, the diagnostic is then reported as unmeasured.
+    try:
+        gates["diff_union_km2_4326"] = _fetch_one(
+            con,
+            """
+            SELECT round((
+                       ST_Area_Spheroid(ST_Difference(
+                           (SELECT ST_Union_Agg(geom) FROM pp_cells),
+                           (SELECT g FROM pp_emprise)))
+                     + ST_Area_Spheroid(ST_Difference(
+                           (SELECT g FROM pp_emprise),
+                           (SELECT ST_Union_Agg(geom) FROM pp_cells)))
+                   ) / 1e6, 9)
+            """,
+        )[0]
+    except duckdb.Error as e:
+        logger.warning(
+            f"EPSG:4326 union diagnostic failed (topology exception): {e} — "
+            "reported as unmeasured (the metric CRS gate below is the "
+            "gated one)"
+        )
+        gates["diff_union_km2_4326"] = None
     gates["diff_union_m2_metric"] = _fetch_one(
         con,
         """
@@ -1075,6 +1411,36 @@ def _fetch_region_summary(
 # ---------------------------------------------------------------------------
 
 
+def _fetch_container_geojson(
+    spec: ProtectoratePartitionSpec,
+    duckdb_connection: duckdb.DuckDBPyConnection,
+    container: ContainerEntity,
+) -> str | None:
+    """GeoJSON of a container entity geometry (the emprise for the COM
+    containers, the union of the member cells — in the computation CRS,
+    then reprojected — for the ``union_cells`` containers), or ``None``
+    when the source is empty (a ``union_cells`` container without any
+    cell — the writer skips the feature with a warning)."""
+    if container.geometry_kind == "emprise":
+        return _fetch_one(
+            duckdb_connection, "SELECT ST_AsGeoJSON(g) FROM pp_emprise"
+        )[0]
+    return _fetch_one(
+        duckdb_connection,
+        f"""
+        SELECT ST_AsGeoJSON(
+                   ST_Transform(
+                       (SELECT ST_Union_Agg(c.geom_m)
+                        FROM pp_cells_m c
+                        JOIN pp_statuts st ON st.insee_code = c.insee_code
+                        WHERE st.parent_code = {_sql_literal(container.insee_code)}),
+                       '{spec.metric_crs}', '{EXCHANGE_CRS}'
+                   )
+               )
+        """,
+    )[0]
+
+
 def _write_partition_geojson(
     spec: ProtectoratePartitionSpec,
     duckdb_connection: duckdb.DuckDBPyConnection,
@@ -1121,30 +1487,38 @@ def _write_partition_geojson(
             }
         )
 
-    emprise_geojson = _fetch_one(con, "SELECT ST_AsGeoJSON(g) FROM pp_emprise")[0]
-    features.append(
-        {
-            "type": "Feature",
-            "properties": {
-                "insee_code": spec.com_insee_code,
-                "label": spec.com_label,
-                "start_date": spec.start_date.isoformat(),
-                "end_date": spec.end_date.isoformat(),
-                "region_code": None,
-                "region_nom": None,
-                "statut_1942": None,
-                "niveau": None,
-                "parent_code": None,
-                "parent_nom": None,
-                "geometry_source": spec.geometry_source,
-                "confiance_graine": None,
-                "confiance_statut": None,
-                "needs_review": True,
-                "notes": spec.com_notes,
-            },
-            "geometry": json.loads(emprise_geojson),
-        }
-    )
+    for container in spec.containers:
+        container_geojson = _fetch_container_geojson(spec, con, container)
+        if container_geojson is None:
+            logger.warning(
+                f"Container {container.insee_code}: no geometry "
+                f"({container.geometry_kind} source is empty) — the feature "
+                "is skipped"
+            )
+            continue
+        features.append(
+            {
+                "type": "Feature",
+                "properties": {
+                    "insee_code": container.insee_code,
+                    "label": container.label,
+                    "start_date": spec.start_date.isoformat(),
+                    "end_date": spec.end_date.isoformat(),
+                    "region_code": container.region_code,
+                    "region_nom": container.region_nom,
+                    "statut_1942": None,
+                    "niveau": None,
+                    "parent_code": None,
+                    "parent_nom": None,
+                    "geometry_source": spec.geometry_source,
+                    "confiance_graine": None,
+                    "confiance_statut": None,
+                    "needs_review": True,
+                    "notes": container.notes,
+                },
+                "geometry": json.loads(container_geojson),
+            }
+        )
 
     output_path = output_dir / f"{spec.output_basename}.geojson"
     with open(output_path, "w", encoding="utf-8") as geojson_file:
@@ -1164,7 +1538,8 @@ def _write_partition_parquet(
     needs_review_codes: set[str],
 ) -> None:
     """Write ``<output_basename>.parquet`` (GeoParquet): the seed entities
-    + the COM (emprise), with the historical attributes and provenance."""
+    + the container entities (the COM = emprise, the départements), with
+    the historical attributes and provenance."""
     con = duckdb_connection
     output_path = output_dir / f"{spec.output_basename}.parquet"
     needs_review_expr = (
@@ -1172,6 +1547,36 @@ def _write_partition_parquet(
         if needs_review_codes
         else "FALSE"
     )
+    container_selects: list[str] = []
+    for container in spec.containers:
+        if container.geometry_kind == "emprise":
+            geometry_expr = "(SELECT g FROM pp_emprise)"
+        else:
+            geometry_expr = (
+                "(SELECT ST_Transform("
+                "(SELECT ST_Union_Agg(c.geom_m) "
+                "FROM pp_cells_m c "
+                "JOIN pp_statuts st ON st.insee_code = c.insee_code "
+                f"WHERE st.parent_code = {_sql_literal(container.insee_code)}), "
+                f"'{spec.metric_crs}', '{EXCHANGE_CRS}'))"
+            )
+        container_selects.append(
+            f"""
+            SELECT
+                {_sql_literal(container.insee_code)},
+                {_sql_literal(container.label)},
+                DATE '{spec.start_date.isoformat()}',
+                DATE '{spec.end_date.isoformat()}',
+                {_sql_literal(container.region_code)},
+                {_sql_literal(container.region_nom)},
+                NULL, NULL, NULL, NULL,
+                NULL, NULL, TRUE,
+                {_sql_literal(container.notes)},
+                {_sql_literal(spec.geometry_source)},
+                {geometry_expr}
+            """
+        )
+    containers_sql = "\n            UNION ALL\n".join(container_selects)
     con.execute(
         f"""
         COPY (
@@ -1196,16 +1601,7 @@ def _write_partition_parquet(
             LEFT JOIN pp_seeds s ON s.insee_code = c.insee_code
             LEFT JOIN pp_statuts st ON st.insee_code = c.insee_code
             UNION ALL
-            SELECT
-                '{spec.com_insee_code}',
-                '{spec.com_label}',
-                DATE '{spec.start_date.isoformat()}',
-                DATE '{spec.end_date.isoformat()}',
-                NULL, NULL, NULL, NULL, NULL, NULL,
-                NULL, NULL, TRUE,
-                '{spec.com_notes}',
-                '{spec.geometry_source}',
-                (SELECT g FROM pp_emprise)
+            {containers_sql}
         )
         TO '{output_path.resolve()!s}' (FORMAT PARQUET)
         """
@@ -1251,7 +1647,9 @@ def _write_apercu(
         """
     ).fetchall()
     emprise_geojson = _fetch_one(con, "SELECT ST_AsGeoJSON(g) FROM pp_emprise")[0]
-    seed_rows = con.execute("SELECT lon, lat FROM pp_seeds").fetchall()
+    seed_rows = con.execute(
+        "SELECT lon, lat FROM pp_seeds WHERE lon IS NOT NULL AND lat IS NOT NULL"
+    ).fetchall()
 
     def _iter_polygons(geojson: dict[str, Any]):
         geometry_type = geojson["type"]
@@ -1338,6 +1736,8 @@ def _write_rapport(
     quality_rows: list[dict[str, Any]],
     region_summary: list[tuple[Any, ...]],
     n_features: int,
+    ring_pairs: list[tuple[str, str, float]],
+    n_repaired_4326: int,
     codes_hors_cog: list[str],
     cog_cross_check: bool,
 ) -> None:
@@ -1468,17 +1868,37 @@ def _write_rapport(
         f"diff : {gates.get('diff_union_m2_metric')} m² | "
         f"{_mark(checks.get('union_egale_emprise', False))} |"
     )
+    diff_4326 = gates.get("diff_union_km2_4326")
+    diff_4326_text = (
+        f"{diff_4326} km²" if diff_4326 is not None else "non mesuré"
+    )
     lines.append(
         "| Aller-retour de projection en EPSG:4326 (information, non bloquant) | "
-        f"diff : {gates.get('diff_union_km2_4326')} km² — artefact de discrétisation : "
+        f"diff : {diff_4326_text} — artefact de discrétisation : "
         f"les sommets recadrés en {spec.metric_crs[5:]} se reprojetent sur une image polylinéaire de la bordure de "
         "l'emprise, d'où des lambeaux microscopiques le long de la frontière | — |"
     )
+    if n_repaired_4326:
+        lines.append(
+            f"| Géométries EPSG:4326 réparées (ST_MakeValid) | "
+            f"{n_repaired_4326} cellule(s) réparée(s) après reprojection "
+            f"(artefact d'arrondi ; la géométrie exacte est la "
+            f"{spec.metric_crs[5:]}) | — |"
+        )
     lines.append(
         f"| Cellules disjonctes (< {GATE_OVERLAP_TOLERANCE_M2} m²/paire) | paires en chevauchement : "
         f"{gates.get('paires_chevauchantes')}, chevauchement max : "
         f"{gates.get('chevauchement_max_m2')} m² | {_mark(checks.get('cells_disjonctes', False))} |"
     )
+    ring_config = spec.ring_pairs
+    if ring_config is not None and gates.get("ring_pairs"):
+        lines.append(
+            f"| Communes mixtes entourées (anneaux, information) | "
+            f"{gates['ring_pairs']} paires (seuil d'appariement "
+            f"{ring_config.threshold_m / 1000:g} km, cœur urbain "
+            f"{ring_config.core_radius_m / 1000:g} km) ; graines mixtes dans "
+            f"le cœur du partenaire : {gates.get('ring_seeds_dans_core')} | — |"
+        )
     lines.append("")
     failed = [name for name, passed in checks.items() if not passed]
     if failed:
@@ -1527,6 +1947,34 @@ def _write_rapport(
             f"- `{row['insee_code']}` {row['label']} — {row['motifs_a_valider']}"
         )
     lines.append("")
+    ring_config = spec.ring_pairs
+    if ring_pairs and ring_config is not None:
+        labels = {row["insee_code"]: row["label"] for row in quality_rows}
+        lines.append(
+            f"**Périphéries — communes mixtes entourées** : {len(ring_pairs)} "
+            "paires (règle de distance validée par l'utilisateur : seuil "
+            f"{ring_config.threshold_m / 1000:g} km). La commune de plein "
+            f"exercice conserve le cœur urbain (disque de rayon "
+            f"{ring_config.core_radius_m / 1000:g} km) ; la commune mixte "
+            "reçoit l'anneau — la cellule voronoï du partenaire moins le "
+            "disque, jusqu'à la frontière voronoïenne naturelle. La graine "
+            "de la commune mixte (centres annotés au même point) est par "
+            "construction dans le disque du partenaire : la porte « graines "
+            "couvertes » la vérifie sur la cellule du partenaire."
+        )
+        lines.append("")
+        lines.append(
+            "| Commune mixte (anneau) | Commune de plein exercice (disque) "
+            "| Distance (m) |"
+        )
+        lines.append("|---|---|---|")
+        for mixte_code, full_code, dist_m in ring_pairs:
+            lines.append(
+                f"| {mixte_code} — {labels.get(mixte_code, '?')} "
+                f"| {full_code} — {labels.get(full_code, '?')} "
+                f"| {dist_m:.0f} |"
+            )
+        lines.append("")
     if spec.discordance_codes:
         lines.append(
             "Discordance maintenue : "
@@ -1540,16 +1988,33 @@ def _write_rapport(
     lines.append("")
     lines.append("## 7. Fichiers produits")
     lines.append("")
+    emprise_container = next(
+        (c for c in spec.containers if c.geometry_kind == "emprise"), None
+    )
+    if emprise_container is not None:
+        container_desc = f"COM {emprise_container.insee_code} = emprise"
+    else:
+        container_codes = "/".join(c.insee_code for c in spec.containers)
+        container_desc = (
+            f"{len(spec.containers)} entités conteneur {container_codes} "
+            "(union de leurs cellules)"
+        )
     lines.append(
         f"- `{spec.output_basename}.geojson` / `.parquet` — {n_features} entités "
-        f"({n_seeds} communes + COM {spec.com_insee_code} = emprise), EPSG:4326, "
+        f"({n_seeds} communes + {container_desc}), EPSG:4326, "
         f"`geometry_source = {spec.geometry_source}` ; le Parquet est enregistré "
         f"dans le registre sous `{spec.output_registry_key}`"
     )
-    lines.append(
-        f"- `emprise_protectorat.geojson` — emprise du protectorat "
-        f"(géométrie de la COM {spec.com_insee_code})"
-    )
+    if emprise_container is not None:
+        lines.append(
+            f"- `{spec.emprise_filename}` — emprise du protectorat "
+            f"(géométrie de la COM {emprise_container.insee_code})"
+        )
+    else:
+        lines.append(
+            f"- `{spec.emprise_filename}` — emprise : {spec.emprise_base_label} "
+            f"(geoBoundaries {spec.geoboundaries_levels[0]} tel quel)"
+        )
     lines.append(
         "- `emprise_exclusions.csv` — motif, confiance et aire de chaque retranchement"
     )
@@ -1564,11 +2029,16 @@ def _write_rapport(
     lines.append("")
     lines.append("## 8. Reproduction")
     lines.append("")
+    spatial_functions = (
+        "`ST_VoronoiDiagram`, `ST_Dump`, `ST_Intersection`, `ST_Transform`, "
+        "`ST_Area_Spheroid`"
+    )
+    if ring_pairs:
+        spatial_functions += ", `ST_Buffer`, `ST_Difference`, `ST_Union_Agg`"
     lines.append(
         f"Étape {spec.step_number} du pipeline (`geo_data_collector`, répertoire "
         f"`{output_dir.name}/`) — aucune dépendance nouvelle : DuckDB 2.0 + "
-        "extension spatial uniquement (`ST_VoronoiDiagram`, `ST_Dump`, "
-        "`ST_Intersection`, `ST_Transform`, `ST_Area_Spheroid`). Entrées : "
+        f"extension spatial uniquement ({spatial_functions}). Entrées : "
         f"`{spec.curated_dir_relp}/{spec.seeds_filename}`, "
         f"`{spec.curated_dir_relp}/{spec.statuts_filename}` (config curated), "
         f"les tables geoBoundaries {spec.geoboundaries_levels_label} (Parquet) "
@@ -1683,7 +2153,7 @@ def run_protectorate_partition(
     )
     _write_emprise_outputs(spec, duckdb_connection, output_dir, emprise["exclusions"])
 
-    _partition(spec, duckdb_connection)
+    ring_pairs, n_repaired_4326 = _partition(spec, duckdb_connection)
     gates = _run_gates(duckdb_connection)
 
     quality_rows = _fetch_quality_rows(spec, duckdb_connection, set(codes_hors_cog))
@@ -1719,6 +2189,8 @@ def run_protectorate_partition(
         quality_rows,
         region_summary,
         n_features,
+        ring_pairs,
+        n_repaired_4326,
         codes_hors_cog,
         cog_codes is not None,
     )
@@ -1732,5 +2204,5 @@ def run_protectorate_partition(
     else:
         logger.info(
             f"{step} done: {n_features} entities ({len(seeds)} communes + "
-            f"COM {spec.com_insee_code}), all blocking gates passed"
+            f"{len(spec.containers)} container(s)), all blocking gates passed"
         )

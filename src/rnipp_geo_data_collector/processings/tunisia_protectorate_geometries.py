@@ -70,6 +70,7 @@ import duckdb
 
 from ..metadata import InfoCurrentStoredData
 from .protectorate_partition import (
+    ContainerEntity,
     ProtectoratePartitionSpec,
     run_protectorate_partition,
 )
@@ -305,9 +306,13 @@ TUNISIA_PARTITION_SPEC = ProtectoratePartitionSpec(
     metric_crs=METRIC_CRS,
     start_date=PROTECTORATE_START_DATE,
     end_date=PROTECTORATE_END_DATE,
-    com_insee_code=COM_TUNISIE_INSEE_CODE,
-    com_label=COM_TUNISIE_LABEL,
-    com_notes=COM_TUNISIE_NOTES,
+    containers=(
+        ContainerEntity(
+            insee_code=COM_TUNISIE_INSEE_CODE,
+            label=COM_TUNISIE_LABEL,
+            notes=COM_TUNISIE_NOTES,
+        ),
+    ),
     geometry_source=GEOMETRY_SOURCE,
     output_registry_key=OUTPUT_REGISTRY_KEY,
     output_basename="tunisie_cog_1943_1956",

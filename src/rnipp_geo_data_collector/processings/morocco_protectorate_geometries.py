@@ -67,6 +67,7 @@ import duckdb
 from ..metadata import InfoCurrentStoredData
 from .protectorate_partition import (
     BoxExclusion,
+    ContainerEntity,
     ProtectoratePartitionSpec,
     run_protectorate_partition,
 )
@@ -296,9 +297,13 @@ MOROCCO_PARTITION_SPEC = ProtectoratePartitionSpec(
     metric_crs=METRIC_CRS,
     start_date=PROTECTORATE_START_DATE,
     end_date=PROTECTORATE_END_DATE,
-    com_insee_code=COM_MAROC_INSEE_CODE,
-    com_label=COM_MAROC_LABEL,
-    com_notes=COM_MAROC_NOTES,
+    containers=(
+        ContainerEntity(
+            insee_code=COM_MAROC_INSEE_CODE,
+            label=COM_MAROC_LABEL,
+            notes=COM_MAROC_NOTES,
+        ),
+    ),
     geometry_source=GEOMETRY_SOURCE,
     output_registry_key=OUTPUT_REGISTRY_KEY,
     output_basename="maroc_cog_1943_1956",
