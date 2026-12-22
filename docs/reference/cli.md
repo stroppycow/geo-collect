@@ -9,7 +9,7 @@ The entry point is `geo_data_collector` (declared in `pyproject.toml` →
 The CLI is a Typer group with three commands:
 
 ```text
-geo_data_collector collect [OPTIONS]   # run the acquisition pipeline (steps 01–11)
+geo_data_collector collect [OPTIONS]   # run the acquisition pipeline (steps 01–14)
 geo_data_collector cache [OPTIONS]     # export the raw data of the last computation (local folder or S3)
 geo_data_collector restore [OPTIONS]   # restore a raw-data cache into a local directory
 ```

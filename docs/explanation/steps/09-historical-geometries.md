@@ -50,11 +50,29 @@ already collects. The deduction uses only:
 
 | Case | Deduction | `geometry_source` |
 |---|---|---|
-| A historical **commune** whose INSEE code is in the "communes associées ou déléguées" layer | The layer contour — the former commune's own contour, more precise than any deduction; it wins over the graph | `adminexpress_associee_ou_deleguee` |
+| A historical **commune** whose INSEE code is in the "communes associées ou déléguées" layer, **and whose rattachement commune already existed when the row ended** (INSEE code-reuse guard, below) | The layer contour — the former commune's own contour, more precise than any deduction; it wins over the graph | `adminexpress_associee_ou_deleguee` |
 | A historical row reaching a **single** contour-carrying row through the graph, **with the same INSEE code** | That contour — re-enrolment or renaming of the same entity: the territory is unchanged, so the deduction is **exact** | `deduced_same_code` |
 | A historical row reaching a **single** contour-carrying row through the graph, **with another INSEE code** | That contour (a merger into a new entity: the new contour only approximates the old territory) | `deduced` |
 | A historical row reaching **several** contour-carrying rows (a split event, chains of different depths) | The union (`ST_Union_Agg`) of their contours | `deduced_union` |
 | Any other historical row | No deduction — the row keeps a NULL geometry (never a failure) | `none` |
+
+**The INSEE code-reuse guard of the layer deduction.** INSEE reuses codes
+after a gap: the layer row of code 91222 is the delegated commune
+*Estouches* (created in 1968, rattachée to *Méréville*), not the former
+commune *Aïn-Boucif* (1947–1962) that held the same code — and Méréville
+itself only appears in the chain in 1968. The layer deduction is therefore
+joined against a first-appearance table (`insee_code_first_start`: the
+earliest `start_date` of each INSEE code across the six tables) and
+**rejected** when the rattachement commune
+(`code_insee_de_la_commune_de_rattach`) first appears in the chain
+strictly after the historical row's `end_date` — a delegated or associated
+commune can only be rattachée to a parent commune that already existed when
+the historical row ended. The rejected row keeps its NULL geometry (ready
+for the step-14 external-approximation backfill); a rattachement code
+absent from the chain keeps the deduction — only a *proven* anachronism
+rejects it. On the current data the guard rejects exactly one of the 2 840
+layer deductions (91222 Aïn-Boucif, which had received the Estouches
+contour) with zero false positives.
 
 The reachable rows are computed by a **transitive closure** of the graph
 (directed `source_uri → target_uri` edges, recursive CTE, no depth cap):
@@ -94,7 +112,10 @@ this step, and NULL means "no contour" (NULL together with the geometry).
 It also writes `09_processing/historical_geometry_coverage.csv`: one row per
 **historical** row of the six tables with the source of its contour — the
 historical counterpart of the step-08 `geometry_coverage.csv`. A missing
-contour never fails the run.
+contour never fails the run. The `none` rows that the add-on partitions
+cover (the former Moroccan, Tunisian and Algerian entities — including the
+row the code-reuse guard rejects) are backfilled by step 14
+(`merge_external_approx_geometries`) when those steps run.
 
 ### Position in the process
 
@@ -122,6 +143,7 @@ flowchart LR
 |---|---|---|
 | Targets | Only the rows with `end_date IS NOT NULL AND geometry IS NULL` of the six step-08 outputs | `_deduce_historical_geometries` |
 | Layer first | For the communes, the "communes associées ou déléguées" contour (joined on `insee_code = code_insee`) wins over the graph deduction | `commune_layer_deductions` CTE, priority 1 |
+| Code-reuse guard | The layer deduction is rejected when the rattachement commune (`code_insee_de_la_commune_de_rattach`) first appears in the chain (earliest `start_date` across the six tables) strictly after the historical row's `end_date`; a rattachement code absent from the chain keeps the deduction — only a proven anachronism rejects | `commune_layer_deductions` CTE + `insee_code_first_start` table |
 | Same-table guard | Movement edges restricted to the rows of the same entity table (`movement_edges_same_table`): the primary deduction never crosses entity tables | `movement_edges_same_table` |
 | Graph deduction | Transitive closure of the same-table edges; single reachable contour → its contour (`deduced_same_code` when the INSEE code matches, `deduced` otherwise); several → their union (`deduced_union`) | `reachable_same_table` + `graph_deductions_same_table` CTEs, priority 2 |
 | Cross-table fallback | A row with **no successor at all** within its own entity table (the entity left the table — overseas status change) is deduced from the unrestricted graph, same result rules | `fallback_rows` + `reachable_all_edges` + `graph_deductions_all_edges` CTEs, priority 3 |
@@ -156,6 +178,12 @@ flowchart TD
 - Add another internal contour source for the historical rows: extend the
   deduction CTE in `_deduce_historical_geometries` (a new CTE with its own
   `priority` — the lowest priority wins per `uri` through the `QUALIFY`).
+- Change the INSEE code-reuse guard of the layer deduction: the
+  `commune_layer_deductions` CTE condition and the `insee_code_first_start`
+  table (the earliest `start_date` of each code across the six tables).
+  Materialise the guard as its own table (not a correlated subquery): the
+  subquery would perturb the query plan of the recursive graph traversal
+  and re-order the `ST_Union_Agg` accumulation.
 - Change the accepted reachable-row multiplicity (e.g. refuse the unions):
   the `graph_deductions_same_table` / `graph_deductions_all_edges` CTEs.
 - Change the transitive closure (depth, direction): the

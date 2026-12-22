@@ -26,10 +26,10 @@ step.
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) (Overpass API) | HTTP / JSON | Boundary completion for territories not covered by IGN (French Polynesia, New Caledonia, Wallis and Futuna, TAAF, Clipperton…) — geometries under the [ODbL](https://www.openstreetmap.org/copyright) licence |
 | [geoBoundaries](https://www.geoboundaries.org) (gbOpen) | API + GeoJSON | Current administrative boundaries of configured countries (today: Morocco ADM0 + ADM2, Tunisia ADM0, Algeria ADM0), under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) licence — the base of the step 11–13 partition deliverables |
 
-### 13-step pipeline
+### 14-step pipeline
 
 The steps run in order and each one writes to its own numbered sub-directory
-(`01_processing` … `13_processing`): all intermediaries stay inspectable and
+(`01_processing` … `14_processing`): all intermediaries stay inspectable and
 runs are comparable.
 
 | Step | Name | Role |
@@ -47,6 +47,7 @@ runs are comparable.
 | 11 | Approximate the Morocco protectorate contours | **Add-on deliverable**: approximate but exact partition of the French protectorate of Morocco (1943–1956) — Voronoi diagram of the 151 user-reviewed chef-lieu seeds clipped to the protectorate emprise (current Morocco minus the documented exclusion zones), each cell carrying its 1942 status and parent (BnSp annex of the COG), with blocking quality gates and a quality report; never fails the run |
 | 12 | Approximate the Tunisia protectorate contours | **Add-on deliverable**: approximate but exact partition of the French protectorate of Tunisia (1943–1956) — Voronoi diagram of the 114 user-reviewed chef-lieu seeds clipped to the protectorate emprise (the current Tunisia as-is, no documented exclusion), each cell carrying its 1943-1956 status and parent over 20 regions, with blocking quality gates and a quality report; runs the shared partition engine; never fails the run |
 | 13 | Approximate the Algeria departments contours | **Add-on deliverable**: approximate but exact partition of the four French departments of Algeria (1943–1962) — Voronoi diagram of the 433 user-reviewed chef-lieu seeds clipped to the emprise (the current Algeria as-is), 38 « communes mixtes entourées » ring pairs (the mixed-commune seed leaves the diagram, the partner keeps a 2 km town core), the four départements as container entities (union of their cells), with blocking quality gates and a quality report; runs the shared partition engine; never fails the run |
+| 14 | Merge the external approximate geometries into the chain | **Add-on deliverable**: backfills the NULL historical geometries of the chain tables (communes, départements, overseas collectivités) from the partition contours of steps 11–13, with a data-driven **period-aware** join that never overwrites an existing contour and never confuses a former entity with a later one reusing its INSEE code (Casablanca vs Bray-et-Lû, the Alger département vs the Essonne); writes the enriched tables to `14_processing`, repoints the three registry keys there last and atomically, and writes a backfill coverage report (`external_geometry_coverage.csv`); never fails the run |
 
 Quality checks **fail loudly**: known COG anomalies are not hard-coded but
 declared in an exceptions YAML file (`--exceptions-handler-config-file`),
@@ -152,17 +153,26 @@ output/
 │   ├── emprise_exclusions.csv           # 0 row — no documented exclusion
 │   ├── rapport.md + rapport_qualite.csv # quality gates and report
 │   └── apercu.png                       # preview (matplotlib optional)
-└── 13_processing/     # Algeria departments partition (add-on)
-    ├── algerie_cog_1943_1962.parquet    # 437 entities (433 communes + 4 départements)
-    ├── algerie_cog_1943_1962.geojson
-    ├── emprise_algerie_1943_1962.geojson
-    ├── emprise_exclusions.csv           # 0 row — no documented exclusion
-    ├── rapport.md + rapport_qualite.csv # quality gates and report
-    └── apercu.png                       # preview (matplotlib optional)
+├── 13_processing/     # Algeria departments partition (add-on)
+│   ├── algerie_cog_1943_1962.parquet    # 437 entities (433 communes + 4 départements)
+│   ├── algerie_cog_1943_1962.geojson
+│   ├── emprise_algerie_1943_1962.geojson
+│   ├── emprise_exclusions.csv           # 0 row — no documented exclusion
+│   ├── rapport.md + rapport_qualite.csv # quality gates and report
+│   └── apercu.png                       # preview (matplotlib optional)
+└── 14_processing/     # Enriched chain tables (add-on): the 09 tables with
+                       # the partition contours backfilled (external_approx_* sources)
+    ├── communes.parquet              # 720 historical rows filled from the partitions
+    ├── departements.parquet          # 4 rows filled (Alger, Oran, Constantine, Territoires du sud)
+    ├── collectivites_outremer.parquet # 2 rows filled (COM 95 Maroc, COM 96 Tunisie)
+    └── external_geometry_coverage.csv # one row per backfilled chain row
 ```
 
 The 6 GeoParquet files in `09_processing/` are the **final deliverables** of
-the COG chain. Every currently valid row (`end_date IS NULL`) carries its geometry (WGS84),
+the COG chain — except for the three tables that step 14 backfills when the
+external partitions run (communes, départements, overseas collectivités),
+whose final deliverables move to `14_processing/` (see below). Every currently
+valid row (`end_date IS NULL`) carries its geometry (WGS84),
 whether it comes from IGN or OpenStreetMap, recorded in the `geometry_source`
 column (`adminexpress`, `osm`, NULL when there is no contour — the two
 columns are NULL together); rows filled by step 08 also carry the OSM element
@@ -178,10 +188,17 @@ NULL geometry. The `historical_geometry_coverage.csv` report tracks that
 coverage: one row per historical entity with the source of its contour. The
 `geometry_coverage.csv` report of step 08 tracks the active entities the
 same way (`adminexpress`, `osm` or `none` — entities still without a
-contour). Steps 10 to 13 are **add-on deliverables** outside the COG chain
-(geoBoundaries download + the Morocco, Tunisia and Algeria partitions):
-they never fail the run, and an error there leaves the 09 deliverables
-untouched.
+contour). Steps 10 to 14 are **add-on deliverables** outside the COG chain
+(geoBoundaries download + the Morocco, Tunisia and Algeria partitions +
+their backfill of the chain tables): they never fail the run, and an error
+there leaves the 09 deliverables untouched. Step 14 fills the NULL
+historical geometries of the three chain tables the partitions cover with
+the approximate partition contours (`external_approx_morocco` /
+`_tunisia` / `_algeria` sources) — a period-aware join that never
+overwrites an existing contour and never confuses a former entity with a
+later one reusing its INSEE code — and repoints the three registry keys at
+the enriched `14_processing/` tables, which become the final deliverables
+of those three tables when the partitions run.
 
 Open for instance `01_processing/cleaned/communes.csv`: each row is a dated
 entity (URI, label, start/end dates, links to the parent).
@@ -616,7 +633,7 @@ src/rnipp_geo_data_collector/
 ├── main.py           # Pipeline orchestration
 ├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, geoboundaries)
 │   └── suppliers/    #   Requests + quality checks per source
-├── processings/      # The 13 pipeline steps
+├── processings/      # The 14 pipeline steps
 ├── graph/            # Event graph (igraph)
 ├── metadata.py       # Registry of the data produced by each step
 └── utils/            # DuckDB, logging, offline mode

@@ -52,12 +52,14 @@ way.
 
 ```mermaid
 flowchart LR
-    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition]
+    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition] --> E14[14 · External approx merge]
 ```
 
-Steps 10 to 13 are **add-on deliverables** outside the COG chain: they
+Steps 10 to 14 are **add-on deliverables** outside the COG chain: they
 never fail the run (`main.py` catches every error, logs it, and the
-pipeline still completes).
+pipeline still completes). Step 14 merges whichever partitions are
+registered back into the chain tables (see its
+[card](14-external-approx-merge.md)).
 
 ## 2. Functional level
 

@@ -89,6 +89,7 @@ nav:
           - "11 — Approximate the Morocco protectorate contours": explanation/steps/11-morocco-protectorate.md
           - "12 — Approximate the Tunisia protectorate contours": explanation/steps/12-tunisia-protectorate.md
           - "13 — Approximate the Algeria departments contours": explanation/steps/13-algeria-departments.md
+          - "14 — Merge the external approximate geometries into the chain": explanation/steps/14-external-approx-merge.md
   - Reference:
       - CLI: reference/cli.md
       - Configuration: reference/configuration.md
