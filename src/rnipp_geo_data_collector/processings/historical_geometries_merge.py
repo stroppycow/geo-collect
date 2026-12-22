@@ -111,7 +111,17 @@ def _deduce_historical_geometries(
 
     1. the Admin Express "communes associées ou déléguées" layer (communes
        only): the layer carries the contour of the former commune itself,
-       joined on its INSEE code (priority 1);
+       joined on its INSEE code (priority 1). The join is guarded against
+       INSEE code reuse: a delegated or associated commune can only be
+       rattachée to a parent commune that already existed when the historical
+       row ended, so the deduction is rejected when the rattachement code
+       first appears in the chain strictly after the end of the row. The
+       former commune 91222 Aïn-Boucif (1947-1962) is the canonical case —
+       its code was reused in 1968 by the delegated commune Estouches
+       (rattachée to Méréville, a commune created in 1968); without the guard
+       the layer would have given Aïn-Boucif the contour of Estouches in
+       the Essonne instead of leaving it NULL for the external-approximation
+       backfill (step 14);
     2. the event graph, by transitive deduction (priority 2): a historical
        row inherits the contours of the rows it reaches through the directed
        movement graph — an entity only inherits from rows of its own entity
@@ -174,7 +184,9 @@ def _deduce_historical_geometries(
 
     # The "communes associées ou déléguées" layer of step 06: the contour of
     # every former commune still mapped as an associated or delegated commune
-    # of a larger one.
+    # of a larger one. The rattachement commune code is kept alongside the
+    # contour to guard the join against INSEE code reuse (see the
+    # commune_layer_deductions CTE below).
     associee_metadata = current_stored_data.get_data(
         key=COMMUNE_ASSOCIEE_OU_DELEGUEE_REGISTRY_KEY
     )
@@ -188,7 +200,11 @@ def _deduce_historical_geometries(
         CREATE OR REPLACE TEMPORARY VIEW adminexpress_communes_associees_ou_deleguees AS
         {
             associee_metadata.get_duckdb_sql_import_query(
-                keep_colnames=["code_insee", "geometrie"]
+                keep_colnames=[
+                    "code_insee",
+                    "geometrie",
+                    "code_insee_de_la_commune_de_rattach",
+                ]
             )
         }
         """
@@ -222,12 +238,30 @@ def _deduce_historical_geometries(
         """
     )
 
+    # First appearance of every INSEE code in the chain (earliest start_date
+    # across the six tables): the lookup the INSEE code-reuse guard of the
+    # "communes associées ou déléguées" layer deduction joins against (see the
+    # commune_layer_deductions CTE below). Materialised as its own table so
+    # the guard is a plain left join inside the deduction query instead of a
+    # correlated subquery — the subquery would perturb the query plan of the
+    # recursive graph traversal and re-order the accumulation of the
+    # ST_Union_Agg of the deduced unions (byte-level floating-point churn on
+    # contours the guard does not even touch).
+    duckdb_connection.execute(
+        """
+        CREATE OR REPLACE TEMPORARY TABLE insee_code_first_start AS
+        SELECT insee_code, min(start_date) AS first_start_date
+        FROM cog_entity_geometries
+        GROUP BY insee_code
+        """
+    )
+
     duckdb_connection.execute(
         f"""
         CREATE OR REPLACE TEMPORARY TABLE historical_geometry_deductions AS
         WITH RECURSIVE
         historical_rows AS (
-            SELECT uri, insee_code, registry_key
+            SELECT uri, insee_code, registry_key, end_date
             FROM cog_entity_geometries
             WHERE end_date IS NOT NULL AND geometry IS NULL
         ),
@@ -274,12 +308,34 @@ def _deduce_historical_geometries(
                 1 AS priority
             FROM historical_rows h
             JOIN (
-                SELECT code_insee, ST_Union_Agg(geometrie) AS geometries
+                SELECT
+                    code_insee,
+                    any_value(code_insee_de_la_commune_de_rattach)
+                        AS parent_code,
+                    ST_Union_Agg(geometrie) AS geometries
                 FROM adminexpress_communes_associees_ou_deleguees
                 WHERE geometrie IS NOT NULL
                 GROUP BY code_insee
             ) l ON l.code_insee = h.insee_code
+            LEFT JOIN insee_code_first_start cfs
+                ON cfs.insee_code = l.parent_code
             WHERE h.registry_key = 'insee_communes'
+                -- INSEE code-reuse guard: a delegated or associated commune
+                -- can only be rattachée to a parent commune that already
+                -- existed when the historical row ended. When the rattachement
+                -- code first appears in the chain strictly after the end of
+                -- the row, the layer row describes a later entity reusing the
+                -- INSEE code (e.g. 91222 Aïn-Boucif, 1947-1962, whose code was
+                -- reused in 1968 by the delegated commune Estouches, rattachée
+                -- to Méréville — a commune created in 1968): the deduction is
+                -- rejected and the row keeps its NULL geometry, ready for the
+                -- external-approximation backfill (step 14). A rattachement
+                -- code absent from the chain (NULL first_start_date) keeps the
+                -- deduction: only a proven anachronism rejects it.
+                AND (
+                    cfs.first_start_date IS NULL
+                    OR cfs.first_start_date <= h.end_date
+                )
         ),
         graph_deductions_same_table AS (
             SELECT
@@ -450,7 +506,11 @@ def merge_historical_geometries(
     1. the **Admin Express "communes associées ou déléguées" layer** of step
        06 (communes only): the associated and delegated communes are
        generally the old communes — the layer carries the contour of the
-       former commune itself, joined on its INSEE code;
+       former commune itself, joined on its INSEE code. The join is guarded
+       against INSEE code reuse: the deduction is rejected when the layer's
+       rattachement commune first appears in the chain strictly after the end
+       of the historical row (the layer would then describe a later entity
+       reusing the code, e.g. 91222 Aïn-Boucif → Estouches);
     2. the **event graph** (the same directed graph of the geographic entity
        movements as steps 03–05, built here over the six step-output
        tables), by **transitive deduction**: a historical row inherits the
