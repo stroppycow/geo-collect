@@ -1,0 +1,434 @@
+insee_code,label,nom_moderne,lat,lon,source,confiance,remarque
+91101,Aïn-Bessem (commune mixte),,36.2929,3.6735,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91102,Aumale (commune mixte),Sour El-Ghozlane,36.1474,3.6918,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91103,Bou-Saada (commune mixte),,35.2133,4.1810,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91104,Cherchell (commune mixte),,36.6075,2.1902,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; versions COG : Cherchell (commune mixte) (1943-01-01 → 1947-08-18) ; Cherchell (commune mixte) (1947-08-18 → 1962-07-05) ; commune mixte (suffixe COG)
+91105,Maillot (commune mixte),,36.3657,4.2708,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91106,Palestro (commune mixte),Lakhdaria,36.5644,3.5968,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91107,Sidi-Aïssa (commune mixte),,35.8838,3.7804,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91108,Tablat (commune mixte),,36.4128,3.3098,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91110,Alger,,36.7729,3.0588,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91111,Aïn-Bessem,,36.2929,3.6735,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91112,Aïn-Taya,,36.7913,3.2926,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91113,Alma,,36.7269,3.4075,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91114,Ameur-El-Aïn,,36.4762,2.5663,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91115,L’Arba,El Arba,36.5647,3.1546,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91116,Attabta,,36.5734,2.6762,,,département 91 Alger
+91117,Aumale,Sour El-Ghozlane,36.1474,3.6918,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91118,Baba-Hassen,,36.6947,2.9735,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91119,Beni-Méred,,36.5235,2.8616,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91120,Bérard,Ain Tagourait,36.6028,2.6091,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91121,Birkadem,Birkhadem,36.7161,3.0497,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91122,Birmandreis,Bir Mourad Raïs,36.7394,3.0501,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91123,Bir-Rabalou,Bir Ghbalou,36.2629,3.5850,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91124,Birtouta,,36.6450,2.9986,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91125,Blida,,36.4706,2.8275,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91126,Boufarik,,36.5756,2.9129,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91127,Bouinan,,36.5322,2.9918,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91128,Bouira,,36.3779,3.8943,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91129,Bourkika,,36.4943,2.4775,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91130,Bouzaréa,Bouzareah,36.7903,3.0173,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91131,Cap-Matifou,,36.8105,3.2546,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91132,Castiglione,Bou Ismail,36.6428,2.6899,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91133,Chébli,,36.5775,3.0090,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91134,Chéragas,,36.7669,2.9603,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91135,Cherchell,,36.6075,2.1902,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91136,La-Chiffa,,36.4613,2.7349,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91137,Courbet,Zemmouri,36.7864,3.6012,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91138,Crescia,Khraïssia,36.6772,2.9823,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91139,Dely-Ibrahim,,36.7516,2.9826,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91140,Douadoua,,36.6734,2.7904,,,département 91 Alger
+91141,Douera,,36.6694,2.9421,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91142,Draria,,36.7139,2.9977,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91143,El-Achour,,36.7338,2.9921,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91144,El-Affroun,,36.4697,2.6267,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91145,El-Biar,,36.7689,3.0306,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91146,Félix-Faure,Si Mustapha,36.7242,3.6191,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91147,Fondouk,Khemis El-Khechna,36.6505,3.3317,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91148,Fort-de-l’Eau,Bordj El Kiffan,36.7473,3.1909,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91149,Fouka,,36.6616,2.7421,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91150,Gouraya,,36.5720,1.9058,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91151,Guyotville,Aïn Benian,36.8039,2.9216,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91152,Hussein-Dey,,36.7428,3.0943,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91153,Koléa,,36.6374,2.7691,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91154,Kouba,,36.7324,3.0875,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91155,Mahelma,,36.6822,2.8779,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91156,Maison-Blanche,Dar El Beida,36.7150,3.2095,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91157,Maison-Carrée,El Harrach,36.7208,3.1374,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91158,Maréchal-Foch,Larbatache,36.6379,3.3711,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91159,Marengo,Hadjout,36.5121,2.4143,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91160,Ménerville,Thenia,36.7250,3.5569,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91161,Meurad,,36.4764,2.4273,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91162,Mouzaïaville,,36.4670,2.6897,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91163,Novi,Sidi Ghiles,36.5833,2.1225,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91164,Oued-El-Alleug,,36.5558,2.7896,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91165,Ouled-Fayet,,36.7355,2.9509,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91166,Palestro,Lakhdaria,36.5644,3.5968,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91167,Reghaïa,,36.7388,3.3421,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91168,Rivet,Meftah,36.6200,3.2230,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91169,Roubaïa,,36.7365,3.2826,,,département 91 Alger
+91170,Rovigo,Bougara,36.5449,3.0869,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91171,Saint-Eugène,Bologhine,36.8047,3.0426,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91172,Saint-Ferdinand,Souidania,36.7085,2.9117,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91173,Saint-Pierre-Saint-Paul,Ouled Moussa,36.6857,3.3643,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91174,Saoula,,36.7027,3.0239,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91175,Sidi-Moussa,,36.6048,3.0888,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91176,Souna,,36.5193,2.9076,"geocodage Nominatim (hit non concluant, point à valider)",low,département 91 Alger ; hit non concluant (residential) — point à valider
+91177,Staoueli,,36.7533,2.8882,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91178,Téfeschoun,Khemisti,36.6254,2.6798,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; versions COG : Téfeschoun (1943-01-01 → 1947-09-25) ; Téfeschoun (1947-09-25 → 1962-07-05)
+91179,Tipasa,Tipaza,36.5901,2.4478,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91180,Zéralda,,36.7120,2.8408,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91185,Bou-Haroun,,36.6259,2.6560,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91186,Dupleix,Damous,36.5487,1.7056,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91201,Aïn-Boucif (commune mixte),,35.8892,3.1536,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; versions COG : Aïn-Boucif (commune mixte) (1943-01-01 → 1947-08-21) ; Aïn-Boucif (commune mixte) (1947-08-21 → 1962-07-05) ; commune mixte (suffixe COG)
+91202,Berrouaghia (commune mixte),,36.1353,2.9173,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; versions COG : Berrouaghia (commune mixte) (1943-01-01 → 1947-08-07) ; Berrouaghia (commune mixte) (1947-08-07 → 1950-06-03) ; Berrouaghia (commune mixte) (1950-06-03 → 1962-07-05) ; commune mixte (suffixe COG)
+91203,Boghari (commune mixte),Ksar El Boukhari,35.8863,2.7502,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger ; commune mixte (suffixe COG)
+91204,Chellala (commune mixte),,35.2139,2.3150,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91210,Médéa,,36.2656,2.7668,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91211,Berrouaghia,,36.1353,2.9173,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91212,Boghar,,35.9106,2.7174,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91213,Boghari,Ksar El Boukhari,35.8863,2.7502,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91214,Damiette,,36.2588,2.7861,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91215,Letourneux,Derrag,35.9080,2.3881,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91216,Lodi,Draa Essamar,36.2749,2.7183,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91217,Loverdo,Ouzera,36.2526,2.8466,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91218,Nelsonbourg,Si Mahdjoub,36.1613,2.7216,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91219,Champlain,El Omaria,36.2672,3.0271,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91220,Ben-Chicao,,36.1990,2.8459,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91221,Brazza,Zoubiria,36.0698,2.9045,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91222,Aïn-Boucif,,35.8897,3.1553,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91223,Arthur,Tlatet Eddouar,35.9806,2.9637,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91301,Les Braz (commune mixte),,36.2624,1.9683,"geocodage Nominatim (round 2+, variantes/mappings)",medium,département 91 Alger ; versions COG : Les Braz (commune mixte) (1943-01-01 → 1953-03-18) ; Les Braz (commune mixte) (1953-03-18 → 1962-07-05) ; commune mixte (suffixe COG)
+91302,Djendel (commune mixte),,36.2192,2.4154,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; versions COG : Djendel (commune mixte) (1943-01-01 → 1948-02-14) ; Djendel (commune mixte) (1948-02-14 → 1962-07-05) ; commune mixte (suffixe COG)
+91303,Sersou (commune mixte),,35.6022,1.8130,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91304,Teniet-El-Had (commune mixte),Theniet El Had,35.8714,2.0280,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91310,Miliana,,36.3048,2.2268,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91311,Affreville,Khemis Miliana,36.2560,2.2206,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91312,Aïn-Sultan,,36.2483,2.2971,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91313,Bou-Mefda,,36.3708,2.4745,,,département 91 Alger
+91314,Bourbaki,Khemisti,35.6685,1.9647,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91315,Burdeau,Mahdia,35.4306,1.7550,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91316,Duperré,Aïn Defla,36.2616,1.9648,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91317,Kherba,,36.3063,1.8489,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91318,Lavarande,Sidi Lakhdar,36.2656,2.1618,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91319,Littré,Arib,36.2919,2.0683,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91320,Rouïna,,36.2448,1.8056,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91321,Teniet-El-Had,Theniet El Had,35.8702,2.0282,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91322,Vesoul-Benian,Aïn Benian,36.3522,2.3905,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91323,Vialar,,35.6048,1.8105,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91324,Borély-la-Sapie,Ouamri,36.2318,2.5655,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91325,Margueritte,Aïn Torki,36.3349,2.3032,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91401,Chélif (commune mixte),,36.1588,1.3292,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91402,Ténes (commune mixte),,36.5081,1.3078,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91403,Ouarsenis (commune mixte),,35.8516,1.6138,"geocodage Nominatim (hit non concluant, point à valider)",low,département 91 Alger ; commune mixte (suffixe COG) ; hit non concluant (quarter) — point à valider
+91410,Orléansville,Chlef,36.1628,1.3259,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91411,Les Attafs,El Attaf,36.2238,1.6737,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91412,Carnot,,36.2744,1.6843,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91413,Cavaignac,Abou El Hassan,36.4159,1.1943,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91414,Charon,Boukadir,36.0651,1.1279,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91415,Montenotte,Sidi Akkacha,36.4650,1.3053,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91416,Oued-Fouda,,36.1855,1.5348,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91417,Ténes,,36.5081,1.3078,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91501,Azeffoun (commune mixte),,36.8931,4.4204,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91502,Djurdjura (commune mixte),,36.5707,4.3112,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91503,Dra-El-Mizan (commune mixte),,36.5381,3.8367,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91504,Fort-National (commune mixte),Larbaa Nath Irathen,36.6375,4.2028,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger ; commune mixte (suffixe COG)
+91505,Haut-Sebaou (commune mixte),,36.7457,4.3726,"geocodage Nominatim (round 2+, variantes/mappings)",medium,département 91 Alger ; commune mixte (suffixe COG)
+91506,Mizrana (commune mixte),,36.8447,4.0963,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger ; commune mixte (suffixe COG)
+91510,Tizi-Ouzou,,36.7123,4.0500,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91511,Abbo,Sidi Daoud,36.8567,3.8582,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91512,Boghni,,36.5407,3.9571,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91513,Bordj-Ménaïel,,36.7432,3.7176,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91514,Camp-du-Maréchal,Tadmait,36.7447,3.9012,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91515,Dellys,,36.9141,3.9130,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91516,Dra-El-Mizan,,36.5381,3.8367,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91517,Fort-National,Larbaa Nath Irathen,36.6373,4.2035,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91518,Haussonvillers,Naciria,36.7472,3.8369,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91519,Isserville-les-Issers,Issers,36.7255,3.6660,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91520,Mekla,,36.6876,4.2681,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91521,Mirabeau,Draa Ben Khadda,36.7333,3.9588,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 91 Alger
+91522,Rébeval,Baghlia,36.8169,3.8578,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 91 Alger
+91523,Tizi-Reniff,,36.5889,3.7755,"geocodage Nominatim (round 2+, variantes/mappings)",medium,département 91 Alger
+92101,Aïn-Témouchent (commune mixte),,35.3031,-1.1421,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92102,Saint-Lucien (commune mixte),Zahana,35.5176,-0.4102,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92110,Oran,,35.7044,-0.6503,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92111,Aïn-El-Arba,,35.4058,-0.8812,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92112,Aïn-El-Turk,,35.7400,-0.7539,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92113,Aïn-Kial,Aïn Kihal,35.2010,-1.1994,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92114,Aïn-Témouchent,,35.3035,-1.1405,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92115,Arcole,Bir El Djir,35.7199,-0.5675,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92116,Arzew,,35.8563,-0.3137,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; versions COG : Arzew (1943-01-01 → 1950-06-29) ; Arzew (1950-06-29 → 1962-07-05)
+92117,Assi-Ameur,,35.7047,-0.4733,,,département 92 Oran
+92118,Assi-Ben-Okba,,35.7275,-0.4666,,,département 92 Oran
+92119,Assi-Bou-Nif,,35.6918,-0.4982,,,département 92 Oran
+92120,Jean-Mermoz,Bou Henni,35.5619,-0.0890,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92121,Bou-Sfer,Bousfer,35.7018,-0.8107,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92122,Bou-Tlélis,,35.5728,-0.9001,,,département 92 Oran
+92123,De-Malherbe,Aghlal,35.1998,-1.0691,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92124,El-Ancor,,35.6849,-0.8700,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92125,Er-Rahel,Hassi El Ghella,35.4548,-1.0547,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92126,Fleurus,Hassiane E'Toual,35.7118,-0.4439,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92127,Guiard,Aïn Tolba,35.2536,-1.2555,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92128,Hammam-Bou-Hadjar,,35.3790,-0.9712,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92129,Kléber,Sidi Benyebka,35.8293,-0.3934,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92130,Laferrière,Chaabat El Leham,35.3367,-1.1021,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92131,Legrand,,35.6931,-0.4184,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92132,Lourmel,El Amria,35.5248,-1.0145,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92133,Mangin,,35.6298,-0.5186,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92134,Mers-El-Kebir,,35.7277,-0.7085,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92135,Misserghin,,35.6180,-0.7344,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92136,Mocta-Douz,,35.6060,-0.0457,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92137,Oued-Imbert,Aïn el Berd,35.3671,-0.5120,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92138,Perrégaux,Mohammadia,35.5892,0.0670,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92139,Port-aux-Poules,Marsat El Hadjadj,35.7949,-0.1652,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92140,Renan,Hassi Mefsoukh,35.8007,-0.3765,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92141,Rio-Salade,El Malah,35.3900,-1.0960,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92142,Saint-Cloud,Gdyel,35.7825,-0.4242,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92143,Saint-Denis-du-Sig,Sig,35.5305,-0.1907,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92144,Sainte-Barbe-du-Tlélat,Oued Tlelat,35.5519,-0.4523,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92145,Saint-Leu,Bethioua,35.8058,-0.2679,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92146,Saint-Louis,,35.6795,-0.4113,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92147,Saint-Maur,Tamzoura,35.4111,-0.6583,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92148,La-Sénia,Es Senia,35.6501,-0.6242,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92149,Sidi-Chami,,35.6580,-0.5220,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92150,Tafaraoui,,35.4879,-0.5241,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92151,Trois-Marabouts,Sidi Ben Adda,35.3043,-1.1815,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92152,Turgot,Terga,35.4181,-1.1782,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92153,Valmy,El Kerma,35.6187,-0.5798,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92154,Sainte-Léonie,El Mahgoun,35.8191,-0.3570,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92201,Cacherou (commune mixte),Sidi Kada,35.3324,0.3416,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran ; commune mixte (suffixe COG)
+92202,Mascara (commune mixte),,35.3966,0.1373,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; versions COG : Mascara (commune mixte) (1943-01-01 → 1948-06-10) ; Mascara (commune mixte) (1948-06-10 → 1953-09-21) ; Mascara (commune mixte) (1953-09-21 → 1962-07-05) ; commune mixte (suffixe COG)
+92203,Saïda (commune mixte),,34.8302,0.1503,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92210,Mascara,,35.3963,0.1390,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92211,Aïn-El-Hadjar,,34.7611,0.1471,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92212,Aïn-Fekan,,35.2248,-0.0045,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92213,Dombasle,Hachem,35.3754,0.4909,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92214,Dublineau,Hacine,35.4572,-0.0025,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92215,Franchetti,Sidi Amar,35.0271,0.1082,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92216,Maoussa,,35.3783,0.2457,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92217,Oued-Taria,,35.1178,0.0887,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92218,Palikao,Tighennif,35.4143,0.3292,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92219,Saïda,,34.8341,0.1520,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92220,Thiersville,Ghriss,35.2482,0.1605,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92221,Uzès-le-Duc,Oued El Abtal,35.4553,0.6875,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92222,Aïn-Farès,,35.4771,0.2456,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92223,Tizi,,35.3161,0.0739,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92224,Sonis,Khalouia,35.4644,0.2985,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92301,Ammi-Moussa (commune mixte),,35.8702,1.1081,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92302,Cassaigne (commune mixte),Sidi Ali,36.0998,0.4206,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; versions COG : Cassaigne (commune mixte) (1943-01-01 → 1956-05-07) ; Cassaigne (commune mixte) (1956-05-07 → 1962-07-05) ; commune mixte (suffixe COG)
+92303,La-Mina (commune mixte),,35.7446,0.5575,"geocodage Nominatim (hit non concluant, point à valider)",low,département 92 Oran ; commune mixte (suffixe COG) ; hit non concluant (square) — point à valider
+92304,Renault (commune mixte),,36.1443,0.8427,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92305,Zemmora (commune mixte),,35.7205,0.7594,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92310,Mostaganem,,35.9288,0.0900,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92311,Aboukir,Mesra,35.8373,0.1693,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92312,Aïn-Sidi-Chérif,,35.8342,0.1238,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92313,Aïn-Tédelès,,35.9991,0.2949,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92314,Bellecôte,Aïn Boudinar,36.0087,0.1880,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92315,Bellevue,,35.9996,0.3390,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92316,Blad-Touaria,Touahria,35.8106,0.2109,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92317,Bosquet,,36.0949,0.3248,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92318,Bouguirat,,35.7502,0.2566,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92319,Fornaka,,35.7520,-0.0167,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92320,Georges-Clemenceau,Stidia,35.8330,-0.0036,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92321,L’Hillil,Yellel,35.7217,0.3571,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92322,Inkermann,Oued Rhiou,35.9608,0.9181,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92323,Mazagran,,35.8965,0.0730,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92324,Noisy-les-Bains,Aïn-Nouissy,35.8038,0.0445,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92325,Pélissier,Sayada,35.9512,0.1304,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92326,Pont-du-Chélif,Sidi Belattar,36.0263,0.2723,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92327,Relizane,,35.7415,0.5553,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92328,Rivoli,Hassi Mameche,35.8607,0.0735,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92329,Saint-Aimé,Djidioua,35.9277,0.8288,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92330,Tonin,Kheir Dine,35.9802,0.1687,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92331,Zemmora,,35.7209,0.7605,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92332,Lapasset,Sidi Lakhdar,36.1643,0.4407,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92401,Mekerra (commune mixte),,35.2052,-0.6302,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92402,Telagh (commune mixte),,34.7798,-0.5715,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; versions COG : Telagh (commune mixte) (1943-01-01 → 1948-11-22) ; Telagh (commune mixte) (1948-11-22 → 1950-11-24) ; Telagh (commune mixte) (1950-11-24 → 1962-07-05) ; commune mixte (suffixe COG)
+92410,Sidi-Bel-Abbès,,35.1929,-0.6336,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92411,Baudens,,35.1514,-0.4580,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92412,Berthelot,Youb,34.9217,-0.2081,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92413,Bonnier,Aïn Thrid,35.2848,-0.6751,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92414,Boukanefis,,35.0657,-0.7231,,,département 92 Oran
+92415,Chanzy,Sidi Ali Benyoub,34.9468,-0.7196,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92416,Deligny,Zerouala,35.2421,-0.5222,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92417,Détrie,Sidi Lahcene,35.1652,-0.6945,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92418,Lamtar,,35.0713,-0.7994,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92419,Mercier-Lacombe,Sfisef,35.2355,-0.2427,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92420,Palissy,Sidi Khaled,35.1125,-0.7181,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92421,Parmentier,Sidi Ali Boussidi,35.1018,-0.8326,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92422,Prudon,Sidi Brahim,35.2607,-0.5675,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92423,Slissen,Moulay Slissen,34.8213,-0.7603,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92424,Tabia,,35.0186,-0.7357,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92425,Tassin,Hassi Zahana,35.0257,-0.8890,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92426,Telagh,,34.7798,-0.5715,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92427,Ténira,,35.0200,-0.5301,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92428,Tessala,,35.2427,-0.7714,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92429,Tirman,Teghalimet,34.8871,-0.5499,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92430,Les Trembles,Sidi Hamadouche,35.2990,-0.5493,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92431,Rochambeau,,34.8176,-0.6243,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92432,Zégla,Merine,34.7804,-0.4512,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92501,Marnia (commune mixte),Maghnia,34.8506,-1.7273,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92502,Nedroma (commune mixte),,35.0108,-1.7481,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92503,Remchi (commune mixte),,35.0617,-1.4318,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; versions COG : Remchi (commune mixte) (1943-01-01 → 1949-03-09) ; Remchi (commune mixte) (1949-03-09 → 1950-05-05) ; Remchi (commune mixte) (1950-05-05 → 1962-07-05) ; commune mixte (suffixe COG)
+92504,Sebdou (commune mixte),,34.6403,-1.3220,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92510,Tlemcen,,34.8818,-1.3167,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92511,Béni-Saf,,35.3025,-1.3820,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92512,Descartes,,34.9529,-0.9152,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92513,Eugène-Etienne,Hennaya,34.9507,-1.3667,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92514,Lamoricière,Ouled Mimoun,34.9048,-1.0282,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92515,Marnia,Maghnia,34.8499,-1.7297,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92516,Nemours,Ghazaouet,35.0939,-1.8632,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92517,Pont-de-l’Isser,Bensekrane,35.0726,-1.2274,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92518,Turenne,Sabra,34.8260,-1.5303,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92519,Les Abdellys,Sidi Abdelli,35.0636,-1.1295,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92520,Lavayssière,Aïn Youcef,35.0473,-1.3739,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92601,Aflou (commune mixte),,34.1125,2.1003,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92602,Djebel-Nador (commune mixte),,35.1831,1.4988,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92603,Frenda (commune mixte),,35.0656,1.0549,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; commune mixte (suffixe COG)
+92604,Tiaret (commune mixte),,35.3688,1.3223,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran ; versions COG : Tiaret (commune mixte) (1943-01-01 → 1946-09-28) ; Tiaret (commune mixte) (1946-09-28 → 1949-06-07) ; Tiaret (commune mixte) (1949-06-07 → 1962-07-05) ; commune mixte (suffixe COG)
+92610,Tiaret,,35.3694,1.3196,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92611,Frenda,,35.0656,1.0566,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92612,Montgolfier,Rahouia,35.5303,1.0238,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+92613,Palat,Mellakou,35.2518,1.2353,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92614,Prévost-Paradol,Mechraa Safa,35.3849,1.0544,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92615,Trumelet,Dahmouni,35.4148,1.4749,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92616,Trézel,Sougueur,35.1857,1.4961,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 92 Oran
+92617,Martimprey,Aïn El Hadid,35.0571,0.8831,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 92 Oran
+93101,Aïn-M’Lila (commune mixte),,36.0375,6.5710,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93102,Châteaudun-du-Rhumel (commune mixte),Chelghoum Laïd,36.1636,6.1717,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine ; commune mixte (suffixe COG)
+93103,El-Milia (commune mixte),,36.7514,6.2745,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93104,Fedj-M’Zala (commune mixte),Ferdjioua,36.4074,5.9420,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93105,Meskiana (commune mixte),,35.6291,7.6694,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93106,Morsott (commune mixte),,35.6718,8.0103,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93107,Oum-El-Bouaghi (commune mixte),,35.8688,7.1151,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93108,Sedrata (commune mixte),,36.1356,7.5341,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93109,Tébessa (commune mixte),,35.4036,8.1212,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93110,Constantine,,36.3642,6.6084,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93111,Aïn-Abid,,36.2315,6.9449,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93112,Aïn-Beida,,35.7964,7.3903,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93113,Aïn-Kerma,,36.4257,6.4715,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93114,Aïn-Smara,,36.2665,6.4970,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93115,Aïn-Tinn,,36.3967,6.3233,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93116,Bizot,Didouche Mourad,36.4457,6.6332,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93117,Châteaudun-du-Rhumel,Chelghoum Laïd,36.1606,6.1673,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93118,Condé-Smendou,Zighoud Youcef,36.5326,6.7102,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93119,Grarem,,36.5160,6.3264,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93120,Guettar-el-Aïech,,36.1867,6.5839,,,département 93 Constantine
+93121,Hamma-Plaisance,Hamma Bouziane,36.4249,6.6009,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93122,Le Khroub,El Khroub,36.2604,6.6970,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93123,Mila,,36.4513,6.2632,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93124,Oued-Athménia,,36.2495,6.2882,,,département 93 Constantine
+93125,Oued-Seguin,,36.1819,6.3884,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93126,Oued-Zenati,,36.3131,7.1645,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93127,Ouled-Rahmoun,,36.1788,6.7014,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93128,Renier,Aïn Makhlouf,36.2427,7.2491,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93129,Rouffach,Ibn Ziad,36.3829,6.4721,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93130,Sidi-Mérouane,,36.5189,6.2603,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93131,Tébessa,,35.4036,8.1212,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93132,Zéraïa,,36.4692,6.1743,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93201,Aïn-El-Ksar (commune mixte),,35.6277,6.3728,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93202,Aïn-Touta (commune mixte),,35.3752,5.8942,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93203,Aurès (commune mixte),,35.2595,6.3456,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93204,Barika (commune mixte),,35.3847,5.3702,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93205,Belezma (commune mixte),,35.6763,5.9022,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93206,Khenchela (commune mixte),,35.4328,7.1503,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93210,Batna,,35.5545,6.1768,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93211,Biskra,,34.8509,5.7291,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93212,Khenchela,,35.4302,7.1457,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93213,Lambèse,Tazoult,35.4860,6.2536,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93301,Edough (commune mixte),,36.9116,7.6764,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93302,La-Calle (commune mixte),El Kala,36.8930,8.4381,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; versions COG : La-Calle (commune mixte) (1943-01-01 → 1948-06-01) ; La-Calle (commune mixte) (1948-06-01 → 1962-07-05) ; commune mixte (suffixe COG)
+93310,Bône,Annaba,36.8982,7.7549,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93311,Aïn-Mokra,Berrahal,36.8337,7.4584,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93312,Barral,Chihani,36.6474,7.7780,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93313,Bugeaud,,36.9118,7.6772,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93314,Duvivier,Bouchegouf,36.4705,7.7291,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93315,Duzerville,El Hadjar,36.8030,7.7370,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93316,Herbillon,Chetaïbi,37.0648,7.3800,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93317,La-Calle,El Kala,36.8961,8.4431,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93318,Mondovi,Dréan,36.6851,7.7471,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93319,Morris,Ben Mehdi,36.7705,7.9053,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93320,Nechmeya,,36.6109,7.5114,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93321,Penthièvre,Ain Berda,36.6509,7.5873,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93322,Randon,,36.7017,7.8451,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93323,Lamy,Bouhadjar,36.5034,8.1061,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93401,Akbou (commune mixte),,36.4598,4.5289,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93402,Djidjelli (commune mixte),,36.8185,5.7699,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93403,Guergour (commune mixte),,36.3320,5.0898,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93404,Oued-Marsa (commune mixte),Aokas,36.6377,5.2453,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine ; versions COG : Oued-Marsa (commune mixte) (1943-01-01 → 1948-06-01) ; Oued-Marsa (commune mixte) (1948-06-01 → 1962-07-05) ; commune mixte (suffixe COG)
+93405,Soummam (commune mixte),,36.6130,4.6906,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93406,Taher (commune mixte),,36.7713,5.8976,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93410,Bougie,Béjaïa,36.7512,5.0644,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93411,Akbou,,36.4598,4.5289,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93412,Chefka,,36.7714,5.9612,,,département 93 Constantine
+93413,Djidjelli,,36.8192,5.7699,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93414,Duquesne,Kaous,36.7701,5.8140,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93415,El-Kseur,,36.6794,4.8524,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93416,Oued-Amizour,,36.6416,4.9042,"geocodage Nominatim (hit non concluant, point à valider)",low,département 93 Constantine ; hit non concluant (stream) — point à valider
+93417,Seddouk,,36.5472,4.6895,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93418,Strasbourg,Emir Abdelkader,36.7515,5.8490,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93419,Tazmalt,,36.3885,4.4000,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93420,Ziama-Mansouria,,36.6722,5.4808,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93501,Oued-Cherf (commune mixte),,36.4649,7.4230,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93502,Séfia (commune mixte),Mechroha,36.3565,7.8387,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine ; commune mixte (suffixe COG)
+93503,Souk-Ahras (commune mixte),,36.2809,7.9527,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93510,Guelma,,36.4651,7.4306,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93511,Clauzel,Houari Boumédiène,36.4155,7.2871,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93512,Galliéni,Bouati Mahmoud,36.5910,7.3275,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93513,Guelaât-Bou-Sba,Guellat Bou Sbaa,36.5464,7.4739,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93514,Héliopolis,,36.5048,7.4398,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93515,Kellermann,El Fedjoudj,36.5042,7.4014,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93516,Millésimo,Belkheir,36.4634,7.4764,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93517,Petit,,36.4602,7.5147,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93518,Souk-Ahras,,36.2809,7.9527,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93601,Collo (commune mixte),,37.0054,6.5604,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93602,Jemmapes (commune mixte),Azzaba,36.7388,7.1062,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93610,Philippeville,,36.8802,6.9067,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93611,Col-des-Oliviers,Aïn Bouziane,36.5980,6.7516,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93612,Collo,,37.0054,6.5604,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93613,El-Arrouch,El Harrouch,36.6514,6.8361,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93614,Gastonville,Salah Bouchaour,36.7044,6.8564,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93615,Gastu,Zit Emba,36.7015,7.3044,,,département 93 Constantine
+93616,Jemmapes,Azzaba,36.7388,7.1062,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93617,Robertville,Emdjez Edchich,36.7051,6.8043,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93618,Saint-Charles,,36.7553,6.8939,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93619,Stora,,36.9030,6.8775,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93701,Bibans (commune mixte),,36.1188,4.3808,article Commune mixte + Nominatim,medium,département 93 Constantine ; commune mixte (suffixe COG) ; chef-lieu Medjana depuis 1886 (article « Commune mixte ») ; commune mixte de Bibans créée de la commune indigène de Bordj Bou Arreridj
+93702,Des-Eulma (commune mixte),,36.1530,5.6858,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93703,Des-Maadid (commune mixte),Maadid,35.8141,4.7943,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine ; commune mixte (suffixe COG)
+93704,M’Sila (commune mixte),,35.7091,4.5401,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine ; commune mixte (suffixe COG)
+93705,Rhira (commune mixte),,35.6996,5.1086,,,département 93 Constantine ; commune mixte (suffixe COG)
+93706,Takitount (commune mixte),,36.3656,5.5069,liste fr.wikipedia + article Commune mixte + Nominatim,medium,"département 93 Constantine ; versions COG : Takitount (commune mixte) (1943-01-01 → 1949-01-15) ; Takitount (commune mixte) (1949-01-15 → 1962-07-05) ; commune mixte (suffixe COG) ; chef-lieu final Périgotville (arrêté 12/11/1900, article « Commune mixte ») = Aïn El Kebira (liste décret 1965, « Perigotville : Ain El Kebira ») ; commune mixte supprimée le 14/01/1957"
+93710,Sétif,,36.1893,5.4047,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93711,Aïn-Abessa,,36.3000,5.2953,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93712,Aïn-Roua,,36.3344,5.1837,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93713,Aïn-Tagrout,Aïn Taghrout,36.1312,5.0759,geocodage Nominatim + mapping fr.wikipedia (renommée 1962),medium,département 93 Constantine
+93714,Ampère,,35.8179,5.5112,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93715,Bordj-Bou-Arréridj,,36.0741,4.7613,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93716,Colbert,Aïn Oulmane,35.9232,5.2959,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93717,Coligny,Bouira,36.2170,5.2807,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93718,El-Ouricia,,36.2836,5.4096,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93719,Saint-Arnaud,El Eulma,36.1529,5.6912,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93720,Tocqueville,Ras El Oued,35.9446,5.0319,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 93 Constantine
+93721,Kerrata,,36.4921,5.2769,,,département 93 Constantine
+94101,Aïn-Sefra (commune mixte),,32.7568,-0.5779,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94102,Mécheria (commune mixte),,33.5428,-0.2751,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94103,Géryville (commune mixte),,34.6101,4.4336,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; versions COG : Géryville (commune mixte) (1943-01-01 → 1958-12-12) ; Géryville (commune mixte) (1958-12-12 → 1962-07-05) ; commune mixte (suffixe COG)
+94104,Colomb-Béchar (commune mixte),,31.6142,-2.2151,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94105,Brezina-El-Abiodh (commune mixte),,33.0986,1.2624,"geocodage Nominatim (round 2+, variantes/mappings)",medium,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94191,Tindouf,,27.6722,-8.1404,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; versions COG : La-Saoura (1943-01-01 → 1949-09-05) ; Tindouf (1949-09-05 → 1962-07-05)
+94192,Touat,,27.8706,-0.2829,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94193,Gourara,,29.2534,0.2277,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94194,La-Saoura,,30.1298,-2.1643,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94201,Djelfa (commune mixte),,34.6714,3.2540,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94202,Laghouat (commune mixte),,33.7979,2.8716,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94291,Ghardaïa,,32.4943,3.6662,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94292,El-Goléa,El Meniaa,30.5837,2.8831,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94301,Touggourt (commune mixte),,33.1049,6.0667,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94302,Biskra (commune mixte),,34.8509,5.7291,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94303,El-Oued (commune mixte),,33.3612,6.8607,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94304,Ouled-Djellal (commune mixte),,34.4254,5.0644,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie ; commune mixte (suffixe COG)
+94491,Ouargla,,31.9445,5.3218,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94492,Tidikelt,,27.2043,2.4878,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94493,Ajjer,,24.5539,9.4855,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
+94494,Hoggar,,22.7857,5.5244,"geocodage Nominatim (round 1, COG pipeline étape 04)",high,département 94 Territoires du sud de l'Algérie
