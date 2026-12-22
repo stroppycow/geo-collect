@@ -16,6 +16,9 @@ from .processings.download_cog_data import download_cog_data
 from .processings.download_geoboundaries_data import download_geoboundaries_data
 from .processings.download_laposte_data import download_laposte_data
 from .processings.historical_geometries_merge import merge_historical_geometries
+from .processings.merge_external_approx_geometries import (
+    merge_external_approx_geometries,
+)
 from .processings.metropolitan_france_dummy_correction import (
     correct_metropolitan_france_dummy,
 )
@@ -409,13 +412,17 @@ def collect_geo_data(
         logger.error("Failed to deduce the historical geometries")
         raise RuntimeError(f"Failed to deduce the historical geometries: {e}") from e
 
-    # Steps 10 to 13 never fail the run: the geoBoundaries download (the
+    # Steps 10 to 14 never fail the run: the geoBoundaries download (the
     # shared acquisition step) and the approximate partitions of the Morocco
     # and Tunisia protectorates (1943-1956) and of the four French
     # departments of Algeria (1943-1962) are add-on deliverables — an
     # error here is logged and the pipeline still completes (the connection
     # is closed normally below). The partitions run in separate blocks:
-    # a failure in one does not skip the others.
+    # a failure in one does not skip the others. Step 14 merges whichever
+    # partitions are registered back into the chain tables (a period-aware
+    # backfill of their NULL historical geometries); it is likewise an
+    # add-on that never fails the run and leaves the registry intact on
+    # error.
     # Step 10 geoBoundaries behaviour: strictly offline when the source is
     # declared offline (no download at all — relaxed by
     # --geoboundaries-cache-first), cache-first when that flag is set (the
@@ -464,6 +471,18 @@ def collect_geo_data(
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the Algeria departments geometries: {e}")
+
+    try:
+        merge_external_approx_geometries(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "14_processing",
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error(
+            f"Failed to merge the external approximate geometries into the "
+            f"chain: {e}"
+        )
 
     try:
         duckdb_connection.close()
