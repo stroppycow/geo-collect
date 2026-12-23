@@ -9,9 +9,11 @@
     keys). Adding a country or an administrative level is **configuration
     only** — no code change. Today it provides the Morocco ADM0/ADM2 tables
     consumed by step 11 (Morocco protectorate partition), the Tunisia
-    ADM0 table consumed by step 12 (Tunisia protectorate partition) and
+    ADM0 table consumed by step 12 (Tunisia protectorate partition),
     the Algeria ADM0 table consumed by step 13 (Algeria departments
-    partition — both added by configuration alone, as promised). An add-on
+    partition) and the 21 former-colony countries ADM0 tables + CMR ADM1 +
+    IND ADM1/ADM2 consumed by step 15 (former-colonies partition) — the
+    last three groups added by configuration alone, as promised. An add-on
     infrastructure step: it **never fails the run** (to be revisited when the
     first non-add-on consumer appears).
 
@@ -25,8 +27,9 @@ consumer. The COG chain (steps 01–09) covers metropolitan France and the
 DROM; former protectorates and other foreign territories have no COG
 successor, and their current boundaries come from external sources — the
 step 11 Morocco partition is the first consumer, the step 12 Tunisia
-partition the second and the step 13 Algeria partition the third (all
-added by configuration alone), further countries will be added the same
+partition the second, the step 13 Algeria partition the third and the
+step 15 former-colonies partition the fourth (all added by configuration
+alone), further countries will be added the same
 way.
 
 ### Why geoBoundaries
@@ -52,10 +55,10 @@ way.
 
 ```mermaid
 flowchart LR
-    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition] --> E14[14 · External approx merge]
+    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition] --> E15[15 · Former-colonies partition] --> E14[14 · External approx merge]
 ```
 
-Steps 10 to 14 are **add-on deliverables** outside the COG chain: they
+Steps 10 to 15 are **add-on deliverables** outside the COG chain: they
 never fail the run (`main.py` catches every error, logs it, and the
 pipeline still completes). Step 14 merges whichever partitions are
 registered back into the chain tables (see its

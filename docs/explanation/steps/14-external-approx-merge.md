@@ -5,7 +5,9 @@
     add-on partitions cover — communes, départements and overseas
     collectivités — with the approximate contours of the Morocco
     (1943-01-01 → 1956-03-02), Tunisia (1943-01-01 → 1956-03-20) and
-    Algeria (1943-01-01 → 1962-07-05) partitions built by steps 11–13.
+    Algeria (1943-01-01 → 1962-07-05) partitions built by steps 11–13 and
+    the former-colonies partition (33 rows, 1943-01-01 → 2007-02-23) built
+    by step 15.
     The join is **data-driven and period-aware**: a partition row fills a
     chain row when they share the INSEE code, the chain row is historical
     (`end_date` non-null) and still without a contour, and the chain row
@@ -14,8 +16,9 @@
     (Casablanca vs Bray-et-Lû, the Alger département vs the Essonne,
     COM « Maroc » vs the Val-d'Oise). Every row of the three tables is
     preserved; only the matched NULL geometries are filled, with the
-    `external_approx_morocco` / `_tunisia` / `_algeria` provenance. The
-    enriched tables are written to `14_processing` and the three registry
+    `external_approx_morocco` / `_tunisia` / `_algeria` and the
+    per-territory former-colony (`external_approx_senegal`, …) provenance.
+    The enriched tables are written to `14_processing` and the three registry
     keys are repointed there last and atomically. The step is an add-on
     and **never fails the run**: a partition that is not registered is
     logged and skipped, and with no partition registered at all the step
@@ -27,11 +30,14 @@
 
 Steps 07–09 leave the former overseas entities without a contour: the
 communes of the Moroccan and Tunisian protectorates and of the four
-French departments of Algeria have no successor in the COG (they
+French departments of Algeria, and the 33 former-colony rows of
+overseas collectivités, have no successor in the COG (they
 disappeared with the independences) and are not covered by the Admin
 Express layer, so step 09 records them as `none` in its coverage report.
-Steps 11–13 **approximate** those contours — exact partitions of the
-documented emprises — but on their own the partitions are dead ends:
+Steps 11–13 **approximate** the protectorate and Algeria contours — exact
+partitions of the documented emprises — and step 15 approximates the
+former-colony contours from curated external sources, but on their own the
+partitions are dead ends:
 registered deliverables the chain never reads. Step 14 is the bridge: it
 carries the partition contours back into the chain tables, so the final
 GeoParquet deliverables map the former overseas territories alongside
@@ -79,15 +85,25 @@ A partition row fills a chain row when **all** of the following hold:
 | `chain.start_date >= partition.start_date AND chain.end_date <= partition.end_date` | Period containment — the anachronism filter that separates the former entity from the code-reusing successors |
 | `partition.geometry IS NOT NULL` | Defensive: a partition cell without geometry never fills anything |
 
-The three partitions carry **disjoint** INSEE code ranges (verified on
-the real outputs), so a chain row matches at most one partition; the
-geometry_source of a filled row names the partition
-(`external_approx_morocco` / `external_approx_tunisia` /
-`external_approx_algeria`). On the current data the rule fills **726**
-chain rows: Morocco 152 (151 communes + COM 95 « Maroc »), Tunisia 115
-(114 + COM 96 « Tunisie »), Algeria 459 (455 communes + the 4
-départements 91 Alger / 92 Oran / 93 Constantine / 94 Territoires du
-sud) — 720 communes, 4 départements, 2 overseas collectivités.
+The four partitions carry **disjoint (code, period) ranges** (verified on
+the real outputs), so a chain row matches at most one partition — the
+former-colonies partition reuses codes whose chain rows span consecutive
+historical periods (98204/98206/98207 Côte d'Ivoire/Soudan français/Niger
+×2, 98402 Comores then Mayotte, 98406 ×2, 98501 Établissements français de
+l'Inde ×2), each spec row mirroring one chain period exactly. As a
+defensive measure the raw (chain row, partition row) matches are deduped
+with `ROW_NUMBER() OVER (PARTITION BY uri ...)` = 1 — the most specific
+partition wins (tightest period, ties broken by partition key) — and any
+multiplicity is logged before the dedup; on the current data there is none
+(759 distinct URIs). The geometry_source of a filled row names the
+partition (`external_approx_morocco` / `external_approx_tunisia` /
+`external_approx_algeria`, or the per-territory former-colony vocabulary
+`external_approx_senegal`, `_mauritania`, `_annam`, …). On the current
+data the rule fills **759** chain rows: Morocco 152 (151 communes + COM 95
+« Maroc »), Tunisia 115 (114 + COM 96 « Tunisie »), Algeria 459 (455
+communes + the 4 départements 91 Alger / 92 Oran / 93 Constantine /
+94 Territoires du sud), former colonies 33 (all overseas collectivités)
+— 720 communes, 4 départements, 35 overseas collectivités.
 
 ### Parameters and influence
 
@@ -107,12 +123,14 @@ flowchart LR
     E11["11 · Morocco partition"] --> E14
     E12["12 · Tunisia partition"] --> E14
     E13["13 · Algeria partition"] --> E14
+    E15["15 · Former-colonies partition"] --> E14
     E14 --> OUT[(Final pipeline<br/>outputs)]
 ```
 
-Step 14 runs last in the never-fail add-on block (steps 10 to 14),
-after the three partition steps: it consumes their registered outputs
-and repoints the chain registry keys, so every downstream reader of the
+Step 14 runs last in the never-fail add-on block (steps 10 to 15), after
+the four partition steps — step 15 included, even though its number reads
+higher: the execution order is 13 → 15 → 14. It consumes their registered
+outputs and repoints the chain registry keys, so every downstream reader of the
 registry (and the final deliverables) sees the backfilled tables. It
 never fails the run: a partition that is not registered (its step
 failed or was skipped) is logged and skipped, the others still backfill,
@@ -137,6 +155,7 @@ directory is not even created.
 | Partitions optional | A partition registry key that is absent (or not a `GeoParquetFileMetadata`) is logged and skipped; with no partition at all the step returns without writing anything | partition collection loop |
 | Fill targets | Only the historical rows (`end_date IS NOT NULL`) with a NULL geometry of the three chain tables | `chain_tables` view + join |
 | Period-aware join | The chain row period must be contained in the partition period (`start_date >=`, `end_date <=`) — the INSEE code-reuse guard | `partition_join_selects` |
+| One fill per chain row | The raw (chain row, partition row) matches are deduped with `ROW_NUMBER() OVER (PARTITION BY uri ORDER BY tightest period, partition key)` = 1 — the most specific partition wins — and any multiplicity is logged before the dedup (defensive: with disjoint (code, period) ranges there is none today) | `external_geometry_fills` |
 | Row preservation | Every row of the three tables is exported; the join is a LEFT JOIN by `uri` and the projection is `SELECT t.* REPLACE (...)` — all columns (including `osm_id`) intact | export query |
 | Provenance | `geometry_source` becomes the partition source (`external_approx_*`) **only** on the filled rows; every other row keeps its source | `CASE` in the export query |
 | Registry | The three `insee_*` keys (communes, départements, collectivités) are replaced by the `14_processing` outputs — **last and atomically**, so any earlier failure leaves the registry pointing at the step-09 outputs | `current_stored_data.replace_data` loop |
@@ -146,7 +165,7 @@ directory is not even created.
 
 | | Detail |
 |---|---|
-| **Inputs** | Step-09 registry entries `insee_communes`, `insee_departements`, `insee_collectivites_outremer` (required); step-11/12/13 entries `morocco_protectorate_1943_1956`, `tunisia_protectorate_1943_1956`, `algeria_departments_1943_1962` (optional) |
+| **Inputs** | Step-09 registry entries `insee_communes`, `insee_departements`, `insee_collectivites_outremer` (required); step-11/12/13 entries `morocco_protectorate_1943_1956`, `tunisia_protectorate_1943_1956`, `algeria_departments_1943_1962` and step-15 entry `former_colonies_1943_2007` (optional) |
 | **Outputs** | `<work>/14_processing/{communes,departements,collectivites_outremer}.parquet`, `<work>/14_processing/external_geometry_coverage.csv` |
 | **Dependencies** | DuckDB + spatial extension (GEOMETRY type, `read_parquet` / `COPY`) |
 
@@ -155,8 +174,9 @@ directory is not even created.
 ```mermaid
 flowchart TD
     A[collect the registered partitions<br/>skip the missing ones,<br/>no-op when none] --> B[union the three chain tables<br/>into the chain_tables view]
-    B --> C[period-aware join:<br/>external_geometry_fills table<br/>one row per chain row to fill]
-    C --> D[per table: LEFT JOIN by uri,<br/>COALESCE geometry + CASE geometry_source]
+    B --> C[period-aware join:<br/>external_geometry_matches raw table]
+    C --> C2[dedup ROW_NUMBER:<br/>external_geometry_fills<br/>one row per chain row to fill]
+    C2 --> D[per table: LEFT JOIN by uri,<br/>COALESCE geometry + CASE geometry_source]
     D --> E[COPY TO 14_processing/&lt;entity&gt;.parquet<br/>every row preserved]
     E --> F[write external_geometry_coverage.csv<br/>+ per-partition unmatched-code warnings]
     F --> G[repoint the three registry keys<br/>at the 14_processing outputs]
@@ -177,7 +197,7 @@ flowchart TD
   `partition_join_selects` block — keep the `geometry IS NULL` condition,
   it is the never-overwrite guarantee.
 - Change the provenance naming: the `geometry_source` column of the
-  partition tables (written by steps 11–13) — this step copies it as-is.
+  partition tables (written by steps 11–13 and 15) — this step copies it as-is.
 
 ### Test the change
 
@@ -200,5 +220,5 @@ grep -c . /tmp/test-hist/14_processing/external_geometry_coverage.csv
 1. The backfill rule and business rules of this card.
 2. Docstring of `merge_external_approx_geometries` (rendered in the
    [processings API](../../reference/processings.md)).
-3. The step 11, 12 and 13 cards (« Position in the process ») when the
+3. The step 11, 12, 13 and 15 cards (« Position in the process ») when the
    partition contract (columns, registry keys, periods) changes.
