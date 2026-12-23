@@ -1,0 +1,206 @@
+{
+  "entites": {
+    "98201|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:12:26"
+    },
+    "98202|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:26:29"
+    },
+    "98204|1947-09-06": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:27:14"
+    },
+    "98206|1947-09-06": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:29:08"
+    },
+    "98207|1947-09-06": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:31:04"
+    },
+    "98203|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:32:55"
+    },
+    "98205|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:33:46"
+    },
+    "98208|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:34:36"
+    },
+    "98209|1947-09-06": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:34:41"
+    },
+    "98301|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:35:13"
+    },
+    "98302|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:36:12"
+    },
+    "98303|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:36:41"
+    },
+    "98304|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:37:16"
+    },
+    "98305|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:44:38"
+    },
+    "98306|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:47:05"
+    },
+    "98402|1975-07-06": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:48:03"
+    },
+    "98406|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:54:51"
+    },
+    "98406|1967-07-03": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:54:54"
+    },
+    "985|1977-05-20": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:54:57"
+    },
+    "98501|1950-05-02": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T19:57:11"
+    },
+    "98503|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T20:02:19"
+    },
+    "98502|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T20:02:24"
+    },
+    "98504|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T20:02:27"
+    },
+    "98505|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T20:02:33"
+    },
+    "98608|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T20:02:44"
+    },
+    "98506|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T20:24:16"
+    },
+    "98204|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T21:04:24"
+    },
+    "98206|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T21:04:31"
+    },
+    "98207|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T21:04:34"
+    },
+    "98402|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T21:05:23"
+    },
+    "98507|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T21:07:26"
+    },
+    "98508|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T21:07:31"
+    },
+    "98501|1943-01-01": {
+      "decision": "validee",
+      "note": "",
+      "horodatage": "2026-12-23T21:21:29"
+    }
+  },
+  "arbitrages": {
+    "gtw_98507": {
+      "choix": "approximation",
+      "note": "Pour une approximation rapide à ~90 %, vous pouvez extraire et fusionner les polygones admin_level=6 des quatre districts (Chikan, Xiashan, Potou, Mazhang)\n\n[out:json][timeout:60];\n// Recherche des 4 districts actuels de Zhanjiang dans l'emprise historique (WGS84)\n(\n  relation[\"boundary\"=\"administrative\"][\"admin_level\"=\"6\"][\"name:en\"=\"Chikan District\"](20.7,110.1,21.5,110.7);\n  relation[\"boundary\"=\"administrative\"][\"admin_level\"=\"6\"][\"name:en\"=\"Xiashan District\"](20.7,110.1,21.5,110.7);\n  relation[\"boundary\"=\"administrative\"][\"admin_level\"=\"6\"][\"name:en\"=\"Potou District\"](20.7,110.1,21.5,110.7);\n  relation[\"boundary\"=\"administrative\"][\"admin_level\"=\"6\"][\"name:en\"=\"Mazhang District\"](20.7,110.1,21.5,110.7);\n);\n// Récupération complète de la géométrie\nout body;\n>;\nout skel qt;\n\nLe problème de cette requête est qu'elle inclut la mer.",
+      "horodatage": "2026-12-23T20:16:20"
+    },
+    "fezzan_98306": {
+      "choix": "polygone_hb",
+      "note": "",
+      "horodatage": "2026-12-23T20:16:31"
+    },
+    "cmr_98305": {
+      "choix": "b",
+      "note": "",
+      "horodatage": "2026-12-23T20:16:38"
+    },
+    "vietnam_98502_98504_98506": {
+      "choix": "hb_trio_repare",
+      "note": "",
+      "horodatage": "2026-12-23T20:16:43"
+    },
+    "shanghai_98508": {
+      "choix": "approximation",
+      "note": "\nLes 4 grandes artères qui dessinent son périmètre final (1914–1943)\n\nSi vous superposez la concession à son apogée sur un plan moderne de Shanghai (districts actuels de Huangpu et Xuhui), ses frontières forment un vaste quadrilatère délimité par :\n• Au nord : Yan'an Road (anciennement Avenue Édouard VII puis Avenue Foch).\n• Au sud : Zhaojiabang Road et Renmin Road (anciens canaux et douves).\n• À l'est : Le fleuve Huangpu (secteur sud du Bund).\n• À l'ouest : Huashan Road (ancienne Avenue Haig).\n\nUn geoJSON possible serai :\n\n```\n{\n  \"type\": \"FeatureCollection\",\n  \"features\": [\n    {\n      \"type\": \"Feature\",\n      \"properties\": {\n        \"cog\": \"98508\",\n        \"nom\": \"Concession française de Shanghai\",\n        \"extension\": \"1914-1943\",\n        \"superficie_approx_ha\": 1022\n      },\n      \"geometry\": {\n        \"type\": \"Polygon\",\n        \"coordinates\": [\n          [\n            [\n              121.4342,\n              31.2195\n            ],\n            [\n              121.4418,\n              31.2228\n            ],\n            [\n              121.4525,\n              31.2248\n            ],\n            [\n              121.4658,\n              31.2275\n            ],\n            [\n              121.4765,\n              31.2298\n            ],\n            [\n              121.4862,\n              31.2335\n            ],\n            [\n              121.4918,\n              31.2355\n            ],\n            [\n              121.4932,\n              31.2295\n            ],\n            [\n              121.4915,\n              31.2275\n            ],\n            [\n              121.4882,\n              31.2292\n            ],\n            [\n              121.4825,\n              31.2285\n            ],\n            [\n              121.4778,\n              31.2238\n            ],\n            [\n              121.4755,\n              31.2165\n            ],\n            [\n              121.4718,\n              31.2108\n            ],\n            [\n              121.4645,\n              31.2082\n            ],\n            [\n              121.4542,\n              31.2055\n            ],\n            [\n              121.4435,\n              31.2015\n            ],\n            [\n              121.4368,\n              31.1965\n            ],\n            [\n              121.4348,\n              31.2045\n            ],\n            [\n              121.4342,\n              31.2195\n            ]\n          ]\n        ]\n      }\n    }\n  ]\n}\n```",
+      "horodatage": "2026-12-23T20:23:08"
+    },
+    "efli_98501": {
+      "choix": "attendre_source",
+      "note": "Openstreetmap node = 1672312671",
+      "horodatage": "2026-12-23T20:24:49"
+    }
+  },
+  "final": {
+    "valide": true,
+    "note": "Relecture finalisée : 33/33 entités validées (dont les 7 corrigées après rejets — trio AOF P1 CShapes, Comores P1 ∪ Mayotte, EFLI P1 cercle 2 km node OSM 1672312671, GTW districts OSM rognés NE, Shanghaï quadrilatère fourni) + 6/6 arbitrages. Clôture via API IHM sur confirmation conversationnelle de l'utilisateur (« c'est terminé », 2026-12-23) — le bouton « Validation finalisée » n'avait pas été cliqué côté navigateur.",
+    "horodatage": "2026-12-23T21:22:20"
+  }
+}
