@@ -9,19 +9,22 @@ from ..metadata import GeoParquetFileMetadata, InfoCurrentStoredData
 logger = logging.getLogger(__name__)
 
 
-# Registry keys of the three approximate external partitions, as registered by
-# their add-on steps (11: Morocco, 12: Tunisia, 13: Algeria). Each is a
-# GeoParquetFileMetadata carrying the partition contour of every entity of the
-# protectorate / department partition, with its INSEE code, its 1943-19xx
-# period and an ``external_approx_*`` geometry_source.
+# Registry keys of the four approximate external partitions, as registered by
+# their add-on steps (11: Morocco, 12: Tunisia, 13: Algeria, 15: the former
+# French colonies and concessions). Each is a GeoParquetFileMetadata carrying
+# the partition contour of every entity of the protectorate / department /
+# former-colony partition, with its INSEE code, its period and an
+# ``external_approx_*`` geometry_source.
 MOROCCO_PARTITION_REGISTRY_KEY = "morocco_protectorate_1943_1956"
 TUNISIA_PARTITION_REGISTRY_KEY = "tunisia_protectorate_1943_1956"
 ALGERIA_PARTITION_REGISTRY_KEY = "algeria_departments_1943_1962"
+FORMER_COLONIES_PARTITION_REGISTRY_KEY = "former_colonies_1943_2007"
 
 PARTITION_REGISTRY_KEYS: tuple[str, ...] = (
     MOROCCO_PARTITION_REGISTRY_KEY,
     TUNISIA_PARTITION_REGISTRY_KEY,
     ALGERIA_PARTITION_REGISTRY_KEY,
+    FORMER_COLONIES_PARTITION_REGISTRY_KEY,
 )
 
 # Registry keys of the chain tables backfilled by this step: the three tables
@@ -45,15 +48,16 @@ def merge_external_approx_geometries(
 ) -> None:
     """Backfill the chain tables from the external approximate partitions.
 
-    The Morocco (1943-1956), Tunisia (1943-1956) and Algeria (1943-1962)
-    partitions of steps 11 to 13 carry the approximate contours of the
-    entities of the French protectorates and of the four French departments
-    of Algeria. Those entities mostly disappeared with the independences: in
-    the COG chain they are historical rows (``end_date`` not null) that step
-    09 could not deduce (no successor, no Admin Express layer) and therefore
-    left with a NULL geometry. This step fills those NULL geometries from the
-    partition contours, so the chain carries the approximate overseas contours
-    alongside the deduced metropolitan ones.
+    The Morocco (1943-1956), Tunisia (1943-1956), Algeria (1943-1962) and
+    former-colonies (1943-2007) partitions of steps 11 to 13 and 15 carry
+    the approximate contours of the entities of the French protectorates, of
+    the four French departments of Algeria and of the former French colonies
+    and concessions. Those entities mostly disappeared with the
+    independences: in the COG chain they are historical rows (``end_date``
+    not null) that step 09 could not deduce (no successor, no Admin Express
+    layer) and therefore left with a NULL geometry. This step fills those
+    NULL geometries from the partition contours, so the chain carries the
+    approximate overseas contours alongside the deduced metropolitan ones.
 
     The join is **data-driven and period-aware** — the INSEE code alone is
     never enough, because INSEE reuses codes after a gap (95101 is both the
@@ -70,15 +74,26 @@ def merge_external_approx_geometries(
       former entity (within the protectorate period) from the later one
       reusing the code (outside it).
 
-    The partitions carry disjoint INSEE code ranges, so a chain row matches at
-    most one partition; a partition code may match several chain rows (a code
-    reused by several consecutive historical rows of the same territory, e.g.
-    the three Berrouaghia rows of 91202), each filled with the same contour.
+    The partitions carry **disjoint (code, period) ranges**, so a chain row
+    matches at most one partition row: the protectorate partitions cover
+    disjoint code ranges, and the former-colonies partition mirrors the chain
+    periods of the codes it reuses between consecutive historical rows
+    (98402 Comores then Mayotte, 98501 ×2, 98406 ×2, 98204/98206/98207 ×2 —
+    adjacent non-overlapping periods by construction). The ``ROW_NUMBER``
+    dedup below is a defensive hardening for future multi-period code reuse:
+    if a chain row ever matched several partition rows, the most specific
+    partition wins (tightest period, ties broken by partition key) and the
+    multiplicity is logged. A partition code may still match several chain
+    rows (a code reused by several consecutive historical rows of the same
+    territory, e.g. the three Berrouaghia rows of 91202), each filled with
+    the same contour.
 
     Every row of the three backfilled tables is preserved; only the NULL
     geometries of the matched historical rows are filled, with the partition
     ``geometry_source`` (``external_approx_morocco`` / ``_tunisia`` /
-    ``_algeria``). The ``osm_id`` of those rows stays null (they were never
+    ``_algeria``, and for the former colonies the per-territory
+    ``external_approx_<historical English name>`` vocabulary of the curated
+    spec). The ``osm_id`` of those rows stays null (they were never
     filled from OSM). The ``09_processing`` outputs are never rewritten: the
     enriched tables are written to ``output_dir`` (``14_processing``) and the
     three registry keys are repointed there **last**, so any failure above
@@ -100,7 +115,8 @@ def merge_external_approx_geometries(
     """
     logger.info(
         "Merging the external approximate partitions (Morocco, Tunisia and "
-        "Algeria protectorates/departments) into the chain tables"
+        "Algeria protectorates/departments, former French colonies and "
+        "concessions) into the chain tables"
     )
 
     # Partitions: optional add-ons — skip the ones that are not registered
@@ -163,10 +179,12 @@ def merge_external_approx_geometries(
         """
     )
 
-    # The fills: one row per chain row to backfill, carrying the chain row
-    # identity and period, its entity table, and the partition contour and
-    # source. A partition row joins the chain union on the period-aware rule
-    # above; only rows with a partition contour are kept.
+    # The raw matches: one row per (chain row, partition row) match, carrying
+    # the chain row identity and period, its entity table, the partition
+    # contour and source, and the partition period. A chain row should match
+    # at most one partition row (the partitions carry disjoint
+    # (code, period) ranges — see the docstring); the ROW_NUMBER dedup below
+    # is a defensive hardening for future multi-period code reuse.
     partition_join_selects = " UNION ALL ".join(
         f"""
         SELECT
@@ -178,7 +196,9 @@ def merge_external_approx_geometries(
             c.registry_key,
             p.geometry,
             p.geometry_source,
-            '{registry_key}' AS partition_key
+            '{registry_key}' AS partition_key,
+            p.start_date AS partition_start_date,
+            p.end_date AS partition_end_date
         FROM read_parquet('{metadata.path.resolve()!s}') p
         JOIN chain_tables c ON c.insee_code = p.insee_code
             AND c.geometry IS NULL
@@ -191,8 +211,61 @@ def merge_external_approx_geometries(
     )
     duckdb_connection.execute(
         f"""
-        CREATE OR REPLACE TEMPORARY TABLE external_geometry_fills AS
+        CREATE OR REPLACE TEMPORARY TABLE external_geometry_matches AS
         {partition_join_selects}
+        """
+    )
+    # Log the unexpected multiplicity (several partition rows matching the
+    # same chain row) before the dedup — with the disjoint (code, period)
+    # ranges there should be none, so a non-empty result flags a partition
+    # overlap worth investigating.
+    multi_matches = duckdb_connection.execute(
+        """
+        SELECT uri, count(*) AS n, string_agg(DISTINCT partition_key, ', ')
+        FROM external_geometry_matches
+        GROUP BY uri
+        HAVING count(*) > 1
+        ORDER BY n DESC, uri
+        """
+    ).fetchall()
+    if multi_matches:
+        preview = ", ".join(
+            f"{uri} ({n}× {keys})" for uri, n, keys in multi_matches[:10]
+        )
+        logger.warning(
+            f"{len(multi_matches)} chain rows matched several partition rows "
+            f"({preview}{' …' if len(multi_matches) > 10 else ''}) — the most "
+            "specific partition wins (tightest period, ties broken by "
+            "partition key)"
+        )
+    # The fills: one row per chain row to backfill — the defensive ROW_NUMBER
+    # dedup keeps a single deterministic match per uri (the most specific
+    # partition wins: tightest period, ties broken by partition key and
+    # partition start date).
+    duckdb_connection.execute(
+        """
+        CREATE OR REPLACE TEMPORARY TABLE external_geometry_fills AS
+        SELECT uri,
+               insee_code,
+               label,
+               start_date,
+               end_date,
+               registry_key,
+               geometry,
+               geometry_source,
+               partition_key
+        FROM (
+            SELECT *,
+                   row_number() OVER (
+                       PARTITION BY uri
+                       ORDER BY date_diff('day', partition_start_date,
+                                            partition_end_date),
+                                partition_key,
+                                partition_start_date
+                   ) AS match_rank
+            FROM external_geometry_matches
+        )
+        WHERE match_rank = 1
         """
     )
     fill_count = duckdb_connection.execute(
@@ -319,8 +392,7 @@ def _write_external_geometry_coverage_report(
             "partition": partition_key,
             "geometry_source": geometry_source,
         }
-        for registry_key, uri, insee_code, label, start_date, end_date,
-        partition_key, geometry_source in query_rows
+        for registry_key, uri, insee_code, label, start_date, end_date, partition_key, geometry_source in query_rows
     ]
     with open(report_path, mode="w", newline="", encoding="utf-8") as report_file:
         writer = csv.DictWriter(
@@ -355,7 +427,11 @@ def _write_external_geometry_coverage_report(
         unmatched_codes = [insee_code for (insee_code,) in unmatched]
         if unmatched_codes:
             preview = ", ".join(unmatched_codes[:50])
-            suffix = f" (+{len(unmatched_codes) - 50} more)" if len(unmatched_codes) > 50 else ""
+            suffix = (
+                f" (+{len(unmatched_codes) - 50} more)"
+                if len(unmatched_codes) > 50
+                else ""
+            )
             logger.warning(
                 f"{registry_key}: {len(unmatched_codes)} partition codes found "
                 f"no eligible chain row: {preview}{suffix}"
