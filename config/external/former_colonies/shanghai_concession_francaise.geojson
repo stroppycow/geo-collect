@@ -1,0 +1,112 @@
+{
+ "type": "FeatureCollection",
+ "name": "Concession française de Shanghaï (98508)",
+ "licence": "géométrie utilisateur (domaine public — fournie pour ce dépôt)",
+ "source": "fournie par l'utilisateur en phase 0b",
+ "extracted": "2026-12-23",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "cog": "98508",
+    "nom": "Concession française de Shanghai",
+    "extension": "1914-1943",
+    "superficie_approx_ha": 1022,
+    "builder": "user_polygon",
+    "geometry_source": "external_approx_french_concession_shanghai",
+    "confiance": "medium",
+    "needs_review": true,
+    "source": "quadrilatère 20 sommets fourni par l'utilisateur — arbitrage IHM shanghai_98508=approximation (2026-12-23T20:23:08) ; bornes : nord Yan'an Rd (anc. Avenue Édouard VII/Foch), sud Zhaojiabang-Renmin Rd, est Huangpu, ouest Huashan Rd",
+    "note_surface": "962 ha calculés au sphéroïde vs ~1 022 ha déclarés (Δ ~6 %)",
+    "extracted": "2026-12-23"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       121.4342,
+       31.2195
+      ],
+      [
+       121.4418,
+       31.2228
+      ],
+      [
+       121.4525,
+       31.2248
+      ],
+      [
+       121.4658,
+       31.2275
+      ],
+      [
+       121.4765,
+       31.2298
+      ],
+      [
+       121.4862,
+       31.2335
+      ],
+      [
+       121.4918,
+       31.2355
+      ],
+      [
+       121.4932,
+       31.2295
+      ],
+      [
+       121.4915,
+       31.2275
+      ],
+      [
+       121.4882,
+       31.2292
+      ],
+      [
+       121.4825,
+       31.2285
+      ],
+      [
+       121.4778,
+       31.2238
+      ],
+      [
+       121.4755,
+       31.2165
+      ],
+      [
+       121.4718,
+       31.2108
+      ],
+      [
+       121.4645,
+       31.2082
+      ],
+      [
+       121.4542,
+       31.2055
+      ],
+      [
+       121.4435,
+       31.2015
+      ],
+      [
+       121.4368,
+       31.1965
+      ],
+      [
+       121.4348,
+       31.2045
+      ],
+      [
+       121.4342,
+       31.2195
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+comptoir,statut_1943,statut_1950,forme_geoboundaries,niveau,approximations,notes
+Pondichéry,présent,présent,Puducherry,ADM1,,"chef-lieu de l'Union des territoires de Puducherry ; les 4 comptoirs forment l'ADM1 « Puducherry » (501,4 km²)"
+Karaikal,présent,présent,Puducherry,ADM1,,
+Mahé,présent,présent,Puducherry,ADM1,,
+Yanam,présent,présent,Puducherry,ADM1,,
+Chandernagor,présent,"absent (rattachement de facto au Bengale-Ouest le 1950-05-02 — coupure COG ; référendum juin 1949, loi n° 49-698)",(aucune),,cercle de rayon 2 km (72 sommets) centré sur le node OSM 1672312671 (Chandannagar),"aucune source géométrique fiable (geoBoundaries IND ADM1-4 et OSM vérifiés en phase 0a : way 369988308 = fragment de 0,3 ha, Nominatim = uniquement le nœud place). Cercle proposé par l'utilisateur (rejet IHM 2026-12-23T21:08:39) ; surestime le comptoir historique (~2-4 km²). Paramètres : entites.csv, ligne 98501|1943-01-01, colonne parametres.cercle"
