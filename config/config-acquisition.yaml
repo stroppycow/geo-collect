@@ -50,7 +50,18 @@ geoboundaries:
   # exclusion level (ADM1/ADM2) is fetched for TUN. The DZA ADM0 table
   # (country boundary) is the emprise base of the step 13 Algeria
   # partition — the 1943-1962 French Algeria covers the whole of the
-  # current country, no exclusion level is fetched for DZA.
+  # current country, no exclusion level is fetched for DZA. The step 15
+  # former-colonies partition consumes the ADM0 (country boundary) tables
+  # of the 21 former-colony countries below — the historical territories
+  # behind the 33 NULL-geometry rows of collectivites_outremer (AOF, AEF,
+  # Indochine, Extrême-Orient, Océan Indien, Pacifique) — plus two extra
+  # tables: CMR ADM1 (the North-West and South-West regions, the ex-
+  # British Southern Cameroons, subtracted from the Cameroon ADM0 to keep
+  # the French Cameroon alone — IHM arbitration "b") and the IND tables
+  # (the ADM1 "Puducherry" shape is the union of the 4 remaining French
+  # India enclaves; ADM0/ADM2 document the absence of any Chandernagor
+  # boundary shape at those levels — the continental factory is
+  # approximated by a circle around the OSM node 1672312671).
   api_url: "https://www.geoboundaries.org/api/current/gbOpen"
   countries:
     - iso3: "MAR"
@@ -61,6 +72,86 @@ geoboundaries:
       levels:
         - "ADM0"
     - iso3: "DZA"
+      levels:
+        - "ADM0"
+    # AOF (Afrique de l'Ouest) — lignes 98201-98209
+    - iso3: "MRT"
+      levels:
+        - "ADM0"
+    - iso3: "SEN"
+      levels:
+        - "ADM0"
+    - iso3: "GIN"
+      levels:
+        - "ADM0"
+    - iso3: "CIV"
+      levels:
+        - "ADM0"
+    - iso3: "BEN"
+      levels:
+        - "ADM0"
+    - iso3: "NER"
+      levels:
+        - "ADM0"
+    - iso3: "TGO"
+      levels:
+        - "ADM0"
+    - iso3: "BFA"
+      levels:
+        - "ADM0"
+    - iso3: "MLI"
+      levels:
+        - "ADM0"
+    # AEF (Afrique équatoriale) — lignes 98301-98306 ; CMR ADM1 pour la
+    # variante « Cameroun français » (arbitrage IHM 98305 = b)
+    - iso3: "GAB"
+      levels:
+        - "ADM0"
+    - iso3: "COG"
+      levels:
+        - "ADM0"
+    - iso3: "CAF"
+      levels:
+        - "ADM0"
+    - iso3: "TCD"
+      levels:
+        - "ADM0"
+    - iso3: "CMR"
+      levels:
+        - "ADM0"
+        - "ADM1"
+    # Indochine — lignes 98502-98506
+    - iso3: "KHM"
+      levels:
+        - "ADM0"
+    - iso3: "LAO"
+      levels:
+        - "ADM0"
+    - iso3: "VNM"
+      levels:
+        - "ADM0"
+    # Extrême-Orient — lignes 98501/98507/98508 : IND ADM1 « Puducherry »
+    # (4 enclaves EFLI), ADM0/ADM2 pour documenter l'absence de
+    # Chandernagor ; Kouang-Tchéou-Wan et Shanghaï utilisent des assets
+    # curés (OSM + masque terrestre Natural Earth / quadrilatère
+    # utilisateur), pas de table CHN
+    - iso3: "IND"
+      levels:
+        - "ADM0"
+        - "ADM1"
+        - "ADM2"
+    # Océan Indien — lignes 98402/98406/985
+    - iso3: "DJI"
+      levels:
+        - "ADM0"
+    - iso3: "COM"
+      levels:
+        - "ADM0"
+    - iso3: "MYT"
+      levels:
+        - "ADM0"
+    # Pacifique — ligne 98608
+    - iso3: "VUT"
       levels:
         - "ADM0"
   backoff_factor: 1.0
