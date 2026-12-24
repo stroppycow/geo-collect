@@ -154,6 +154,558 @@ geoboundaries:
     - iso3: "VUT"
       levels:
         - "ADM0"
+    # Étape 15 — pays et territoires étrangers (COG) : contours ADM0
+    # actuels des lignes actuel+ISO de la spec
+    # config/external/foreign_territories/entites.csv (183 ISO3, ODbL).
+    - iso3: "ABW"
+      levels:
+        - "ADM0"
+    - iso3: "AFG"
+      levels:
+        - "ADM0"
+    - iso3: "AGO"
+      levels:
+        - "ADM0"
+    - iso3: "ALB"
+      levels:
+        - "ADM0"
+    - iso3: "AND"
+      levels:
+        - "ADM0"
+    - iso3: "ARE"
+      levels:
+        - "ADM0"
+    - iso3: "ARG"
+      levels:
+        - "ADM0"
+    - iso3: "ARM"
+      levels:
+        - "ADM0"
+    - iso3: "ATA"
+      levels:
+        - "ADM0"
+    - iso3: "ATG"
+      levels:
+        - "ADM0"
+    - iso3: "AUS"
+      levels:
+        - "ADM0"
+    - iso3: "AUT"
+      levels:
+        - "ADM0"
+    - iso3: "AZE"
+      levels:
+        - "ADM0"
+    - iso3: "BDI"
+      levels:
+        - "ADM0"
+    - iso3: "BEL"
+      levels:
+        - "ADM0"
+    - iso3: "BES"
+      levels:
+        - "ADM0"
+    - iso3: "BGD"
+      levels:
+        - "ADM0"
+    - iso3: "BGR"
+      levels:
+        - "ADM0"
+    - iso3: "BHR"
+      levels:
+        - "ADM0"
+    - iso3: "BHS"
+      levels:
+        - "ADM0"
+    - iso3: "BIH"
+      levels:
+        - "ADM0"
+    - iso3: "BLR"
+      levels:
+        - "ADM0"
+    - iso3: "BLZ"
+      levels:
+        - "ADM0"
+    - iso3: "BOL"
+      levels:
+        - "ADM0"
+    - iso3: "BRA"
+      levels:
+        - "ADM0"
+    - iso3: "BRB"
+      levels:
+        - "ADM0"
+    - iso3: "BRN"
+      levels:
+        - "ADM0"
+    - iso3: "BTN"
+      levels:
+        - "ADM0"
+    - iso3: "BWA"
+      levels:
+        - "ADM0"
+    - iso3: "CAN"
+      levels:
+        - "ADM0"
+    - iso3: "CHE"
+      levels:
+        - "ADM0"
+    - iso3: "CHL"
+      levels:
+        - "ADM0"
+    - iso3: "CHN"
+      levels:
+        - "ADM0"
+    - iso3: "COD"
+      levels:
+        - "ADM0"
+    - iso3: "COK"
+      levels:
+        - "ADM0"
+    - iso3: "COL"
+      levels:
+        - "ADM0"
+    - iso3: "CPV"
+      levels:
+        - "ADM0"
+    - iso3: "CRI"
+      levels:
+        - "ADM0"
+    - iso3: "CUB"
+      levels:
+        - "ADM0"
+    - iso3: "CUW"
+      levels:
+        - "ADM0"
+    - iso3: "CYP"
+      levels:
+        - "ADM0"
+    - iso3: "CZE"
+      levels:
+        - "ADM0"
+    - iso3: "DEU"
+      levels:
+        - "ADM0"
+    - iso3: "DMA"
+      levels:
+        - "ADM0"
+    - iso3: "DNK"
+      levels:
+        - "ADM0"
+    - iso3: "DOM"
+      levels:
+        - "ADM0"
+    - iso3: "ECU"
+      levels:
+        - "ADM0"
+    - iso3: "EGY"
+      levels:
+        - "ADM0"
+    - iso3: "ERI"
+      levels:
+        - "ADM0"
+    - iso3: "ESP"
+      levels:
+        - "ADM0"
+    - iso3: "EST"
+      levels:
+        - "ADM0"
+    - iso3: "ETH"
+      levels:
+        - "ADM0"
+    - iso3: "FIN"
+      levels:
+        - "ADM0"
+    - iso3: "FJI"
+      levels:
+        - "ADM0"
+    - iso3: "FRA"
+      levels:
+        - "ADM0"
+    - iso3: "FRO"
+      levels:
+        - "ADM0"
+    - iso3: "FSM"
+      levels:
+        - "ADM0"
+    - iso3: "GBR"
+      levels:
+        - "ADM0"
+    - iso3: "GEO"
+      levels:
+        - "ADM0"
+    - iso3: "GHA"
+      levels:
+        - "ADM0"
+    - iso3: "GIB"
+      levels:
+        - "ADM0"
+    - iso3: "GMB"
+      levels:
+        - "ADM0"
+    - iso3: "GNB"
+      levels:
+        - "ADM0"
+    - iso3: "GNQ"
+      levels:
+        - "ADM0"
+    - iso3: "GRC"
+      levels:
+        - "ADM0"
+    - iso3: "GRD"
+      levels:
+        - "ADM0"
+    - iso3: "GRL"
+      levels:
+        - "ADM0"
+    - iso3: "GTM"
+      levels:
+        - "ADM0"
+    - iso3: "GUY"
+      levels:
+        - "ADM0"
+    - iso3: "HND"
+      levels:
+        - "ADM0"
+    - iso3: "HRV"
+      levels:
+        - "ADM0"
+    - iso3: "HTI"
+      levels:
+        - "ADM0"
+    - iso3: "HUN"
+      levels:
+        - "ADM0"
+    - iso3: "IDN"
+      levels:
+        - "ADM0"
+    - iso3: "IRL"
+      levels:
+        - "ADM0"
+    - iso3: "IRN"
+      levels:
+        - "ADM0"
+    - iso3: "IRQ"
+      levels:
+        - "ADM0"
+    - iso3: "ISL"
+      levels:
+        - "ADM0"
+    - iso3: "ISR"
+      levels:
+        - "ADM0"
+    - iso3: "ITA"
+      levels:
+        - "ADM0"
+    - iso3: "JAM"
+      levels:
+        - "ADM0"
+    - iso3: "JOR"
+      levels:
+        - "ADM0"
+    - iso3: "JPN"
+      levels:
+        - "ADM0"
+    - iso3: "KAZ"
+      levels:
+        - "ADM0"
+    - iso3: "KEN"
+      levels:
+        - "ADM0"
+    - iso3: "KGZ"
+      levels:
+        - "ADM0"
+    - iso3: "KIR"
+      levels:
+        - "ADM0"
+    - iso3: "KNA"
+      levels:
+        - "ADM0"
+    - iso3: "KOR"
+      levels:
+        - "ADM0"
+    - iso3: "KWT"
+      levels:
+        - "ADM0"
+    - iso3: "LBN"
+      levels:
+        - "ADM0"
+    - iso3: "LBR"
+      levels:
+        - "ADM0"
+    - iso3: "LBY"
+      levels:
+        - "ADM0"
+    - iso3: "LCA"
+      levels:
+        - "ADM0"
+    - iso3: "LIE"
+      levels:
+        - "ADM0"
+    - iso3: "LKA"
+      levels:
+        - "ADM0"
+    - iso3: "LSO"
+      levels:
+        - "ADM0"
+    - iso3: "LTU"
+      levels:
+        - "ADM0"
+    - iso3: "LUX"
+      levels:
+        - "ADM0"
+    - iso3: "LVA"
+      levels:
+        - "ADM0"
+    - iso3: "MCO"
+      levels:
+        - "ADM0"
+    - iso3: "MDA"
+      levels:
+        - "ADM0"
+    - iso3: "MDG"
+      levels:
+        - "ADM0"
+    - iso3: "MDV"
+      levels:
+        - "ADM0"
+    - iso3: "MEX"
+      levels:
+        - "ADM0"
+    - iso3: "MHL"
+      levels:
+        - "ADM0"
+    - iso3: "MKD"
+      levels:
+        - "ADM0"
+    - iso3: "MLT"
+      levels:
+        - "ADM0"
+    - iso3: "MMR"
+      levels:
+        - "ADM0"
+    - iso3: "MNE"
+      levels:
+        - "ADM0"
+    - iso3: "MNG"
+      levels:
+        - "ADM0"
+    - iso3: "MOZ"
+      levels:
+        - "ADM0"
+    - iso3: "MUS"
+      levels:
+        - "ADM0"
+    - iso3: "MWI"
+      levels:
+        - "ADM0"
+    - iso3: "MYS"
+      levels:
+        - "ADM0"
+    - iso3: "NAM"
+      levels:
+        - "ADM0"
+    - iso3: "NGA"
+      levels:
+        - "ADM0"
+    - iso3: "NIC"
+      levels:
+        - "ADM0"
+    - iso3: "NIU"
+      levels:
+        - "ADM0"
+    - iso3: "NLD"
+      levels:
+        - "ADM0"
+    - iso3: "NOR"
+      levels:
+        - "ADM0"
+    - iso3: "NPL"
+      levels:
+        - "ADM0"
+    - iso3: "NRU"
+      levels:
+        - "ADM0"
+    - iso3: "NZL"
+      levels:
+        - "ADM0"
+    - iso3: "OMN"
+      levels:
+        - "ADM0"
+    - iso3: "PAK"
+      levels:
+        - "ADM0"
+    - iso3: "PAN"
+      levels:
+        - "ADM0"
+    - iso3: "PCN"
+      levels:
+        - "ADM0"
+    - iso3: "PER"
+      levels:
+        - "ADM0"
+    - iso3: "PHL"
+      levels:
+        - "ADM0"
+    - iso3: "PLW"
+      levels:
+        - "ADM0"
+    - iso3: "PNG"
+      levels:
+        - "ADM0"
+    - iso3: "POL"
+      levels:
+        - "ADM0"
+    - iso3: "PRK"
+      levels:
+        - "ADM0"
+    - iso3: "PRT"
+      levels:
+        - "ADM0"
+    - iso3: "PRY"
+      levels:
+        - "ADM0"
+    - iso3: "PSE"
+      levels:
+        - "ADM0"
+    - iso3: "QAT"
+      levels:
+        - "ADM0"
+    - iso3: "ROU"
+      levels:
+        - "ADM0"
+    - iso3: "RUS"
+      levels:
+        - "ADM0"
+    - iso3: "RWA"
+      levels:
+        - "ADM0"
+    - iso3: "SAU"
+      levels:
+        - "ADM0"
+    - iso3: "SDN"
+      levels:
+        - "ADM0"
+    - iso3: "SGP"
+      levels:
+        - "ADM0"
+    - iso3: "SHN"
+      levels:
+        - "ADM0"
+    - iso3: "SLB"
+      levels:
+        - "ADM0"
+    - iso3: "SLE"
+      levels:
+        - "ADM0"
+    - iso3: "SLV"
+      levels:
+        - "ADM0"
+    - iso3: "SMR"
+      levels:
+        - "ADM0"
+    - iso3: "SOM"
+      levels:
+        - "ADM0"
+    - iso3: "SRB"
+      levels:
+        - "ADM0"
+    - iso3: "SSD"
+      levels:
+        - "ADM0"
+    - iso3: "STP"
+      levels:
+        - "ADM0"
+    - iso3: "SUR"
+      levels:
+        - "ADM0"
+    - iso3: "SVK"
+      levels:
+        - "ADM0"
+    - iso3: "SVN"
+      levels:
+        - "ADM0"
+    - iso3: "SWE"
+      levels:
+        - "ADM0"
+    - iso3: "SWZ"
+      levels:
+        - "ADM0"
+    - iso3: "SYC"
+      levels:
+        - "ADM0"
+    - iso3: "SYR"
+      levels:
+        - "ADM0"
+    - iso3: "THA"
+      levels:
+        - "ADM0"
+    - iso3: "TJK"
+      levels:
+        - "ADM0"
+    - iso3: "TKM"
+      levels:
+        - "ADM0"
+    - iso3: "TLS"
+      levels:
+        - "ADM0"
+    - iso3: "TON"
+      levels:
+        - "ADM0"
+    - iso3: "TTO"
+      levels:
+        - "ADM0"
+    - iso3: "TUR"
+      levels:
+        - "ADM0"
+    - iso3: "TUV"
+      levels:
+        - "ADM0"
+    - iso3: "TWN"
+      levels:
+        - "ADM0"
+    - iso3: "TZA"
+      levels:
+        - "ADM0"
+    - iso3: "UGA"
+      levels:
+        - "ADM0"
+    - iso3: "UKR"
+      levels:
+        - "ADM0"
+    - iso3: "URY"
+      levels:
+        - "ADM0"
+    - iso3: "USA"
+      levels:
+        - "ADM0"
+    - iso3: "UZB"
+      levels:
+        - "ADM0"
+    - iso3: "VAT"
+      levels:
+        - "ADM0"
+    - iso3: "VCT"
+      levels:
+        - "ADM0"
+    - iso3: "VEN"
+      levels:
+        - "ADM0"
+    - iso3: "WSM"
+      levels:
+        - "ADM0"
+    - iso3: "YEM"
+      levels:
+        - "ADM0"
+    - iso3: "ZAF"
+      levels:
+        - "ADM0"
+    - iso3: "ZMB"
+      levels:
+        - "ADM0"
+    - iso3: "ZWE"
+      levels:
+        - "ADM0"
   backoff_factor: 1.0
   max_retries: 5
   connect_timeout: 20
