@@ -20,6 +20,14 @@ from ..utils.offline import send_or_use_cache_first_raw, send_or_use_offline_raw
 
 logger = logging.getLogger(__name__)
 
+# gbOpen release files are single FeatureCollection JSON documents, and the
+# largest current releases reach ~122 MB (NZL ADM0) — above DuckDB's default
+# 16 MiB per-object JSON limit, which makes ``ST_Read`` fail the whole
+# step-10 loop on those countries. ``read_json_auto``'s ``maximum_object_size``
+# lifts the limit; its GeoJSON reader flattens the features exactly like
+# ``ST_Read`` (verified: identical rows, spheroid areas and point counts).
+GEOJSON_MAXIMUM_OBJECT_SIZE = 300_000_000
+
 # Columns of the converted boundary tables: the geoBoundaries gbOpen
 # feature properties (snake_cased) plus the download identity, so each
 # table is self-describing.
@@ -43,12 +51,19 @@ def _convert_geojson_to_parquet(
     level: str,
 ) -> int:
     """Convert one geoBoundaries GeoJSON release file to GeoParquet (pure
-    DuckDB spatial — ``ST_Read``, no new dependency) and return the feature
-    count.
+    DuckDB — ``read_json_auto``'s GeoJSON reader, no new dependency) and
+    return the feature count.
 
     The gbOpen feature properties (``shapeName``, ``shapeISO``, ``shapeID``,
     ``shapeGroup``, ``shapeType``) keep their names snake_cased; the
     download identity (``iso3``, ``level``) is added as constant columns.
+
+    ``read_json_auto`` replaces ``ST_Read``: gbOpen releases are single
+    FeatureCollection JSON documents and some exceed the 16 MiB per-object
+    limit of ``ST_Read``'s GeoJSON reader (NZL ADM0 is ~122 MB), which
+    would fail the whole step-10 loop. ``maximum_object_size`` lifts that
+    limit; both readers return the same rows, spheroid areas and point
+    counts (verified on ADM0/ADM1 samples).
     """
     duckdb_conn.execute("SET geometry_always_xy = true")
     duckdb_conn.execute(
@@ -62,8 +77,11 @@ def _convert_geojson_to_parquet(
                 shapeID AS shape_id,
                 shapeGroup AS shape_group,
                 shapeType AS shape_type,
-                geom AS geometry
-            FROM ST_Read('{geojson_path.resolve()}')
+                geometry
+            FROM read_json_auto(
+                '{geojson_path.resolve()}',
+                maximum_object_size := {GEOJSON_MAXIMUM_OBJECT_SIZE}
+            )
         ) TO '{parquet_path.resolve()}' (FORMAT PARQUET)
         """
     )
