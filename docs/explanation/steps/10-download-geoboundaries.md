@@ -11,9 +11,11 @@
     consumed by step 11 (Morocco protectorate partition), the Tunisia
     ADM0 table consumed by step 12 (Tunisia protectorate partition),
     the Algeria ADM0 table consumed by step 13 (Algeria departments
-    partition) and the 21 former-colony countries ADM0 tables + CMR ADM1 +
-    IND ADM1/ADM2 consumed by step 14 (former-colonies partition) — the
-    last three groups added by configuration alone, as promised. An add-on
+    partition), the 21 former-colony countries ADM0 tables + CMR ADM1 +
+    IND ADM1/ADM2 consumed by step 14 (former-colonies partition) and the
+    207-country ADM0 tables consumed by step 15 (foreign-territories
+    partition) — the last two groups added by configuration alone, as
+    promised. An add-on
     infrastructure step: it **never fails the run** (to be revisited when the
     first non-add-on consumer appears).
 
@@ -27,9 +29,10 @@ consumer. The COG chain (steps 01–09) covers metropolitan France and the
 DROM; former protectorates and other foreign territories have no COG
 successor, and their current boundaries come from external sources — the
 step 11 Morocco partition is the first consumer, the step 12 Tunisia
-partition the second, the step 13 Algeria partition the third and the
-step 14 former-colonies partition the fourth (all added by configuration
-alone), further countries will be added the same
+partition the second, the step 13 Algeria partition the third, the
+step 14 former-colonies partition the fourth and the step 15
+foreign-territories partition the fifth (207 ADM0 tables — all added by
+configuration alone), further countries will be added the same
 way.
 
 ### Why geoBoundaries
@@ -55,14 +58,18 @@ way.
 
 ```mermaid
 flowchart LR
-    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition] --> E14[14 · Former-colonies partition] --> E15[15 · External approx merge]
+    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition] --> E14[14 · Former-colonies partition] --> E16[16 · External approx merge]
+    E10 --> E15["15 · Foreign-territories partition<br/>(standalone — never merged)"]
 ```
 
-Steps 10 to 15 are **add-on deliverables** outside the COG chain: they
+Steps 10 to 16 are **add-on deliverables** outside the COG chain: they
 never fail the run (`main.py` catches every error, logs it, and the
-pipeline still completes). Step 15 merges whichever partitions are
-registered back into the chain tables (see its
-[card](15-external-approx-merge.md)).
+pipeline still completes). Step 16 merges whichever backfillable
+partitions are registered back into the chain tables (see its
+[card](16-external-approx-merge.md)); the step 15 foreign-territories
+partition is standalone — the `pays` / `territoires` identity registries
+carry no geometry column, so the merge never consumes it (see its
+[card](15-foreign-territories.md)).
 
 ## 2. Functional level
 

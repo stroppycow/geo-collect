@@ -24,12 +24,12 @@ step.
 | [LaPoste Hexasmal](https://data.laposte.fr/data-fair/api/v1/datasets/laposte-hexasmal/raw) | HTTP / CSV | Operational reference: postal codes attached to commune labels |
 | [Admin Express COG — IGN](https://data.geopf.fr/telechargement/resource/ADMIN-EXPRESS-COG) | Catalog + GeoParquet | Administrative boundaries millésimé on the same COG (5 layers: communes, départements, municipal arrondissements, territorial collectivities, associated or delegated communes) |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) (Overpass API) | HTTP / JSON | Boundary completion for territories not covered by IGN (French Polynesia, New Caledonia, Wallis and Futuna, TAAF, Clipperton…) — geometries under the [ODbL](https://www.openstreetmap.org/copyright) licence |
-| [geoBoundaries](https://www.geoboundaries.org) (gbOpen) | API + GeoJSON | Current administrative boundaries of configured countries (today: Morocco ADM0 + ADM2, Tunisia ADM0, Algeria ADM0, the 21 former-colony countries ADM0, Cameroon ADM0 + ADM1, India ADM0 + ADM1 + ADM2), under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) licence — the base of the step 11–14 partition deliverables |
+| [geoBoundaries](https://www.geoboundaries.org) (gbOpen) | API + GeoJSON | Current administrative boundaries of configured countries (today: Morocco ADM0 + ADM2, Tunisia ADM0, Algeria ADM0, the 21 former-colony countries ADM0, Cameroon ADM0 + ADM1, India ADM0 + ADM1 + ADM2 and the 207-country ADM0 tables of the foreign-territories step), under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) licence — the base of the step 11–15 partition deliverables |
 
-### 15-step pipeline
+### 16-step pipeline
 
 The steps run in order and each one writes to its own numbered sub-directory
-(`01_processing` … `15_processing`): all intermediaries stay inspectable and
+(`01_processing` … `16_processing`): all intermediaries stay inspectable and
 runs are comparable.
 
 | Step | Name | Role |
@@ -43,12 +43,13 @@ runs are comparable.
 | 07 | Merge geometries | LEFT JOIN of the Admin Express contours onto the COG tables via the INSEE code |
 | 08 | OSM completion | Overpass queries (relations tagged `ref:INSEE`) **only** for active rows whose geometry is still NULL after step 07; a second pass matches the remaining codes by OSM name; entities OSM does not map as boundaries (the Île des Faisans) are paired through a curated element mapping; always writes a coverage report (`geometry_coverage.csv`) |
 | 09 | Historical contours | Deduction of the contours of the **historical** rows (`end_date` non-null) from internal data only: the "communes associées ou déléguées" layer of step 06 for the former communes, otherwise the event graph by **transitive closure** within the entity's own table (single reachable contour — exact when it shares the INSEE code, approximate when it is a merge chain — or union of the reachable contours of a split), with a cross-table fallback for the rows whose entity left its table (overseas status changes); always writes a coverage report (`historical_geometry_coverage.csv`) |
-| 10 | Download geoBoundaries boundaries | **Shared acquisition step** (add-on): downloads the boundary files of the configured countries (ISO 3166-1 alpha-3 × administrative levels, today Morocco ADM0 + ADM2, Tunisia ADM0, Algeria ADM0, the 21 former-colony countries ADM0, Cameroon ADM0 + ADM1 and India ADM0 + ADM1 + ADM2) from geoBoundaries (gbOpen, ODbL), checks them and converts them to GeoParquet boundary tables registered in `current_stored_data` — adding a country is configuration only |
+| 10 | Download geoBoundaries boundaries | **Shared acquisition step** (add-on): downloads the boundary files of the configured countries (ISO 3166-1 alpha-3 × administrative levels, today Morocco ADM0 + ADM2, Tunisia ADM0, Algeria ADM0, the 21 former-colony countries ADM0, Cameroon ADM0 + ADM1, India ADM0 + ADM1 + ADM2 and the 207-country ADM0 tables of the foreign-territories step) from geoBoundaries (gbOpen, ODbL), checks them and converts them to GeoParquet boundary tables registered in `current_stored_data` — adding a country is configuration only |
 | 11 | Approximate the Morocco protectorate contours | **Add-on deliverable**: approximate but exact partition of the French protectorate of Morocco (1943–1956) — Voronoi diagram of the 151 user-reviewed chef-lieu seeds clipped to the protectorate emprise (current Morocco minus the documented exclusion zones), each cell carrying its 1942 status and parent (BnSp annex of the COG), with blocking quality gates and a quality report; never fails the run |
 | 12 | Approximate the Tunisia protectorate contours | **Add-on deliverable**: approximate but exact partition of the French protectorate of Tunisia (1943–1956) — Voronoi diagram of the 114 user-reviewed chef-lieu seeds clipped to the protectorate emprise (the current Tunisia as-is, no documented exclusion), each cell carrying its 1943-1956 status and parent over 20 regions, with blocking quality gates and a quality report; runs the shared partition engine; never fails the run |
 | 13 | Approximate the Algeria departments contours | **Add-on deliverable**: approximate but exact partition of the four French departments of Algeria (1943–1962) — Voronoi diagram of the 433 user-reviewed chef-lieu seeds clipped to the emprise (the current Algeria as-is), 38 « communes mixtes entourées » ring pairs (the mixed-commune seed leaves the diagram, the partner keeps a 2 km town core), the four départements as container entities (union of their cells), with blocking quality gates and a quality report; runs the shared partition engine; never fails the run |
-| 14 | Approximate the former-colonies contours | **Add-on deliverable**: approximate but documented contours for the 33 historical rows of overseas collectivités left without geometry (the former French colonies and concessions — AOF, AEF, Indochine, Extrême-Orient, Océan Indien, Pacifique, 1943–2007), built from a curated spec with ten builders (geoBoundaries ADM0 copies, the CShapes 2.1 AOF 1932–1947 partition, the repaired historical-basemaps Vietnam trio, the Comores ∪ Mayotte union, the French India shapes + the Chandernagor circle, the French-Cameroons retranchement, the Fezzan polygon, the OSM Kouang-Tchéou-Wan districts, the user Shanghai quadrilateral), each row carrying its source, confidence and review flag — the whole set validated in the review IHM; registered as the `former_colonies_1943_2007` partition backfilled by step 15 (the merge is always the last step of the pipeline); never fails the run (per territory) |
-| 15 | Merge the external approximate geometries into the chain | **Add-on deliverable**: backfills the NULL historical geometries of the chain tables (communes, départements, overseas collectivités) from the partition contours of steps 11–13 and 14, with a data-driven **period-aware** join that never overwrites an existing contour and never confuses a former entity with a later one reusing its INSEE code (Casablanca vs Bray-et-Lû, the Alger département vs the Essonne); writes the enriched tables to `15_processing`, repoints the three registry keys there last and atomically, and writes a backfill coverage report (`external_geometry_coverage.csv`); never fails the run |
+| 14 | Approximate the former-colonies contours | **Add-on deliverable**: approximate but documented contours for the 33 historical rows of overseas collectivités left without geometry (the former French colonies and concessions — AOF, AEF, Indochine, Extrême-Orient, Océan Indien, Pacifique, 1943–2007), built from a curated spec with ten builders (geoBoundaries ADM0 copies, the CShapes 2.1 AOF 1932–1947 partition, the repaired historical-basemaps Vietnam trio, the Comores ∪ Mayotte union, the French India shapes + the Chandernagor circle, the French-Cameroons retranchement, the Fezzan polygon, the OSM Kouang-Tchéou-Wan districts, the user Shanghai quadrilateral), each row carrying its source, confidence and review flag — the whole set validated in the review IHM; registered as the `former_colonies_1943_2007` partition backfilled by step 16 (the merge is always the last step of the pipeline); never fails the run (per territory) |
+| 15 | Approximate the foreign-territories contours | **Add-on deliverable**: approximate but documented contours for the 508 historical rows of the COG `pays` / `territoires` identity registries (foreign countries and territories referenced by the INSEE nomenclature, 1943-01-01 → present) — 406 of them built from the curated spec with five builders (the current geoBoundaries ADM0 copies for 209 rows, the frozen CShapes 2.1 historical spans for 178, the frozen OpenHistoricalMap relations for 16, the frozen OpenStreetMap relations for 2, the chain-curated Île des Faisans contour for 1), the 102 `none` rows staying without geometry; each row carries its source, confidence and review flag — the OHM/OSM assignments arbitrated through the dedicated review IHM; registered as the `foreign_territories_1943_current` partition, a **standalone** deliverable the merge never consumes (the identity registries carry no geometry column); never fails the run (per entity) |
+| 16 | Merge the external approximate geometries into the chain | **Add-on deliverable**: backfills the NULL historical geometries of the chain tables (communes, départements, overseas collectivités) from the partition contours of steps 11–14, with a data-driven **period-aware** join that never overwrites an existing contour and never confuses a former entity with a later one reusing its INSEE code (Casablanca vs Bray-et-Lû, the Alger département vs the Essonne); writes the enriched tables to `16_processing`, repoints the three registry keys there last and atomically, and writes a backfill coverage report (`external_geometry_coverage.csv`); never fails the run |
 
 Quality checks **fail loudly**: known COG anomalies are not hard-coded but
 declared in an exceptions YAML file (`--exceptions-handler-config-file`),
@@ -172,7 +173,16 @@ output/
 │   ├── former_colonies_coverage.csv # one row per spec row: status, reason, area
 │   └── rapport.md                   # methods, sources and licences, gates,
 │                                    # documented overlaps
-└── 15_processing/     # Enriched chain tables (add-on): the 09 tables with
+├── 15_processing/     # Foreign-territories partition (add-on, standalone):
+│                      # the approximate contours of the 508 pays/territoires
+│                      # rows (foreign countries and territories of the COG)
+│   ├── pays_et_territoires_etrangers_1943_current.parquet # 406 rows (slim
+│   │   │                                          # GeoParquet: identity +
+│   │   │                                          # provenance + geometry)
+│   ├── pays_et_territoires_etrangers_1943_current.geojson
+│   ├── foreign_territories_coverage.csv # one row per spec row: status, reason, area
+│   └── rapport.md                   # methods, sources and licences, skips
+└── 16_processing/     # Enriched chain tables (add-on): the 09 tables with
                        # the partition contours backfilled (external_approx_* sources)
     ├── communes.parquet              # 720 historical rows filled from the partitions
     ├── departements.parquet          # 4 rows filled (Alger, Oran, Constantine, Territoires du sud)
@@ -182,9 +192,9 @@ output/
 ```
 
 The 6 GeoParquet files in `09_processing/` are the **final deliverables** of
-the COG chain — except for the three tables that step 15 backfills when the
+the COG chain — except for the three tables that step 16 backfills when the
 external partitions run (communes, départements, overseas collectivités),
-whose final deliverables move to `15_processing/` (see below). Every currently
+whose final deliverables move to `16_processing/` (see below). Every currently
 valid row (`end_date IS NULL`) carries its geometry (WGS84),
 whether it comes from IGN or OpenStreetMap, recorded in the `geometry_source`
 column (`adminexpress`, `osm`, NULL when there is no contour — the two
@@ -201,9 +211,10 @@ NULL geometry. The `historical_geometry_coverage.csv` report tracks that
 coverage: one row per historical entity with the source of its contour. The
 `geometry_coverage.csv` report of step 08 tracks the active entities the
 same way (`adminexpress`, `osm` or `none` — entities still without a
-contour). Steps 10 to 15 are **add-on deliverables** outside the COG chain
+contour). Steps 10 to 16 are **add-on deliverables** outside the COG chain
 (geoBoundaries download + the Morocco, Tunisia and Algeria partitions +
-the former-colonies partition + their backfill of the chain tables): they
+the former-colonies and foreign-territories partitions + the backfill of
+the chain tables): they
 never fail the run, and an error there leaves the 09 deliverables untouched.
 Step 14 approximates the 33 NULL-geometry historical rows of overseas
 collectivités the former colonies and concessions leave behind (AOF, AEF,
@@ -211,14 +222,21 @@ Indochine, Extrême-Orient, Océan Indien, Pacifique) from curated external
 sources — an approximation is **documented, never invented** (source,
 confidence and review flag per row, the whole set validated in the review
 IHM) — and registers the result as the `former_colonies_1943_2007`
-partition. Step 15 — the merge, always the last step of the pipeline —
-fills the NULL
+partition. Step 15 extends the same methodology to the 508 `pays` /
+`territoires` identity rows (the foreign countries and territories the COG
+references): 406 approximate contours built from the curated spec (current
+geoBoundaries ADM0 copies, frozen CShapes 2.1 spans, frozen OHM/OSM
+relations, the chain-curated Île des Faisans contour), the OHM/OSM
+assignments arbitrated through a dedicated review IHM — a **standalone**
+partition the merge never consumes, because the identity registries carry
+no geometry column. Step 16 — the merge, always the last step of the
+pipeline — fills the NULL
 historical geometries of the three chain tables the partitions cover with
 the approximate partition contours (`external_approx_morocco` /
 `_tunisia` / `_algeria` / the per-territory former-colony sources) — a
 period-aware join that never overwrites an existing contour and never
 confuses a former entity with a later one reusing its INSEE code — and
-repoints the three registry keys at the enriched `15_processing/` tables,
+repoints the three registry keys at the enriched `16_processing/` tables,
 which become the final deliverables of those three tables when the
 partitions run.
 
@@ -272,7 +290,7 @@ Offline mode works **per source**. Five sources are concerned:
 | `laposte` | 02 — LaPoste Hexasmal | `<directory>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<directory>/adminexpress/` (5 GeoParquet files) |
 | `overpass` | 08 — OSM completion | `<directory>/overpass/` (JSON responses) |
-| `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (3 GeoJSON files: MAR ADM0 + ADM2, TUN ADM0) |
+| `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (the GeoJSON files of the configured countries — today 200+ releases) |
 
 Two activation modes, **mutually exclusive**:
 

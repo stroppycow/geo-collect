@@ -1,4 +1,4 @@
-# Step 15 — Merge the external approximate geometries into the chain
+# Step 16 — Merge the external approximate geometries into the chain
 
 !!! abstract "Summary"
     Backfills the NULL historical geometries of the three chain tables the
@@ -18,7 +18,7 @@
     preserved; only the matched NULL geometries are filled, with the
     `external_approx_morocco` / `_tunisia` / `_algeria` and the
     per-territory former-colony (`external_approx_senegal`, …) provenance.
-    The enriched tables are written to `15_processing` and the three registry
+    The enriched tables are written to `16_processing` and the three registry
     keys are repointed there last and atomically. The step is an add-on
     and **never fails the run**: a partition that is not registered is
     logged and skipped, and with no partition registered at all the step
@@ -38,10 +38,14 @@ Steps 11–13 **approximate** the protectorate and Algeria contours — exact
 partitions of the documented emprises — and step 14 approximates the
 former-colony contours from curated external sources, but on their own the
 partitions are dead ends:
-registered deliverables the chain never reads. Step 15 is the bridge: it
+registered deliverables the chain never reads. Step 16 is the bridge: it
 carries the partition contours back into the chain tables, so the final
 GeoParquet deliverables map the former overseas territories alongside
 the deduced metropolitan ones, with an explicit approximate provenance.
+The foreign-territories partition (step 15) is the fifth registered
+deliverable — and the only one the merge never consumes: the `pays` /
+`territoires` identity registries carry no geometry column, so its
+contours are a standalone output, not a backfill source.
 
 ### Why this step
 
@@ -119,18 +123,22 @@ The step has no user-facing parameter — every lever is a code constant:
 
 ```mermaid
 flowchart LR
-    E09["09 · Historical contours<br/>(chain tables, overseas rows NULL)"] --> E15["15 · External approx merge<br/>(this step)"]
-    E11["11 · Morocco partition"] --> E15
-    E12["12 · Tunisia partition"] --> E15
-    E13["13 · Algeria partition"] --> E15
-    E14["14 · Former-colonies partition"] --> E15
-    E15 --> OUT[(Final pipeline<br/>outputs)]
+    E09["09 · Historical contours<br/>(chain tables, overseas rows NULL)"] --> E16["16 · External approx merge<br/>(this step)"]
+    E11["11 · Morocco partition"] --> E16
+    E12["12 · Tunisia partition"] --> E16
+    E13["13 · Algeria partition"] --> E16
+    E14["14 · Former-colonies partition"] --> E16
+    E16 --> OUT[(Final pipeline<br/>outputs)]
+    E15["15 · Foreign-territories partition<br/>(standalone — never consumed)"] --> OUT
 ```
 
-Step 15 runs last in the never-fail add-on block (steps 10 to 15), after
-the four partition steps (11–14). It is the last step of the pipeline by
-convention: a new partition inserted later takes the next number and
-pushes this merge down a rank. It consumes their registered
+Step 16 runs last in the never-fail add-on block (steps 10 to 16), after
+the four backfillable partition steps (11–14). It is the last step of the
+pipeline by convention: a new partition inserted later takes the next
+number and pushes this merge down a rank — which is exactly what happened
+when the foreign-territories partition (step 15) was inserted: the merge
+moved from 15 to 16, its consumption unchanged. It consumes the
+registered
 outputs and repoints the chain registry keys, so every downstream reader of the
 registry (and the final deliverables) sees the backfilled tables. It
 never fails the run: a partition that is not registered (its step
@@ -159,7 +167,7 @@ directory is not even created.
 | One fill per chain row | The raw (chain row, partition row) matches are deduped with `ROW_NUMBER() OVER (PARTITION BY uri ORDER BY tightest period, partition key)` = 1 — the most specific partition wins — and any multiplicity is logged before the dedup (defensive: with disjoint (code, period) ranges there is none today) | `external_geometry_fills` |
 | Row preservation | Every row of the three tables is exported; the join is a LEFT JOIN by `uri` and the projection is `SELECT t.* REPLACE (...)` — all columns (including `osm_id`) intact | export query |
 | Provenance | `geometry_source` becomes the partition source (`external_approx_*`) **only** on the filled rows; every other row keeps its source | `CASE` in the export query |
-| Registry | The three `insee_*` keys (communes, départements, collectivités) are replaced by the `15_processing` outputs — **last and atomically**, so any earlier failure leaves the registry pointing at the step-09 outputs | `current_stored_data.replace_data` loop |
+| Registry | The three `insee_*` keys (communes, départements, collectivités) are replaced by the `16_processing` outputs — **last and atomically**, so any earlier failure leaves the registry pointing at the step-09 outputs | `current_stored_data.replace_data` loop |
 | Coverage report | One row per backfilled chain row in `external_geometry_coverage.csv`; for every partition, the codes that found no eligible chain row are logged as a warning (there should be none) — a missing report never fails the run | `_write_external_geometry_coverage_report` |
 
 ### Inputs / Outputs / Dependencies
@@ -167,7 +175,7 @@ directory is not even created.
 | | Detail |
 |---|---|
 | **Inputs** | Step-09 registry entries `insee_communes`, `insee_departements`, `insee_collectivites_outremer` (required); step-11/12/13 entries `morocco_protectorate_1943_1956`, `tunisia_protectorate_1943_1956`, `algeria_departments_1943_1962` and step-14 entry `former_colonies_1943_2007` (optional) |
-| **Outputs** | `<work>/15_processing/{communes,departements,collectivites_outremer}.parquet`, `<work>/15_processing/external_geometry_coverage.csv` |
+| **Outputs** | `<work>/16_processing/{communes,departements,collectivites_outremer}.parquet`, `<work>/16_processing/external_geometry_coverage.csv` |
 | **Dependencies** | DuckDB + spatial extension (GEOMETRY type, `read_parquet` / `COPY`) |
 
 ### Detailed behaviour
@@ -178,9 +186,9 @@ flowchart TD
     B --> C[period-aware join:<br/>external_geometry_matches raw table]
     C --> C2[dedup ROW_NUMBER:<br/>external_geometry_fills<br/>one row per chain row to fill]
     C2 --> D[per table: LEFT JOIN by uri,<br/>COALESCE geometry + CASE geometry_source]
-    D --> E[COPY TO 15_processing/&lt;entity&gt;.parquet<br/>every row preserved]
+    D --> E[COPY TO 16_processing/&lt;entity&gt;.parquet<br/>every row preserved]
     E --> F[write external_geometry_coverage.csv<br/>+ per-partition unmatched-code warnings]
-    F --> G[repoint the three registry keys<br/>at the 15_processing outputs]
+    F --> G[repoint the three registry keys<br/>at the 16_processing outputs]
 ```
 
 ## 3. Technical level
@@ -209,11 +217,11 @@ python -c "
 import duckdb
 con = duckdb.connect(); con.load_extension('spatial')
 for t in ['communes', 'departements', 'collectivites_outremer']:
-    rows = con.execute(f\"SELECT geometry_source, count(*) FROM '/tmp/test-hist/15_processing/{t}.parquet' WHERE geometry_source LIKE 'external_approx_%' GROUP BY geometry_source ORDER BY 1\").fetchall()
+    rows = con.execute(f\"SELECT geometry_source, count(*) FROM '/tmp/test-hist/16_processing/{t}.parquet' WHERE geometry_source LIKE 'external_approx_%' GROUP BY geometry_source ORDER BY 1\").fetchall()
     print(t, rows)
 "
 # And the coverage report (partition codes without an eligible chain row):
-grep -c . /tmp/test-hist/15_processing/external_geometry_coverage.csv
+grep -c . /tmp/test-hist/16_processing/external_geometry_coverage.csv
 ```
 
 ### Update the documentation

@@ -8,8 +8,8 @@ the independences: in the COG chain they are historical rows
 deduce (no successor, no Admin Express layer) and therefore left with a NULL
 geometry. This step builds an **approximate, documented** contour for each
 of the 33 remaining NULL rows — the only ones left in the chain after the
-Morocco/Tunisia/Algeria backfill of step 15 — and registers them as a
-partition consumed by step 15 (``merge_external_approx_geometries``, which
+Morocco/Tunisia/Algeria backfill of step 16 — and registers them as a
+partition consumed by step 16 (``merge_external_approx_geometries``, which
 runs right after this step).
 
 The method is the one validated through the dedicated IHM (sidecar
@@ -85,7 +85,7 @@ continues; nothing is written and the registry is left intact.
 Outputs (in the step directory ``14_processing``):
 ``anciennes_colonies_1943_2007.parquet`` (the slim partition — ``insee_code``,
 ``label``, ``start_date``, ``end_date``, ``geometry_source``,
-``needs_review``, ``notes``, ``geometry``; step 15 only reads the join
+``needs_review``, ``notes``, ``geometry``; step 16 only reads the join
 columns), ``anciennes_colonies_1943_2007.geojson`` (final visual re-read),
 ``former_colonies_coverage.csv`` (one row per spec row: status, reason,
 area) and ``rapport.md`` (method, sources and licences, per-entity
@@ -151,7 +151,7 @@ GUARD_REGISTRY_KEYS: tuple[str, ...] = (
 GATE_COVER_TOLERANCE_KM2 = 1e-6
 GATE_OVERLAP_TOLERANCE_KM2 = 1e-6
 
-# GeoParquet schema of the partition output (slim — step 15 only reads the
+# GeoParquet schema of the partition output (slim — step 16 only reads the
 # five join columns ``insee_code``, ``start_date``, ``end_date``,
 # ``geometry``, ``geometry_source``).
 OUTPUT_COLNAMES = [
@@ -1454,8 +1454,8 @@ def _write_rapport(
             "sa confiance et son drapeau `needs_review` ; l'ensemble a été "
             "validé en IHM (sidecar `former_colonies_review.json`, final "
             "2026-12-23T21:22:20). L'étape s'exécute **après** les étapes "
-            "11-13 et **avant** l'étape 15 (14 produit la partition, "
-            "15 la backfill dans la chaîne)."
+            "11-13 et **avant** l'étape 16 (14 produit la partition, "
+            "16 la backfill dans la chaîne)."
         ),
         "",
         f"Résultat : **{len(written)} / {len(results)} lignes** écrites"

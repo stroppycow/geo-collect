@@ -68,7 +68,7 @@ earliest `start_date` of each INSEE code across the six tables) and
 strictly after the historical row's `end_date` — a delegated or associated
 commune can only be rattachée to a parent commune that already existed when
 the historical row ended. The rejected row keeps its NULL geometry (ready
-for the step-15 external-approximation backfill); a rattachement code
+for the step-16 external-approximation backfill); a rattachement code
 absent from the chain keeps the deduction — only a *proven* anachronism
 rejects it. On the current data the guard rejects exactly one of the 2 840
 layer deductions (91222 Aïn-Boucif, which had received the Estouches
@@ -114,7 +114,7 @@ It also writes `09_processing/historical_geometry_coverage.csv`: one row per
 historical counterpart of the step-08 `geometry_coverage.csv`. A missing
 contour never fails the run. The `none` rows that the add-on partitions
 cover (the former Moroccan, Tunisian and Algerian entities — including the
-row the code-reuse guard rejects) are backfilled by step 15
+row the code-reuse guard rejects) are backfilled by step 16
 (`merge_external_approx_geometries`) when those steps run.
 
 ### Position in the process

@@ -121,7 +121,7 @@ def _deduce_historical_geometries(
        (rattachée to Méréville, a commune created in 1968); without the guard
        the layer would have given Aïn-Boucif the contour of Estouches in
        the Essonne instead of leaving it NULL for the external-approximation
-       backfill (step 15);
+       backfill (step 16);
     2. the event graph, by transitive deduction (priority 2): a historical
        row inherits the contours of the rows it reaches through the directed
        movement graph — an entity only inherits from rows of its own entity
@@ -329,7 +329,7 @@ def _deduce_historical_geometries(
                 -- reused in 1968 by the delegated commune Estouches, rattachée
                 -- to Méréville — a commune created in 1968): the deduction is
                 -- rejected and the row keeps its NULL geometry, ready for the
-                -- external-approximation backfill (step 15). A rattachement
+                -- external-approximation backfill (step 16). A rattachement
                 -- code absent from the chain (NULL first_start_date) keeps the
                 -- deduction: only a proven anachronism rejects it.
                 AND (

@@ -10,11 +10,14 @@ logger = logging.getLogger(__name__)
 
 
 # Registry keys of the four approximate external partitions, as registered by
-# their add-on steps (11: Morocco, 12: Tunisia, 13: Algeria, 15: the former
+# their add-on steps (11: Morocco, 12: Tunisia, 13: Algeria, 14: the former
 # French colonies and concessions). Each is a GeoParquetFileMetadata carrying
 # the partition contour of every entity of the protectorate / department /
 # former-colony partition, with its INSEE code, its period and an
-# ``external_approx_*`` geometry_source.
+# ``external_approx_*`` geometry_source. The foreign-territories partition
+# (step 15, ``pays`` + ``territoires`` registries) is a standalone
+# deliverable — those identity registries carry no geometry column, so it is
+# never backfilled here.
 MOROCCO_PARTITION_REGISTRY_KEY = "morocco_protectorate_1943_1956"
 TUNISIA_PARTITION_REGISTRY_KEY = "tunisia_protectorate_1943_1956"
 ALGERIA_PARTITION_REGISTRY_KEY = "algeria_departments_1943_1962"
@@ -95,7 +98,7 @@ def merge_external_approx_geometries(
     ``external_approx_<historical English name>`` vocabulary of the curated
     spec). The ``osm_id`` of those rows stays null (they were never
     filled from OSM). The ``09_processing`` outputs are never rewritten: the
-    enriched tables are written to ``output_dir`` (``15_processing``) and the
+    enriched tables are written to ``output_dir`` (``16_processing``) and the
     three registry keys are repointed there **last**, so any failure above
     leaves the registry intact (still pointing at the step-09 outputs).
 
@@ -111,7 +114,7 @@ def merge_external_approx_geometries(
             three step-09 chain outputs must be registered; the partitions
             are optional).
         output_dir: Directory where the enriched chain tables are written
-            (``15_processing``).
+            (``16_processing``).
     """
     logger.info(
         "Merging the external approximate partitions (Morocco, Tunisia and "
@@ -326,7 +329,7 @@ def merge_external_approx_geometries(
         partitions=partitions,
     )
 
-    # Registry: repoint the three backfilled tables at the 15_processing
+    # Registry: repoint the three backfilled tables at the 16_processing
     # outputs — last and atomically, so a failure above leaves the registry
     # intact (still pointing at the step-09 outputs).
     for registry_key, metadata in chain_metadata.items():
@@ -362,7 +365,7 @@ def _write_external_geometry_coverage_report(
         duckdb_connection: Active DuckDB connection with the spatial
             extension loaded and the ``external_geometry_fills`` temporary
             table built.
-        output_dir: Directory of the step outputs (``15_processing``).
+        output_dir: Directory of the step outputs (``16_processing``).
         partitions: Registry key → metadata of the registered partitions.
     """
     report_path = output_dir / "external_geometry_coverage.csv"

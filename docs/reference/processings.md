@@ -1,9 +1,10 @@
 # Processings API
 
 Module `rnipp_geo_data_collector.processings`: the pipeline steps (steps
-10–15 are the add-on deliverables: the shared geoBoundaries download, the
-Morocco, Tunisia and Algeria partitions, the former-colonies partition and
-the backfill of the chain tables from their contours). Each function is
+10–16 are the add-on deliverables: the shared geoBoundaries download, the
+Morocco, Tunisia and Algeria partitions, the former-colonies partition,
+the foreign-territories partition and the backfill of the chain tables
+from the backfillable partition contours). Each function is
 documented by its step card.
 
 | Function | Card |
@@ -22,7 +23,8 @@ documented by its step card.
 | `tunisia_protectorate_geometries` | [12 — Approximate the Tunisia protectorate contours](../explanation/steps/12-tunisia-protectorate.md) |
 | `algeria_departments_geometries` | [13 — Approximate the Algeria departments contours](../explanation/steps/13-algeria-departments.md) |
 | `former_colonies_geometries` | [14 — Approximate the former-colonies contours](../explanation/steps/14-former-colonies.md) |
-| `merge_external_approx_geometries` | [15 — Merge the external approximate geometries into the chain](../explanation/steps/15-external-approx-merge.md) |
+| `foreign_territories_geometries` | [15 — Approximate the foreign-territories contours](../explanation/steps/15-foreign-territories.md) |
+| `merge_external_approx_geometries` | [16 — Merge the external approximate geometries into the chain](../explanation/steps/16-external-approx-merge.md) |
 
 ## Download
 
@@ -55,5 +57,7 @@ documented by its step card.
 ::: rnipp_geo_data_collector.processings.algeria_departments_geometries
 
 ::: rnipp_geo_data_collector.processings.former_colonies_geometries
+
+::: rnipp_geo_data_collector.processings.foreign_territories_geometries
 
 ::: rnipp_geo_data_collector.processings.merge_external_approx_geometries
