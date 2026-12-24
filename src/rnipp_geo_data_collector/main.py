@@ -422,12 +422,13 @@ def collect_geo_data(
     # concessions (1943-2007) are add-on deliverables — an error here is
     # logged and the pipeline still completes (the connection is closed
     # normally below). The partitions run in separate blocks: a failure in
-    # one does not skip the others. Step 15 runs **before** step 14 even
-    # though the numbering reads the other way: step 15 produces the
-    # former-colonies partition, step 14 merges whichever partitions are
-    # registered back into the chain tables (a period-aware backfill of their
-    # NULL historical geometries); it is likewise an add-on that never fails
-    # the run and leaves the registry intact on error.
+    # one does not skip the others. Steps 11 to 14 produce the partitions,
+    # step 15 then merges whichever partitions are registered back into the
+    # chain tables (a period-aware backfill of their NULL historical
+    # geometries); it is likewise an add-on that never fails the run and
+    # leaves the registry intact on error. The step numbering follows the
+    # execution order — the merge is always the last step, pushed down a
+    # rank whenever a new partition is inserted before it.
     # Step 10 geoBoundaries behaviour: strictly offline when the source is
     # declared offline (no download at all — relaxed by
     # --geoboundaries-cache-first), cache-first when that flag is set (the
@@ -477,14 +478,13 @@ def collect_geo_data(
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the Algeria departments geometries: {e}")
 
-    # Step 15 before step 14 (execution order 13 → 15 → 14): step 15 builds
-    # the former-colonies partition (the 33 historical rows of
-    # collectivites_outremer left without geometry), step 14 backfills it.
+    # Step 14 builds the former-colonies partition (the 33 historical rows
+    # of collectivites_outremer left without geometry), step 15 backfills it.
     try:
         former_colonies_geometries(
             duckdb_connection=duckdb_connection,
             current_stored_data=current_stored_data,
-            output_dir=working_directory_path / "15_processing",
+            output_dir=working_directory_path / "14_processing",
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the former-colonies geometries: {e}")
@@ -493,7 +493,7 @@ def collect_geo_data(
         merge_external_approx_geometries(
             duckdb_connection=duckdb_connection,
             current_stored_data=current_stored_data,
-            output_dir=working_directory_path / "14_processing",
+            output_dir=working_directory_path / "15_processing",
         )
     except Exception as e:  # noqa: BLE001
         logger.error(

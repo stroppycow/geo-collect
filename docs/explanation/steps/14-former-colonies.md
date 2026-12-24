@@ -1,11 +1,11 @@
-# Step 15 — Approximate the former-colonies contours
+# Step 14 — Approximate the former-colonies contours
 
 !!! abstract "Summary"
     Builds an **approximate but documented** contour for the 33 historical
     rows of `collectivites_outremer` left without geometry — the former
     French colonies and concessions (AOF, AEF, Indochine, Extrême-Orient,
     Océan Indien, Pacifique), 1943-01-01 → 2007-02-23 — the only ones left
-    in the chain after the step-14 backfill of the Morocco/Tunisia/Algeria
+    in the chain after the step-15 backfill of the Morocco/Tunisia/Algeria
     partitions. Data-driven from the curated spec
     `config/external/former_colonies/entites.csv` (one row per chain row:
     identity, family, territory, builder and builder parameters, source,
@@ -18,9 +18,8 @@
     `geometry_source`, its confidence and its `needs_review` flag — the
     whole set was validated in the review IHM (33/33, final
     2026-12-23T21:22:20). The output is registered as the
-    `former_colonies_1943_2007` partition consumed by step 14: the step
-    runs **before** step 14 even though the numbering reads the other way
-    (execution order 13 → 15 → 14). It **never fails the run**: a
+    `former_colonies_1943_2007` partition consumed by step 15, which
+    backfills it into the chain right after. It **never fails the run**: a
     territory failure skips that entity (logged, listed in the coverage
     CSV and the rapport) and the others are still written.
 
@@ -31,8 +30,9 @@
 Steps 07–09 deduce the contours of the historical rows from internal data
 only; the 33 rows of former colonies and concessions have no successor in
 the COG (they disappeared with the independences) and are not covered by
-the Admin Express layer, so they keep a NULL geometry. Steps 11–13 + 14
-already backfill the Morocco/Tunisia/Algeria entities; step 15 is the
+the Admin Express layer, so they keep a NULL geometry. Steps 11–13 already
+approximate the Morocco/Tunisia/Algeria entities — backfilled into the
+chain by step 15 — and step 14 is the
 fourth add-on deliverable: it **approximates** the 33 remaining contours
 from documented external sources — an approximation is **documented, never
 invented** — so the chain maps the former overseas territories of the
@@ -42,13 +42,13 @@ the source is rough or user-arbitrated.
 
 ### Why this step
 
-The methodology is the one inherited from add-ons 10–14, with three
+The methodology is the one inherited from add-ons 10–13, with three
 decisions specific to this step:
 
 1. **One step, one registry key, one partition.** The 33 rows span six
    families and ten very different construction methods; splitting them
    into six family steps would multiply the registry keys and the
-   never-fail blocks for no consumer benefit — step 14 is already
+   never-fail blocks for no consumer benefit — step 15 is already
    generic per partition key. The step is autonomous (the
    `protectorate_partition` engine is untouched, the SQL helpers are local
    copies) with never-fail **internal** per territory.
@@ -64,9 +64,10 @@ decisions specific to this step:
    entities + 6 arbitraries validated, seven entities corrected after an
    IHM rejection (« il est sans doute possible de trouver un contour
    approximatif »).
-3. **Execution order 13 → 15 → 14.** Step 15 produces the partition,
-   step 14 backfills it into the chain — the numbering of the step
-   directories reads the other way (documented in `main.py`).
+3. **The merge is always the last step.** Step 14 produces the partition,
+   step 15 backfills it into the chain — the step numbering follows the
+   execution order, and a new partition inserted later takes the next
+   number and pushes the merge down a rank (a docs-only change).
 
 ### The ten builders
 
@@ -87,7 +88,7 @@ decisions specific to this step:
 
 One row per chain row to fill, ordered by family. The period mirrors the
 chain exactly (the spec is the mirror of the chain rows — the invariant
-step 14 relies on): reused codes (98204, 98206, 98207, 98402, 98406,
+step 15 relies on): reused codes (98204, 98206, 98207, 98402, 98406,
 98501) carry **adjacent non-overlapping periods**.
 
 | Code | Period | Historical label | Family | Builder | geometry_source | Confiance | needs_review |
@@ -157,19 +158,18 @@ a code constant:
 
 ```mermaid
 flowchart LR
-    E09["09 · Historical contours<br/>(33 NULL rows)"] --> E15["15 · Former-colonies<br/>geometries (this step)"]
-    E10["10 · geoBoundaries download<br/>(22 former-colony countries)"] --> E15
-    E15 --> E14["14 · External approx merge<br/>(backfill)"]
-    E11["11 · Morocco"] --> E14
-    E12["12 · Tunisia"] --> E14
-    E13["13 · Algeria"] --> E14
-    E14 --> OUT[(Final pipeline<br/>outputs)]
+    E09["09 · Historical contours<br/>(33 NULL rows)"] --> E14["14 · Former-colonies<br/>geometries (this step)"]
+    E10["10 · geoBoundaries download<br/>(22 former-colony countries)"] --> E14
+    E14 --> E15["15 · External approx merge<br/>(backfill)"]
+    E11["11 · Morocco"] --> E15
+    E12["12 · Tunisia"] --> E15
+    E13["13 · Algeria"] --> E15
+    E15 --> OUT[(Final pipeline<br/>outputs)]
 ```
 
-Step 15 runs after step 10 (the geoBoundaries tables it needs) and
-**before** step 14 (which backfills its partition) — the execution order
-13 → 15 → 14 differs from the directory numbering, documented in
-`main.py`. Like the other add-ons it never fails the run: `main.py`
+Step 14 runs after step 10 (the geoBoundaries tables it needs) and right
+before step 15 (which backfills its partition into the chain). Like the
+other add-ons it never fails the run: `main.py`
 catches a global failure, logs it, and the registry stays intact.
 
 ## 2. Functional level
@@ -200,7 +200,7 @@ catches a global failure, logs it, and the registry stays intact.
 | | Detail |
 |---|---|
 | **Inputs** | Step-09 registry entries `insee_collectivites_outremer` (required — the backfill target) and `insee_communes` / `insee_departements` (soft guards); step-10 entries `geoboundaries_<iso3>_adm0` (21 countries) + `geoboundaries_cmr_adm1` + `geoboundaries_ind_adm1` (optional — a missing one skips the entities that need it); the curated spec + assets of `config/external/former_colonies/` |
-| **Outputs** | `<work>/15_processing/anciennes_colonies_1943_2007.parquet` (slim GeoParquet: `insee_code`, `label`, `start_date`, `end_date`, `geometry_source`, `needs_review`, `notes`, `geometry` — step 14 only reads the join columns), `.geojson` (final visual re-read), `former_colonies_coverage.csv` (one row per spec row: status, reason, area), `rapport.md` (methods, sources and licences, per-family tables, gates, documented overlaps); `apercu.png` skipped (matplotlib absent — known behaviour) |
+| **Outputs** | `<work>/14_processing/anciennes_colonies_1943_2007.parquet` (slim GeoParquet: `insee_code`, `label`, `start_date`, `end_date`, `geometry_source`, `needs_review`, `notes`, `geometry` — step 15 only reads the join columns), `.geojson` (final visual re-read), `former_colonies_coverage.csv` (one row per spec row: status, reason, area), `rapport.md` (methods, sources and licences, per-family tables, gates, documented overlaps); `apercu.png` skipped (matplotlib absent — known behaviour) |
 | **Dependencies** | DuckDB + spatial extension, `InfoCurrentStoredData`, `GeoParquetFileMetadata` |
 
 ### Detailed behaviour
@@ -241,11 +241,11 @@ poetry run ruff check . && poetry run pyright
 python -c "
 import duckdb
 con = duckdb.connect(); con.load_extension('spatial')
-rows = con.execute(\"SELECT geometry_source, count(*) FROM '/tmp/test-hist/15_processing/anciennes_colonies_1943_2007.parquet' GROUP BY 1 ORDER BY 1\").fetchall()
+rows = con.execute(\"SELECT geometry_source, count(*) FROM '/tmp/test-hist/14_processing/anciennes_colonies_1943_2007.parquet' GROUP BY 1 ORDER BY 1\").fetchall()
 print(rows)
 "
 # And the coverage report (skipped entities and reasons):
-cat /tmp/test-hist/15_processing/former_colonies_coverage.csv
+cat /tmp/test-hist/14_processing/former_colonies_coverage.csv
 ```
 
 ### Update the documentation
@@ -254,7 +254,7 @@ cat /tmp/test-hist/15_processing/former_colonies_coverage.csv
    the spec header when the construction changes.
 2. Docstring of `former_colonies_geometries` (rendered in the
    [processings API](../../reference/processings.md)).
-3. The step 14 card when the partition contract (columns, registry key,
+3. The step 15 card when the partition contract (columns, registry key,
    periods) changes.
 
 ## Sources and licences

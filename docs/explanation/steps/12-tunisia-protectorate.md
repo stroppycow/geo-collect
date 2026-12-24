@@ -108,7 +108,7 @@ against the step-01 INSEE COG communes (`insee_communes`). Its output
 GeoParquet is registered as `tunisia_protectorate_1943_1956`. It never fails
 the run — and it runs in its **own** never-fail block in `main.py`, so a
 Tunisia failure does not skip the Morocco and Algeria steps (and vice
-versa). Step 14 ([card](14-external-approx-merge.md)) then backfills the
+versa). Step 15 ([card](15-external-approx-merge.md)) then backfills the
 chain tables from this partition's contours: its 115 entities fill the NULL
 historical geometries of the 114 communes and of the COM « Tunisie »
 (period-aware join, NULLs only).

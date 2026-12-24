@@ -94,8 +94,8 @@ the same never-fail block) and read from the `current_stored_data` registry,
 and its seed codes are cross-checked against the step-01 INSEE COG communes
 (`insee_communes`). Its output GeoParquet is registered as
 `morocco_protectorate_1943_1956`. It never fails the run — a missing input
-or a gate failure is logged as an error and the pipeline completes. Step 14
-([card](14-external-approx-merge.md)) then backfills the chain tables from
+or a gate failure is logged as an error and the pipeline completes. Step 15
+([card](15-external-approx-merge.md)) then backfills the chain tables from
 this partition's contours: its 152 entities fill the NULL historical
 geometries of the 151 communes and of the COM « Maroc » (period-aware
 join, NULLs only), so the partition contours reach the final deliverables.

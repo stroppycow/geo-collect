@@ -144,8 +144,8 @@ are cross-checked against the step-01 INSEE COG communes
 (`insee_communes`). Its output GeoParquet is registered as
 `algeria_departments_1943_1962`. It never fails the run — and it runs
 in its **own** never-fail block in `main.py`, so an Algeria failure
-does not skip the Morocco and Tunisia steps (and vice versa). Step 14
-([card](14-external-approx-merge.md)) then backfills the chain tables
+does not skip the Morocco and Tunisia steps (and vice versa). Step 15
+([card](15-external-approx-merge.md)) then backfills the chain tables
 from this partition's contours: its 437 entities fill the NULL historical
 geometries of 459 chain rows (455 commune rows — some codes cover several
 consecutive periods — and the four départements; period-aware join, NULLs

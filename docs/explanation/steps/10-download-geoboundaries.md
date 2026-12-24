@@ -12,7 +12,7 @@
     ADM0 table consumed by step 12 (Tunisia protectorate partition),
     the Algeria ADM0 table consumed by step 13 (Algeria departments
     partition) and the 21 former-colony countries ADM0 tables + CMR ADM1 +
-    IND ADM1/ADM2 consumed by step 15 (former-colonies partition) — the
+    IND ADM1/ADM2 consumed by step 14 (former-colonies partition) — the
     last three groups added by configuration alone, as promised. An add-on
     infrastructure step: it **never fails the run** (to be revisited when the
     first non-add-on consumer appears).
@@ -28,7 +28,7 @@ DROM; former protectorates and other foreign territories have no COG
 successor, and their current boundaries come from external sources — the
 step 11 Morocco partition is the first consumer, the step 12 Tunisia
 partition the second, the step 13 Algeria partition the third and the
-step 15 former-colonies partition the fourth (all added by configuration
+step 14 former-colonies partition the fourth (all added by configuration
 alone), further countries will be added the same
 way.
 
@@ -55,14 +55,14 @@ way.
 
 ```mermaid
 flowchart LR
-    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition] --> E15[15 · Former-colonies partition] --> E14[14 · External approx merge]
+    E09[09 · Historical contours] --> E10["10 · geoBoundaries download<br/>(this step)"] --> E11[11 · Morocco partition] --> E12[12 · Tunisia partition] --> E13[13 · Algeria partition] --> E14[14 · Former-colonies partition] --> E15[15 · External approx merge]
 ```
 
 Steps 10 to 15 are **add-on deliverables** outside the COG chain: they
 never fail the run (`main.py` catches every error, logs it, and the
-pipeline still completes). Step 14 merges whichever partitions are
+pipeline still completes). Step 15 merges whichever partitions are
 registered back into the chain tables (see its
-[card](14-external-approx-merge.md)).
+[card](15-external-approx-merge.md)).
 
 ## 2. Functional level
 

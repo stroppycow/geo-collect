@@ -21,8 +21,8 @@ documented by its step card.
 | `morocco_protectorate_geometries` | [11 — Approximate the Morocco protectorate contours](../explanation/steps/11-morocco-protectorate.md) |
 | `tunisia_protectorate_geometries` | [12 — Approximate the Tunisia protectorate contours](../explanation/steps/12-tunisia-protectorate.md) |
 | `algeria_departments_geometries` | [13 — Approximate the Algeria departments contours](../explanation/steps/13-algeria-departments.md) |
-| `merge_external_approx_geometries` | [14 — Merge the external approximate geometries into the chain](../explanation/steps/14-external-approx-merge.md) |
-| `former_colonies_geometries` | [15 — Approximate the former-colonies contours](../explanation/steps/15-former-colonies.md) |
+| `former_colonies_geometries` | [14 — Approximate the former-colonies contours](../explanation/steps/14-former-colonies.md) |
+| `merge_external_approx_geometries` | [15 — Merge the external approximate geometries into the chain](../explanation/steps/15-external-approx-merge.md) |
 
 ## Download
 

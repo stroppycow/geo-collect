@@ -50,7 +50,7 @@ geoboundaries:
   # exclusion level (ADM1/ADM2) is fetched for TUN. The DZA ADM0 table
   # (country boundary) is the emprise base of the step 13 Algeria
   # partition — the 1943-1962 French Algeria covers the whole of the
-  # current country, no exclusion level is fetched for DZA. The step 15
+  # current country, no exclusion level is fetched for DZA. The step 14
   # former-colonies partition consumes the ADM0 (country boundary) tables
   # of the 21 former-colony countries below — the historical territories
   # behind the 33 NULL-geometry rows of collectivites_outremer (AOF, AEF,

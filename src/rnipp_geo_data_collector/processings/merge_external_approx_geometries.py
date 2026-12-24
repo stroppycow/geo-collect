@@ -49,7 +49,7 @@ def merge_external_approx_geometries(
     """Backfill the chain tables from the external approximate partitions.
 
     The Morocco (1943-1956), Tunisia (1943-1956), Algeria (1943-1962) and
-    former-colonies (1943-2007) partitions of steps 11 to 13 and 15 carry
+    former-colonies (1943-2007) partitions of steps 11 to 13 and 14 carry
     the approximate contours of the entities of the French protectorates, of
     the four French departments of Algeria and of the former French colonies
     and concessions. Those entities mostly disappeared with the
@@ -95,7 +95,7 @@ def merge_external_approx_geometries(
     ``external_approx_<historical English name>`` vocabulary of the curated
     spec). The ``osm_id`` of those rows stays null (they were never
     filled from OSM). The ``09_processing`` outputs are never rewritten: the
-    enriched tables are written to ``output_dir`` (``14_processing``) and the
+    enriched tables are written to ``output_dir`` (``15_processing``) and the
     three registry keys are repointed there **last**, so any failure above
     leaves the registry intact (still pointing at the step-09 outputs).
 
@@ -111,7 +111,7 @@ def merge_external_approx_geometries(
             three step-09 chain outputs must be registered; the partitions
             are optional).
         output_dir: Directory where the enriched chain tables are written
-            (``14_processing``).
+            (``15_processing``).
     """
     logger.info(
         "Merging the external approximate partitions (Morocco, Tunisia and "
@@ -326,7 +326,7 @@ def merge_external_approx_geometries(
         partitions=partitions,
     )
 
-    # Registry: repoint the three backfilled tables at the 14_processing
+    # Registry: repoint the three backfilled tables at the 15_processing
     # outputs — last and atomically, so a failure above leaves the registry
     # intact (still pointing at the step-09 outputs).
     for registry_key, metadata in chain_metadata.items():
@@ -362,7 +362,7 @@ def _write_external_geometry_coverage_report(
         duckdb_connection: Active DuckDB connection with the spatial
             extension loaded and the ``external_geometry_fills`` temporary
             table built.
-        output_dir: Directory of the step outputs (``14_processing``).
+        output_dir: Directory of the step outputs (``15_processing``).
         partitions: Registry key → metadata of the registered partitions.
     """
     report_path = output_dir / "external_geometry_coverage.csv"
