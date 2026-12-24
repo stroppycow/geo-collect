@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pays et territoires étrangers — annotation des contours (étape 15)</title>
+<link rel="stylesheet" href="static/leaflet.css">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<header>
+  <div class="head-title">
+    <h1>Pays et territoires étrangers — annotation des 508 lignes COG</h1>
+    <div class="subtitle">Étape 15 <code>foreign_territories_geometries</code> · registres
+      <code>insee_pays</code> + <code>insee_territoire</code> · brouillons geoBoundaries
+      (ODbL) + CShapes 2.1 (CC BY-NC-SA) · spec <code>entites.csv</code></div>
+  </div>
+  <div class="head-right">
+    <div id="progress" class="progress">…</div>
+    <button id="btn-final" class="btn btn-final">Validation finalisée…</button>
+  </div>
+</header>
+
+<main>
+  <aside id="sidebar">
+    <div id="fam-chips"></div>
+    <div id="filters">
+      <select id="flt-builder">
+        <option value="all">Tous les builders</option>
+      </select>
+      <select id="flt-review">
+        <option value="all">needs_review : tous</option>
+        <option value="yes">needs_review : oui</option>
+        <option value="no">needs_review : non</option>
+      </select>
+      <select id="flt-decision">
+        <option value="all">Décision : toutes</option>
+        <option value="undecided">Sans décision</option>
+        <option value="validee">Validées</option>
+        <option value="rejetee">Rejetées</option>
+      </select>
+    </div>
+    <input id="search" type="search" placeholder="Rechercher (code, label, ISO3, notes…)">
+    <div id="entity-list"></div>
+  </aside>
+  <section id="main">
+    <div id="map"></div>
+    <div id="detail">
+      <div class="detail-empty">Sélectionner une entité dans la liste.</div>
+    </div>
+  </section>
+</main>
+
+<div id="final-modal" class="modal" hidden>
+  <div class="modal-box">
+    <h2>Validation finalisée</h2>
+    <p id="final-summary"></p>
+    <label>Note (optionnelle) :
+      <textarea id="final-note" rows="4"></textarea>
+    </label>
+    <div class="modal-actions">
+      <button id="final-cancel" class="btn">Annuler</button>
+      <button id="final-confirm" class="btn btn-final">Confirmer la validation finalisée</button>
+    </div>
+  </div>
+</div>
+
+<script src="static/leaflet.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>
