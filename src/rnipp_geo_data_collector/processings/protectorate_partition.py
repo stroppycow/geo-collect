@@ -58,6 +58,7 @@ from typing import Any, Literal
 import duckdb
 
 from ..acquisition.suppliers.geoboundaries.requests import geoboundaries_registry_key
+from ..contours.validation import write_partition_gates
 from ..metadata import (
     BooleanColumnDataType,
     DateColumnDataType,
@@ -76,7 +77,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 
-EXCHANGE_CRS = "EPSG:4326"
+EXCHANGE_CRS = "OGC:CRS84"
 
 # Blocking gates (method): the union of the cells must cover the emprise
 # within 1e-6 km² (measured in the computation CRS, where the partition is
@@ -2155,6 +2156,21 @@ def run_protectorate_partition(
 
     ring_pairs, n_repaired_4326 = _partition(spec, duckdb_connection)
     gates = _run_gates(duckdb_connection)
+    write_partition_gates(
+        output_dir,
+        checks=gates["checks"],
+        curated_dir=DEFAULT_REPO_ROOT / spec.curated_dir_relp,
+        spec_identity={
+            "step": spec.step_number,
+            "iso3": spec.iso3,
+            "start_date": spec.start_date.isoformat(),
+            "end_date": spec.end_date.isoformat(),
+            "metric_crs": spec.metric_crs,
+            "output_registry_key": spec.output_registry_key,
+            "seeds_filename": spec.seeds_filename,
+            "statuts_filename": spec.statuts_filename,
+        },
+    )
 
     quality_rows = _fetch_quality_rows(spec, duckdb_connection, set(codes_hors_cog))
     _write_quality_report(spec, output_dir, quality_rows)

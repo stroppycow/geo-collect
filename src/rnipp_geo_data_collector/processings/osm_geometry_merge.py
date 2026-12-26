@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterator
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import requests
@@ -50,7 +51,7 @@ EXPECTED_ADMIN_LEVEL_BY_ENTITY: dict[str, int | None] = {
 }
 
 
-def _new_session(overpass_config: OverpassSupplierConfig) -> requests.Session:
+def _new_session(overpass_config: Any) -> requests.Session:
     retry_strategy = Retry(
         total=overpass_config.max_retries,
         backoff_factor=overpass_config.backoff_factor,

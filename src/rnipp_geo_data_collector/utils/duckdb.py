@@ -12,6 +12,7 @@ def init_duckdb_connection(
     memory_limit: str = "4GB",
     max_temp_directory_size: str = "10GB",
     temp_directory_duckdb: None | Path | str = None,
+    allow_extension_install: bool = True,
 ) -> duckdb.DuckDBPyConnection:
     """
     Init a DuckDB connection with the required extensions and configurations.
@@ -59,7 +60,15 @@ def init_duckdb_connection(
     try:
         logger.info("Loading spatial extension for DuckDB")
         con.load_extension("spatial")
-    except duckdb.Error:
+    except duckdb.Error as load_error:
+        if not allow_extension_install:
+            logger.error(
+                "Spatial extension is unavailable in strict offline mode; "
+                "network installation is disabled"
+            )
+            raise RuntimeError(
+                f"Unable to load spatial extension offline: {load_error}"
+            ) from load_error
         logger.info("spatial extension not loadable directly, trying to install it")
         try:
             con.install_extension("spatial")
@@ -70,4 +79,8 @@ def init_duckdb_connection(
                 f"Unable to load spatial extension in DuckDB : {e}"
             ) from e
 
+    # COG and all contour deliverables use longitude/latitude (X/Y) order.
+    # Set this explicitly: DuckDB 2.x otherwise applies CRS axis-order rules
+    # to ST_Transform and other spatial operations.
+    con.execute("SET geometry_always_xy = true")
     return con

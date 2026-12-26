@@ -2,11 +2,11 @@
 
 The :func:`cache_raw_data` entry point exports the raw files downloaded by
 a ``collect`` run — the ``raw/`` directory of each acquisition source
-(steps 01 INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 10
+(steps 01 INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 09 OHM, 10
 geoBoundaries) — to a destination: a local directory or an S3
 bucket/prefix (``s3://bucket/prefix``), in the canonical offline layout
 (``<dest>/insee/``, ``<dest>/laposte/``, ``<dest>/adminexpress/``,
-``<dest>/overpass/``, ``<dest>/geoboundaries/``). The result can be fed back
+``<dest>/overpass/``, ``<dest>/openhistoricalmap/``, ``<dest>/geoboundaries/``). The result can be fed back
 to ``collect`` through ``--offline-data-directory`` as-is. The
 :func:`restore_cache` entry point does the reverse for an S3 cache: it
 materialises it into a local directory.
@@ -175,10 +175,10 @@ def cache_raw_data(
 
     ``destination`` is a local directory path or an ``s3://bucket/prefix``
     URI. The raw files of each acquisition source (the ``raw/`` directories
-    of steps 01, 02, 06, 08 and 10) are exported in the canonical offline
+    of steps 01, 02, 06, 08, 09 and 10) are exported in the canonical offline
     layout (``<destination>/insee/``, ``<destination>/laposte/``,
     ``<destination>/adminexpress/``, ``<destination>/overpass/``,
-    ``<destination>/geoboundaries/``), ready to be fed back to ``collect``
+    ``<destination>/openhistoricalmap/``, ``<destination>/geoboundaries/``), ready to be fed back to ``collect``
     through ``--offline-data-directory``.
     Existing content at the destination is completely removed and replaced:
     the user is asked to confirm this removal unless ``force`` is set.

@@ -9,9 +9,10 @@ geometry source in the curated spec — the 102 ``none`` rows (no reliable
 source found) stay without geometry. The contours are a **standalone
 deliverable** (the partition ``pays_et_territoires_etrangers_1943_current``):
 unlike the Morocco / Tunisia / Algeria / former-colonies partitions, they are
-**not** backfilled into the chain tables — the ``pays`` / ``territoires``
-registries are identity CSVs without a geometry column — so the merge step
-(:mod:`merge_external_approx_geometries`, step 16) is untouched.
+**not** written directly into the chain tables — the ``pays`` /
+``territoires`` registries are identity CSVs without a geometry column. The
+partition supplies candidates to step-16 resolution and is materialised only
+after validation in step 18.
 
 The method is the one validated through the dedicated IHM (sidecar
 ``config/external/foreign_territories/foreign_territories_review.json``): an
@@ -75,6 +76,7 @@ from typing import Any
 import duckdb
 
 from ..acquisition.suppliers.geoboundaries.requests import geoboundaries_registry_key
+from ..contours.validation import write_partition_gates
 from ..metadata import (
     BooleanColumnDataType,
     DateColumnDataType,
@@ -93,7 +95,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 
-EXCHANGE_CRS = "EPSG:4326"
+EXCHANGE_CRS = "OGC:CRS84"
 
 FOREIGN_TERRITORIES_REGISTRY_KEY = "foreign_territories_1943_current"
 OUTPUT_BASENAME = "pays_et_territoires_etrangers_1943_current"
@@ -107,7 +109,7 @@ OHM_RELATIONS_FILENAME = "ohm_relations.geojson"
 
 # Identity registries of the defensive cross-check (famille → registry key).
 # They are GeoCSVFileMetadata (identity CSVs, no geometry column): the check
-# is an existence guard against spec drift, never a backfill target.
+# is an existence guard against spec drift, never a final-geometry target.
 IDENTITY_REGISTRY_KEYS: dict[str, str] = {
     "pays": "insee_pays",
     "territoires": "insee_territoire",
@@ -556,41 +558,60 @@ def _load_curated_chain_geom(
     duckdb_connection: duckdb.DuckDBPyConnection,
     current_stored_data: InfoCurrentStoredData,
 ) -> str | None:
-    """Load the GeoJSON of the chain row 981 (the ``curated`` builder source,
-    the Île des Faisans OSM contour). Returns ``None`` (logged) when the
-    chain table is not registered or the row is missing — the 99162 entity
-    skips with a reason."""
+    """Load the curated Île des Faisans geometry without a final merge.
+
+    Step 07 remains the first choice.  If that row has no geometry, an exact
+    OSM candidate is accepted only when it is valid and unique; multiple
+    candidates remain ambiguous and are never collapsed to the first one.
+    """
+
     con = duckdb_connection
-    if CURATED_CHAIN_REGISTRY_KEY not in current_stored_data.data:
-        logger.warning(
-            f"Chain table '{CURATED_CHAIN_REGISTRY_KEY}' is not registered — "
-            f"the curated entity (chain {CURATED_CHAIN_CODE}) will be skipped"
-        )
-        return None
-    metadata = current_stored_data.get_data(key=CURATED_CHAIN_REGISTRY_KEY)
-    if not isinstance(metadata, GeoParquetFileMetadata) or not metadata.path.is_file():
-        logger.warning(
-            f"Chain table '{CURATED_CHAIN_REGISTRY_KEY}' has no usable "
-            "GeoParquet file — the curated entity will be skipped"
-        )
-        return None
-    row = con.execute(
-        f"""
-        SELECT ST_AsGeoJSON(geometry)
-        FROM read_parquet('{metadata.path.resolve()!s}')
-        WHERE insee_code = {_sql_literal(CURATED_CHAIN_CODE)}
-          AND geometry IS NOT NULL
-        LIMIT 1
-        """
-    ).fetchone()
-    if row is None:
-        logger.warning(
-            f"Chain row {CURATED_CHAIN_CODE} not found (or without geometry) "
-            "in " + CURATED_CHAIN_REGISTRY_KEY + " — the curated entity will "
-            "be skipped"
-        )
-        return None
-    return row[0]
+    row = None
+    if CURATED_CHAIN_REGISTRY_KEY in current_stored_data.data:
+        metadata = current_stored_data.get_data(key=CURATED_CHAIN_REGISTRY_KEY)
+        if isinstance(metadata, GeoParquetFileMetadata) and metadata.path.is_file():
+            row = con.execute(
+                f"""
+                SELECT ST_AsGeoJSON(geometry)
+                FROM read_parquet('{metadata.path.resolve()!s}')
+                WHERE insee_code = {_sql_literal(CURATED_CHAIN_CODE)}
+                  AND geometry IS NOT NULL
+                LIMIT 1
+                """
+            ).fetchone()
+    if row is not None:
+        return row[0]
+
+    if "contour_candidates_osm" in current_stored_data.data:
+        candidate_metadata = current_stored_data.get_data("contour_candidates_osm")
+        if isinstance(candidate_metadata, GeoParquetFileMetadata) and candidate_metadata.path.is_file():
+            rows = con.execute(
+                f"""
+                SELECT ST_AsGeoJSON(geometry)
+                FROM read_parquet('{candidate_metadata.path.resolve()!s}')
+                WHERE source_entity_key = {_sql_literal(CURATED_CHAIN_CODE)}
+                  AND entity_type = 'collectivites_outremer'
+                  AND match_method IN ('insee_code_exact', 'curated_element_exact', 'source_id_exact')
+                  AND geometry IS NOT NULL
+                  AND ST_IsValid(geometry)
+                  AND NOT ST_IsEmpty(geometry)
+                ORDER BY candidate_id
+                """
+            ).fetchall()
+            if len(rows) == 1:
+                return rows[0][0]
+            if len(rows) > 1:
+                logger.warning(
+                    f"Chain row {CURATED_CHAIN_CODE} has multiple exact OSM "
+                    "candidates — the curated entity will remain in review"
+                )
+                return None
+
+    logger.warning(
+        f"Chain row {CURATED_CHAIN_CODE} has no unique geometry in step 07 "
+        "or exact OSM candidates — the curated entity will be skipped"
+    )
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -928,10 +949,9 @@ def _write_rapport(
             "la spec curée — les 102 lignes ``none`` (aucune source fiable) "
             "restent sans géométrie. Chaque entité porte sa source "
             "(``geometry_source``), sa confiance et son drapeau "
-            "``needs_review``. Le livrable est **autonome** : il n'est pas "
-            "backfillé dans la chaîne (les registres ``pays`` / "
-            "``territoires`` sont des CSV d'identité sans colonne géométrie), "
-            "l'étape 16 (merge) est donc inchangée."
+            "``needs_review``. Le livrable est **autonome** : il fournit des "
+            "candidates à la résolution de l'étape 16, sans écriture directe "
+            "des géométries finales dans les registres COG."
         ),
         "",
         f"Résultat : **{len(written)} / {len(results)} lignes** écrites"
@@ -1106,6 +1126,7 @@ def foreign_territories_geometries(
 
     # Defensive cross-check + build, per entity (never-fail).
     results: list[_EntityResult] = []
+    unexpected_errors: list[str] = []
     for entity in entities:
         try:
             _check_chain_row(duckdb_connection, entity, context)
@@ -1123,6 +1144,7 @@ def foreign_territories_geometries(
                 f"{entity.insee_code} {entity.start_date} ({entity.label}) : "
                 f"erreur inattendue — ignoré ({e})"
             )
+            unexpected_errors.append(f"{entity.insee_code}: {e}")
             results.append(
                 _EntityResult(entity, "skipped", reason=f"erreur inattendue : {e}")
             )
@@ -1149,6 +1171,21 @@ def foreign_territories_geometries(
     partition_path = _write_partition_parquet(duckdb_connection, output_dir, results)
     _write_partition_geojson(output_dir, results)
     _write_coverage_report(output_dir, results)
+    write_partition_gates(
+        output_dir,
+        checks={
+            "written_geometries_present": all(
+                result.geojson is not None for result in written
+            ),
+            "written_areas_measured": all(
+                result.aire_km2 is not None for result in written
+            ),
+            "no_unexpected_errors": not unexpected_errors,
+            "coverage_complete": len(results) == len(entities),
+        },
+        curated_dir=DEFAULT_REPO_ROOT / CURATED_DIR_RELPATH,
+        spec_identity={"registry": FOREIGN_TERRITORIES_REGISTRY_KEY},
+    )
     _write_rapport(output_dir, results, context)
 
     # Registry: the partition key, added last (a failure above leaves the

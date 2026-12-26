@@ -18,6 +18,7 @@ from .suppliers.laposte.config import (
     LaPosteExceptionsToIgnoreOrCorrect,
     LaPosteSupplierConfig,
 )
+from .suppliers.openhistoricalmap.config import OpenHistoricalMapSupplierConfig
 from .suppliers.overpass.config import OverpassSupplierConfig
 
 
@@ -60,6 +61,7 @@ class AcquisitionConfig(BaseModel):
     laposte: LaPosteSupplierConfig = LaPosteSupplierConfig()
     adminexpress: AdminExpressSupplierConfig = AdminExpressSupplierConfig()
     overpass: OverpassSupplierConfig = OverpassSupplierConfig()
+    openhistoricalmap: OpenHistoricalMapSupplierConfig = OpenHistoricalMapSupplierConfig()
     geoboundaries: GeoBoundariesSupplierConfig = GeoBoundariesSupplierConfig()
 
     model_config = SettingsConfigDict(

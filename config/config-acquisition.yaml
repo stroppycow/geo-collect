@@ -38,6 +38,19 @@ overpass:
   element_overrides:
     "981": "way/177945817"  # Île des Faisans — condominium franco-espagnol,
                             # mappé place=islet (non frontière administrative)
+openhistoricalmap:
+  # Overpass-compatible OHM endpoint. Stable relation IDs are optional source
+  # identifiers, not an entity mapping; COG targets drive bounded searches.
+  endpoint_url: "https://overpass-api.openhistoricalmap.org/api/interpreter"
+  user_agent: "rnipp-geo-data-collector/0.1"
+  backoff_factor: 2.0
+  max_retries: 5
+  connect_timeout: 20
+  read_timeout: 600
+  query_timeout: 300
+  name_match_threshold: 85
+  search_batch_size: 50
+  relation_ids: []
 geoboundaries:
   # geoBoundaries API of the current releases (ODbL licence). The step 10
   # is the shared download step: one entry per country (ISO 3166-1
@@ -63,6 +76,10 @@ geoboundaries:
   # boundary shape at those levels — the continental factory is
   # approximated by a circle around the OSM node 1672312671).
   api_url: "https://www.geoboundaries.org/api/current/gbOpen"
+  # Immutable gbOpen snapshot (verified release URL template).  This avoids
+  # silently following a new `current` release on the next annual run.
+  download_url_template: "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/{iso3}/{level}/geoBoundaries-{iso3}-{level}.geojson"
+  license: "Open Data Commons Open Database License 1.0"
   countries:
     - iso3: "MAR"
       levels:

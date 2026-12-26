@@ -1,0 +1,470 @@
+from __future__ import annotations
+
+import csv
+import gzip
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import duckdb
+from typer.testing import CliRunner
+
+from rnipp_geo_data_collector.annotation.data import (
+    CANDIDATE_COLUMNS,
+    _build_items,
+    prepare_annotation_data,
+)
+from rnipp_geo_data_collector.annotation.server import (
+    AnnotationApplication,
+    create_annotation_server,
+)
+from rnipp_geo_data_collector.annotation.sidecar import (
+    apply_decision,
+    empty_payload,
+    read_payload,
+    update_sidecar,
+)
+from rnipp_geo_data_collector.cli import app
+from rnipp_geo_data_collector.contours.model import (
+    DEFAULT_RULES_VERSION,
+    load_review_decisions,
+)
+
+POLYGON_WKT = "POLYGON((2 48, 2.01 48, 2.01 48.01, 2 48.01, 2 48))"
+
+
+def sql_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def review_item(**overrides: Any) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "item_id": "item-a",
+        "entity_key": "insee_communes|uri/a",
+        "entity_uri": "uri/a",
+        "cog_row_hash": "row-hash-a",
+        "candidate_id": "candidate-a",
+        "candidate_hash": "candidate-hash-a",
+        "can_accept": True,
+        "candidate": {
+            "candidate_id": "candidate-a",
+            "geometry": {"type": "Point", "coordinates": [2, 48]},
+        },
+        "alertes": [],
+    }
+    item.update(overrides)
+    return item
+
+
+def decision_record(**overrides: Any) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "entity_uri": "uri/a",
+        "cog_row_hash": "row-hash-a",
+        "candidate_id": "candidate-a",
+        "candidate_hash": "candidate-hash-a",
+        "rules_version": DEFAULT_RULES_VERSION,
+        "decision": "reject",
+        "note": "ancienne décision",
+        "reviewer": "test",
+        "decided_at": "2025-01-01T00:00:00Z",
+    }
+    record.update(overrides)
+    return record
+
+
+class SidecarTests(unittest.TestCase):
+    def test_accept_reject_clear_and_exact_binding(self) -> None:
+        item = review_item()
+        payload = apply_decision(
+            empty_payload(), item, decision="validee", note="contour vérifié", reviewer="alice"
+        )
+        self.assertEqual(len(payload["decisions"]), 1)
+        record = payload["decisions"][0]
+        self.assertEqual(record["decision"], "accept")
+        self.assertEqual(record["note"], "contour vérifié")
+        self.assertEqual(record["reviewer"], "alice")
+        for field in ("entity_uri", "cog_row_hash", "candidate_id", "candidate_hash", "rules_version"):
+            self.assertIn(field, record)
+
+        rejected = apply_decision(payload, item, decision="rejetee", note="source anachronique")
+        self.assertEqual(len(rejected["decisions"]), 1)
+        self.assertEqual(rejected["decisions"][0]["decision"], "reject")
+        cleared = apply_decision(rejected, item, decision=None)
+        self.assertEqual(cleared["decisions"], [])
+
+        other = decision_record(rules_version="another-rules", candidate_id="other")
+        mixed = apply_decision(
+            {"schema_version": 1, "rules_version": "another-rules", "decisions": [other]},
+            item,
+            decision="accept",
+        )
+        self.assertIn(other, mixed["decisions"])
+        self.assertEqual(mixed["rules_version"], DEFAULT_RULES_VERSION)
+        self.assertEqual(len(mixed["decisions"]), 2)
+
+    def test_atomic_write_and_legacy_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "nested" / "contour_review.json"
+            update_sidecar(path, review_item(), decision="accept", reviewer="alice")
+            self.assertTrue(path.is_file())
+            self.assertEqual(list(path.parent.glob(".*.tmp")), [])
+            self.assertEqual(read_payload(path)["decisions"][0]["decision"], "accept")
+            pipeline_decisions = load_review_decisions(path)
+            self.assertEqual(len(pipeline_decisions), 1)
+            self.assertEqual(pipeline_decisions[0]["decision"], "accept")
+
+            legacy = root / "legacy.json"
+            legacy.write_text(json.dumps({"entites": {}, "final": {}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "legacy"):
+                read_payload(legacy)
+
+    def test_candidate_less_proposal_cannot_be_decided(self) -> None:
+        with self.assertRaisesRegex(ValueError, "candidat arbitrable"):
+            apply_decision(
+                empty_payload(),
+                review_item(candidate_id="", candidate_hash=""),
+                decision="reject",
+            )
+
+    def test_stale_binding_blocks_new_decisions_but_allows_clear(self) -> None:
+        item = review_item(stale_binding=True)
+        with self.assertRaisesRegex(ValueError, "obsolète"):
+            apply_decision(empty_payload(), item, decision="reject")
+        cleared = apply_decision(empty_payload(), item, decision=None)
+        self.assertEqual(cleared["decisions"], [])
+
+    def test_invalid_human_acceptance_is_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "review.json"
+            application = AnnotationApplication(
+                {"items": [review_item(can_accept=False)], "counts": {}},
+                review_file=path,
+                reviewer="alice",
+            )
+            with self.assertRaisesRegex(ValueError, "Acceptation impossible"):
+                application.decide("item-a", decision="accept")
+            self.assertFalse(path.exists())
+
+
+class AnnotationHTTPTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.sidecar = self.root / "contour_review.json"
+        items = [
+            review_item(),
+            review_item(item_id="blocked", candidate_id="candidate-b", candidate_hash="hash-b", can_accept=False),
+        ]
+        self.server = create_annotation_server(
+            {"items": items, "counts": {"items": 2}},
+            review_file=self.sidecar,
+            host="127.0.0.1",
+            port=0,
+            reviewer="alice",
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.temporary.cleanup()
+
+    def get(self, path: str) -> tuple[int, bytes, str]:
+        with urllib.request.urlopen(self.base + path, timeout=5) as response:
+            return response.status, response.read(), response.headers.get("Content-Type", "")
+
+    def post(self, path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        request = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            body = error.read()
+            error.close()
+            return error.code, json.loads(body)
+
+    def test_get_post_and_proxy_routes(self) -> None:
+        status, body, content_type = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        self.assertIn(b"Arbitrage des contours COG", body)
+        self.assertEqual(self.get("/static/app.js")[0], 200)
+        self.assertTrue(self.get("/ping")[1].startswith(b"pong"))
+        self.assertEqual(self.get("/proxy/5004/api/entities")[0], 200)
+        request = urllib.request.Request(
+            self.base + "/api/entities", headers={"Accept-Encoding": "gzip"}
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            self.assertEqual(response.headers.get("Content-Encoding"), "gzip")
+            compressed_payload = json.loads(gzip.decompress(response.read()))
+        self.assertEqual(len(compressed_payload["items"]), 2)
+
+        status, payload = self.post("/api/decision", {"item_id": "item-a", "decision": "accept", "note": "ok"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["decision"], "accept")
+        _, body, _ = self.get("/api/entities")
+        entities = json.loads(body)["items"]
+        self.assertEqual(entities[0]["decision"], "accept")
+        self.assertEqual(entities[0]["note"], "ok")
+        self.assertNotIn("geometry", entities[0]["candidate"])
+        _, geometry_body, _ = self.get("/api/geometry/item-a")
+        self.assertEqual(json.loads(geometry_body)["geometry"]["type"], "Point")
+
+        status, payload = self.post("/api/decision", {"item_id": "item-a", "decision": "reject", "note": "à revoir"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["decision"], "reject")
+        status, payload = self.post("/api/decision", {"item_id": "item-a", "decision": None, "note": ""})
+        self.assertEqual(status, 200)
+        self.assertIsNone(payload["decision"])
+        _, body, _ = self.get("/api/entities")
+        self.assertIsNone(json.loads(body)["items"][0]["decision"])
+
+        status, payload = self.post("/api/decision", {"item_id": "blocked", "decision": "accept"})
+        self.assertEqual(status, 400)
+        self.assertIn("Acceptation impossible", payload["error"])
+        status, _ = self.post("/does-not-exist", {})
+        self.assertEqual(status, 404)
+
+
+class ProposalLinkTests(unittest.TestCase):
+    def test_graph_candidate_is_linked_by_target_binding_not_source_id(self) -> None:
+        row = {
+            "entity_key": "insee_communes|uri/target",
+            "entity_uri": "uri/target",
+            "cog_row_hash": "row-target",
+            "candidate_id": "",
+            "candidate_hash": "",
+            "review_key": "proposal-b",
+            "reason": "historical",
+        }
+        source = {
+            "candidate_id": "source-b",
+            "entity_key": "insee_communes|uri/other",
+            "entity_uri": "uri/other",
+            "cog_row_hash": "row-other",
+            "candidate_hash": "hash-source",
+            "source": "adminexpress",
+            "source_id": "source-b",
+        }
+        graph = {
+            "candidate_id": "graph-b",
+            "entity_key": row["entity_key"],
+            "entity_uri": row["entity_uri"],
+            "cog_row_hash": row["cog_row_hash"],
+            "candidate_hash": "hash-graph",
+            "source": "cog_graph",
+            "source_id": "graph:proposal-b:source-b",
+        }
+        proposal = {
+            "proposal_id": "proposal-b",
+            "operation": "replace",
+            "status": "needs_review",
+            "reason": "historical",
+            "graph_path": "",
+            "candidate_ids": ["source-b"],
+        }
+        items = _build_items(
+            [row],
+            {"proposal-b": proposal},
+            {"source-b": source, "graph-b": graph},
+        )
+        self.assertEqual(len(items), 1)
+        item = next(iter(items.values()))
+        self.assertEqual(item["candidate_id"], "graph-b")
+        self.assertEqual(item["candidate_hash"], "hash-graph")
+        self.assertEqual(item["proposals"][0]["proposal_id"], "proposal-b")
+
+
+class AnnotationDataTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.connection = duckdb.connect()
+        try:
+            self.connection.load_extension("spatial")
+        except duckdb.Error as error:
+            self.connection.close()
+            self.temporary.cleanup()
+            self.skipTest(f"DuckDB spatial extension unavailable: {error}")
+        self._make_fixture()
+
+    def tearDown(self) -> None:
+        self.connection.close()
+        self.temporary.cleanup()
+
+    def _make_fixture(self) -> None:
+        processing17 = self.root / "17_processing"
+        processing18 = self.root / "18_processing"
+        cleaned = self.root / "01_processing" / "cleaned"
+        processing17.mkdir(parents=True)
+        processing18.mkdir(parents=True)
+        cleaned.mkdir(parents=True)
+
+        with (cleaned / "communes.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(
+                stream,
+                fieldnames=["uri", "insee_code", "label", "start_date", "end_date"],
+            )
+            writer.writeheader()
+            for suffix, start, end in (("a", "2020-01-01", None), ("b", "1943-01-01", "1950-01-01"), ("c", "2020-01-01", None)):
+                writer.writerow(
+                    {
+                        "uri": f"uri/{suffix}",
+                        "insee_code": suffix,
+                        "label": f"Commune {suffix}",
+                        "start_date": start,
+                        "end_date": end or "",
+                    }
+                )
+
+        queue_fields = [
+            "entity_key", "entity_uri", "cog_row_hash", "candidate_id",
+            "candidate_hash", "review_key", "reason",
+        ]
+        queue_rows = [
+            {
+                "entity_key": "insee_communes|uri/a", "entity_uri": "uri/a",
+                "cog_row_hash": "row-hash-a", "candidate_id": "candidate-a",
+                "candidate_hash": "hash-a", "review_key": "review-a", "reason": "fuzzy",
+            },
+            {
+                "entity_key": "insee_communes|uri/b", "entity_uri": "uri/b",
+                "cog_row_hash": "row-hash-b", "candidate_id": "", "candidate_hash": "",
+                "review_key": "proposal-b", "reason": "historical",
+            },
+            {
+                "entity_key": "insee_communes|uri/c", "entity_uri": "uri/c",
+                "cog_row_hash": "row-hash-c", "candidate_id": "", "candidate_hash": "",
+                "review_key": "proposal-c", "reason": "no source",
+            },
+        ]
+        with (processing18 / "review_queue.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=queue_fields)
+            writer.writeheader()
+            writer.writerows(queue_rows)
+
+        definitions = []
+        for column in CANDIDATE_COLUMNS:
+            if column == "match_score":
+                definitions.append(f"{column} DOUBLE")
+            elif column == "approximation":
+                definitions.append(f"{column} BOOLEAN")
+            else:
+                definitions.append(f"{column} VARCHAR")
+        self.connection.execute(
+            f"CREATE TABLE candidate_source ({', '.join(definitions)}, geometry GEOMETRY)"
+        )
+        for suffix, start, end in (("a", "2020-01-01", None), ("b", "1943-01-01", "1950-01-01")):
+            candidate: dict[str, Any] = {column: "" for column in CANDIDATE_COLUMNS}
+            candidate.update(
+                {
+                    "candidate_id": f"candidate-{suffix}",
+                    "entity_key": f"insee_communes|uri/{suffix}",
+                    "entity_uri": f"uri/{suffix}",
+                    "cog_row_hash": f"row-hash-{suffix}",
+                    "entity_type": "insee_communes",
+                    "source": "test-source",
+                    "source_id": f"source-{suffix}",
+                    "source_period": f"{start}/{end or '..'}",
+                    "match_method": "exact",
+                    "match_score": 1.0,
+                    "status": "proposed",
+                    "geometry_hash": f"geometry-hash-{suffix}",
+                    "derivation": "exact",
+                    "graph_path": "",
+                    "review_key": f"review-{suffix}" if suffix == "a" else "proposal-b",
+                    "source_snapshot": "snapshot",
+                    "source_hash": "source-hash",
+                    "candidate_hash": f"hash-{suffix}",
+                    "review_reason": "review",
+                    "approximation": False,
+                    "source_start_date": start,
+                    "source_end_date": end,
+                }
+            )
+            wkt = POLYGON_WKT.replace("'", "''")
+            values = [sql_literal(candidate[column]) for column in CANDIDATE_COLUMNS]
+            values.append(f"ST_GeomFromText('{wkt}')")
+            self.connection.execute(
+                f"INSERT INTO candidate_source ({', '.join(CANDIDATE_COLUMNS)}, geometry) VALUES ({', '.join(values)})"
+            )
+        candidate_path = processing17 / "contour_candidates.parquet"
+        self.connection.execute(f"COPY (SELECT * FROM candidate_source) TO '{candidate_path}' (FORMAT PARQUET)")
+
+        self.connection.execute(
+            "CREATE TABLE proposal_source (proposal_id VARCHAR, operation VARCHAR, status VARCHAR, reason VARCHAR, graph_path VARCHAR, candidate_ids VARCHAR)"
+        )
+        self.connection.execute(
+            "INSERT INTO proposal_source VALUES ('proposal-b', 'replace', 'proposed', 'historical', '', '[\"candidate-b\"]')"
+        )
+        proposal_path = processing17 / "historical_contour_proposals.parquet"
+        self.connection.execute(f"COPY (SELECT * FROM proposal_source) TO '{proposal_path}' (FORMAT PARQUET)")
+
+    def test_prepare_reads_candidates_and_expands_historical_proposals(self) -> None:
+        data = prepare_annotation_data(self.root, connection=self.connection)
+        self.assertEqual(data["counts"]["items"], 3)
+        self.assertEqual(data["counts"]["candidates"], 2)
+        self.assertEqual(data["counts"]["with_geometry"], 2)
+        items = {item["entity_uri"]: item for item in data["items"]}
+        self.assertTrue(items["uri/a"]["can_accept"])
+        self.assertEqual(items["uri/a"]["candidate"]["geometry"]["type"], "Polygon")
+        self.assertIsNotNone(items["uri/a"]["candidate"]["area_km2"])
+        self.assertEqual(items["uri/b"]["candidate_id"], "candidate-b")
+        self.assertEqual(items["uri/b"]["candidate_hash"], "hash-b")
+        self.assertEqual(items["uri/b"]["proposals"][0]["proposal_id"], "proposal-b")
+        self.assertTrue(items["uri/b"]["can_accept"])
+        self.assertFalse(items["uri/c"]["can_accept"])
+        self.assertIn("proposition_sans_candidat", items["uri/c"]["alertes"])
+
+    def test_conflicting_hashes_remain_blocking_after_finalization(self) -> None:
+        path = self.root / "18_processing" / "review_queue.csv"
+        with path.open(encoding="utf-8", newline="") as stream:
+            reader = csv.DictReader(stream)
+            fields = reader.fieldnames or []
+            rows = list(reader)
+        conflict = dict(rows[0])
+        conflict["candidate_hash"] = "wrong-hash"
+        rows.append(conflict)
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+
+        data = prepare_annotation_data(self.root, connection=self.connection)
+        item = next(item for item in data["items"] if item["entity_uri"] == "uri/a")
+        self.assertTrue(item["stale_binding"])
+        self.assertTrue(item["conflicting_hashes"])
+        self.assertFalse(item["can_accept"])
+        self.assertIn("liaison_obsolete", item["alertes"])
+
+
+class CliTests(unittest.TestCase):
+    def test_annotate_command_is_registered(self) -> None:
+        result = CliRunner().invoke(app, ["annotate", "--help"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("prepare-only", result.output)
+        self.assertIn("review-file", result.output)
+
+
+if __name__ == "__main__":
+    unittest.main()

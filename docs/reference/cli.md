@@ -6,12 +6,13 @@ The entry point is `geo_data_collector` (declared in `pyproject.toml` →
 
 ## Commands
 
-The CLI is a Typer group with three commands:
+The CLI is a Typer group with four commands:
 
 ```text
-geo_data_collector collect [OPTIONS]   # run the acquisition pipeline (steps 01–15)
+geo_data_collector collect [OPTIONS]   # run the acquisition and contour pipeline
 geo_data_collector cache [OPTIONS]     # export the raw data of the last computation (local folder or S3)
 geo_data_collector restore [OPTIONS]   # restore a raw-data cache into a local directory
+geo_data_collector annotate [OPTIONS]  # launch the local contour-review map application
 ```
 
 ## `collect` options
@@ -35,6 +36,31 @@ geo_data_collector restore [OPTIONS]   # restore a raw-data cache into a local d
 | `--log-stdout / --no-log-stdout` | `True` | Emit logs to standard output. |
 | `--log-file PATH` | `None` | Also write logs to this file. |
 
+## `annotate` options
+
+```bash
+geo_data_collector annotate \
+  --working-directory /tmp/cog-output \
+  --review-file /tmp/cog-output/18_processing/contour_review.json \
+  --reviewer "your-name"
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `--working-directory PATH` | `./output` | Completed contour working directory. |
+| `--review-file PATH` | `<working-directory>/18_processing/contour_review.json` | Versioned decision sidecar written atomically. |
+| `--host TEXT` | `127.0.0.1` | Local HTTP listen address. |
+| `--port INT` | `5004` | Local HTTP port. |
+| `--rules-version TEXT` | `cog-contours-2026-01` | Contour rules version bound to each decision. |
+| `--reviewer TEXT` | OS user | Reviewer name stored in decisions. |
+| `--prepare-only` | `False` | Prepare and print counts without starting the server. |
+| `--loglevel`, `--log-stdout`, `--log-file` | usual defaults | Logging controls. |
+
+The application reads the review queue, candidate tables, historical proposals
+and COG metadata. It writes only the selected sidecar, using the hashed decision
+contract described in [the contour guide](../contours.md#human-annotation-application).
+It does not modify source artifacts or final GeoParquet files.
+
 ## Orchestration
 
 ```mermaid
@@ -42,6 +68,8 @@ flowchart TD
     CLI[cli.py<br/>geo_data_collector] --> C[collect<br/>cmd_collect_geo_data]
     CLI --> K[cache<br/>cmd_cache]
     CLI --> R[restore<br/>cmd_restore]
+    CLI --> A[annotate<br/>cmd_annotate]
+    A --> D[18_processing/contour_review.json]
     C --> M[main.py<br/>collect_geo_data]
     M --> S1[01 · download_cog_data]
     M --> S2[02 · download_laposte_data]

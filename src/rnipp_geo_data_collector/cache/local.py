@@ -83,6 +83,6 @@ class LocalDestination:
         for path, relative in files:
             target = self.path / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, target)
+            shutil.copy2(path, target)
             total_bytes += path.stat().st_size
         return ContentSummary(file_count=len(files), total_bytes=total_bytes)

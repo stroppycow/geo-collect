@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arbitrage des contours COG</title>
+  <link rel="stylesheet" href="static/leaflet.css">
+  <link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Arbitrage des contours COG</h1>
+      <p class="subtitle">Candidats actuels et propositions historiques — décisions locales</p>
+    </div>
+    <div class="header-actions">
+      <span id="global-progress" class="progress">Chargement…</span>
+      <button id="dashboard-toggle" class="secondary" type="button">Tableau de bord</button>
+      <button id="help-button" class="secondary" type="button" title="Raccourcis clavier (?)">Aide</button>
+    </div>
+  </header>
+
+  <section id="dashboard" class="dashboard hidden" aria-label="Tableau de bord">
+    <div id="dashboard-content"></div>
+  </section>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <div class="filters">
+        <label for="search">Rechercher</label>
+        <input id="search" type="search" placeholder="Code, libellé, URI, candidat, source…" autocomplete="off">
+        <div class="filter-row">
+          <label for="status-filter">Décision</label>
+          <select id="status-filter">
+            <option value="all">Toutes</option>
+            <option value="undecided">Sans décision</option>
+            <option value="accept">Acceptées</option>
+            <option value="reject">Rejetées</option>
+            <option value="alerts">Avec alerte</option>
+            <option value="invalid">Non acceptables</option>
+          </select>
+        </div>
+        <div class="filter-row">
+          <label for="source-filter">Source</label>
+          <select id="source-filter"><option value="all">Toutes</option></select>
+        </div>
+      </div>
+      <div class="list-heading">
+        <strong id="list-count">0 élément</strong>
+        <span id="filter-hint">j/k pour naviguer</span>
+      </div>
+      <div id="entity-list" class="entity-list" aria-live="polite"></div>
+      <button id="show-more" class="secondary show-more hidden" type="button">Afficher plus</button>
+    </aside>
+
+    <section class="map-panel" aria-label="Carte des candidats">
+      <div id="map"></div>
+      <div class="map-legend">
+        <span><i class="dot accept"></i>accepté</span>
+        <span><i class="dot reject"></i>rejeté</span>
+        <span><i class="dot pending"></i>à arbitrer</span>
+        <span><i class="dot invalid"></i>invalide</span>
+      </div>
+    </section>
+
+    <aside id="detail" class="detail-panel">
+      <div class="empty-detail">Sélectionne un candidat dans la liste ou sur la carte.</div>
+    </aside>
+  </main>
+
+  <dialog id="help-dialog">
+    <h2>Raccourcis clavier</h2>
+    <table>
+      <tr><td><kbd>j</kbd> / <kbd>↓</kbd></td><td>élément suivant</td></tr>
+      <tr><td><kbd>k</kbd> / <kbd>↑</kbd></td><td>élément précédent</td></tr>
+      <tr><td><kbd>v</kbd></td><td>accepter le candidat</td></tr>
+      <tr><td><kbd>r</kbd></td><td>rejeter le candidat</td></tr>
+      <tr><td><kbd>e</kbd> / <kbd>Retour arrière</kbd></td><td>effacer la décision</td></tr>
+      <tr><td><kbd>n</kbd></td><td>prochain élément sans décision</td></tr>
+      <tr><td><kbd>/</kbd></td><td>recherche</td></tr>
+      <tr><td><kbd>?</kbd></td><td>afficher cette aide</td></tr>
+      <tr><td><kbd>Échap</kbd></td><td>fermer la recherche ou cette aide</td></tr>
+    </table>
+    <p>Les raccourcis sont désactivés dans les champs de saisie. Un rejet sans note reste possible mais signale <code>rejet_sans_note</code>.</p>
+    <button id="close-help" type="button">Fermer</button>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="static/leaflet.js"></script>
+  <script src="static/app.js"></script>
+</body>
+</html>

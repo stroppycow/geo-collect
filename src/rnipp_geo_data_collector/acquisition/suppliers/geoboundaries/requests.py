@@ -7,6 +7,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from ....contours.model import utc_now_iso
 from .config import GeoBoundariesSupplierConfig
 
 logger = logging.getLogger(__name__)
@@ -78,10 +79,17 @@ class RequestGeoBoundaries:
         self.license: str | None = None
         self.boundary_id: str | None = None
         self.snapshot_url: str | None = None
+        self.retrieved_at: str | None = None
 
     @property
     def description(self) -> str:
         return f"geoBoundaries {self.iso3} {self.level} boundary file"
+
+    @property
+    def legacy_raw_name(self) -> str:
+        """Canonical name accepted only as an explicit offline migration input."""
+
+        return geoboundaries_filename(iso3=self.iso3, level=self.level)
 
     def _api_metadata(self) -> dict:
         """Query the geoBoundaries API for the current release metadata."""
@@ -124,16 +132,25 @@ class RequestGeoBoundaries:
     def send(self) -> None:
         """Resolve the current release download URL from the API and
         download the GeoJSON release file."""
-        api_metadata = self._api_metadata()
-        download_url = api_metadata.get("gjDownloadURL")
-        if not download_url:
-            raise RuntimeError(
-                f"The geoBoundaries API returned no 'gjDownloadURL' for "
-                f"{self.description}"
-            )
-        self.license = api_metadata.get("boundaryLicense")
-        self.boundary_id = api_metadata.get("boundaryID")
-        self.snapshot_url = download_url
+        template = self.acquisition_config.download_url_template
+        if template:
+            download_url = template.format(iso3=self.iso3, level=self.level)
+            self.license = self.acquisition_config.license
+            self.snapshot_url = download_url
+            # The snapshot hash is the stable release identifier in the
+            # geoBoundaries snapshot URL; no `current` lookup is needed.
+            self.boundary_id = download_url.split("/snapshots/", 1)[-1].split("/", 1)[0]
+        else:
+            api_metadata = self._api_metadata()
+            download_url = api_metadata.get("gjDownloadURL")
+            if not download_url:
+                raise RuntimeError(
+                    f"The geoBoundaries API returned no 'gjDownloadURL' for "
+                    f"{self.description}"
+                )
+            self.license = api_metadata.get("boundaryLicense")
+            self.boundary_id = api_metadata.get("boundaryID")
+            self.snapshot_url = download_url
         logger.info(
             f"Downloading {self.description} from geoBoundaries snapshot "
             f"{self.boundary_id} (licence: {self.license})"
@@ -166,6 +183,7 @@ class RequestGeoBoundaries:
                     for chunk in response.iter_content(chunk_size=1024 * 1024):
                         if chunk:
                             foutput.write(chunk)
+            self.retrieved_at = utc_now_iso()
 
         except requests.exceptions.Timeout as e:
             raise TimeoutError(

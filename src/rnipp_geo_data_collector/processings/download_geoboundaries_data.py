@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
@@ -10,6 +11,8 @@ from ..acquisition.suppliers.geoboundaries.requests import (
     geoboundaries_filename,
     geoboundaries_registry_key,
 )
+from ..contours.acquisition import request_identity, write_response_manifest
+from ..contours.model import file_hash, stable_hash
 from ..metadata import (
     GeometryColumnDataType,
     GeoParquetFileMetadata,
@@ -91,6 +94,15 @@ def _convert_geojson_to_parquet(
     return n_features
 
 
+def _cog_version(current_stored_data: InfoCurrentStoredData) -> str:
+    hashes: dict[str, str] = {}
+    for key, metadata in current_stored_data.data.items():
+        if key.startswith("cog_input_insee_") and metadata.path.is_file():
+            logical_key = key.removeprefix("cog_input_")
+            hashes[logical_key] = file_hash(metadata.path)
+    return stable_hash(hashes)
+
+
 def download_geoboundaries_data(
     acquisition_config: AcquisitionConfig,
     duckdb_conn: duckdb.DuckDBPyConnection,
@@ -98,6 +110,7 @@ def download_geoboundaries_data(
     current_stored_data: InfoCurrentStoredData,
     offline_raw_dir: Path | None = None,
     cache_first: bool = False,
+    cog_version: Any = None,
 ) -> None:
     """Download the geoBoundaries boundary files of every configured country
     and convert them to the boundary GeoParquet tables consumed downstream
@@ -130,6 +143,14 @@ def download_geoboundaries_data(
     output_dir_cleaned = output_dir / "cleaned"
     output_dir_raw.mkdir(parents=True, exist_ok=True)
     output_dir_cleaned.mkdir(parents=True, exist_ok=True)
+    if cog_version is None:
+        cog_version = _cog_version(current_stored_data)
+    all_targets = [
+        {"iso3": country.iso3, "level": level}
+        for country in geoboundaries_config.countries
+        for level in country.levels
+    ]
+    endpoint = geoboundaries_config.download_url_template or geoboundaries_config.api_url
 
     for country in geoboundaries_config.countries:
         for level in country.levels:
@@ -137,9 +158,26 @@ def download_geoboundaries_data(
                 iso3=country.iso3,
                 level=level,
             )
+            canonical_request = {
+                "api_url": geoboundaries_config.api_url,
+                "download_url_template": geoboundaries_config.download_url_template,
+                "iso3": country.iso3,
+                "level": level,
+                "filename": filename,
+            }
+            identities = request_identity(
+                source="geoboundaries",
+                endpoint=endpoint,
+                request=canonical_request,
+                targets=all_targets,
+                cog_version=cog_version,
+            )
+            request_hash = identities["request_hash"]
+            raw_path = output_dir_raw / f"{request_hash}.geojson"
+            manifest_path = output_dir_raw / f"{request_hash}.manifest.json"
             request = RequestGeoBoundaries(
                 output_paths=OutputPathsRequestGeoBoundaries(
-                    raw_entities=output_dir_raw / filename,
+                    raw_entities=raw_path,
                     cleaned_entities=output_dir_cleaned
                     / filename.replace(".geojson", ".parquet"),
                 ),
@@ -180,6 +218,17 @@ def download_geoboundaries_data(
                 raise RuntimeError(
                     f"Failed to convert {request.description} to Parquet: {e}"
                 ) from e
+            write_response_manifest(
+                manifest_path,
+                source="geoboundaries",
+                endpoint=endpoint,
+                canonical_request=canonical_request,
+                targets=all_targets,
+                cog_version=cog_version,
+                raw_path=raw_path,
+                snapshot=request.boundary_id or request.snapshot_url or file_hash(raw_path),
+                retrieved_at=request.retrieved_at,
+            )
             current_stored_data.add_data(
                 key=geoboundaries_registry_key(
                     iso3=country.iso3,
@@ -192,6 +241,6 @@ def download_geoboundaries_data(
             )
             logger.info(
                 f"geoBoundaries {level} ({country.iso3}) registered: "
-                f"{n_features} features (snapshot {request.boundary_id}, "
+                f"{n_features} features (snapshot {request.boundary_id or file_hash(raw_path)}, "
                 f"licence {request.license})"
             )

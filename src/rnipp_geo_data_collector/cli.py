@@ -1,9 +1,12 @@
+import json
 from pathlib import Path
 
 import typer
 
+from .annotation import run_annotation
 from .cache import cache_raw_data, restore_cache
 from .main import collect_geo_data
+from .utils.logging import configure_logging
 
 app = typer.Typer()
 
@@ -27,21 +30,21 @@ def cmd_collect_geo_data(
         "--offline/--no-offline",
         help="Do not download anything: the acquisition steps (01 INSEE COG, "
         "02 LaPoste, 06 Admin Express COG), the Overpass step (08) and the "
-        "geoBoundaries download (10) use the raw files provided in "
-        "--offline-data-directory",
+        "geoBoundaries download (10) and OHM acquisition (09) use the raw "
+        "files provided in --offline-data-directory",
     ),
     offline_data_directory: str | None = typer.Option(
         None,
         help="Directory of pre-downloaded raw files: either one sub-directory "
         "per source (<dir>/insee/, <dir>/laposte/, <dir>/adminexpress/, "
-        "<dir>/overpass/, <dir>/geoboundaries/) or a previous working directory "
+        "<dir>/overpass/, <dir>/openhistoricalmap/, <dir>/geoboundaries/) or a previous working directory "
         "(<dir>/01_processing/raw/, <dir>/02_processing/raw/, ...); required "
         "with --offline or --offline-sources",
     ),
     offline_sources: str | None = typer.Option(
         None,
         help="Comma-separated sources to read offline from --offline-data-directory "
-        "(subset of: insee, laposte, adminexpress, overpass, geoboundaries), "
+        "(subset of: insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries), "
         "e.g. 'adminexpress' or 'insee,laposte'. The other sources are "
         "downloaded as usual. Mutually exclusive with --offline",
     ),
@@ -64,6 +67,25 @@ def cmd_collect_geo_data(
         "--offline-data-directory. With --offline, the other sources stay "
         "strictly offline; cannot be combined with 'geoboundaries' listed in "
         "--offline-sources",
+    ),
+    ohm_cache_first: bool = typer.Option(
+        False,
+        "--ohm-cache-first/--no-ohm-cache-first",
+        help="OHM-only mixed mode: read step 09 responses from "
+        "<--offline-data-directory>/openhistoricalmap/ before the step cache, "
+        "then query OHM online for missing responses",
+    ),
+    contour_review_file: str | None = typer.Option(
+        None,
+        help="Versioned JSON sidecar of human contour decisions (entity, COG row, candidate and rules hashes)",
+    ),
+    contour_rules_version: str = typer.Option(
+        "cog-contours-2026-01",
+        help="Version of the automatic contour resolution rules",
+    ),
+    previous_manifest_file: str | None = typer.Option(
+        None,
+        help="Previous 18_processing/manifest.json used for annual delta and decision reuse checks",
     ),
     threads: int = typer.Option(1, help="Number of threads to use"),
     duckdb_extension_directory: str | None = typer.Option(
@@ -96,6 +118,10 @@ def cmd_collect_geo_data(
         offline_sources=offline_sources,
         overpass_cache_first=overpass_cache_first,
         geoboundaries_cache_first=geoboundaries_cache_first,
+        ohm_cache_first=ohm_cache_first,
+        contour_review_file=contour_review_file,
+        contour_rules_version=contour_rules_version,
+        previous_manifest_file=previous_manifest_file,
         threads=threads,
         duckdb_extension_directory=duckdb_extension_directory,
         duckdb_memory_limit=duckdb_memory_limit,
@@ -117,9 +143,9 @@ def cmd_cache(
         ...,
         help="Cache destination: a local directory path, or an S3 URI "
         "('s3://bucket/prefix'). The raw files of each source (steps 01, 02, "
-        "06, 08, 10) are exported in the canonical offline layout "
+        "06, 08, 09, 10) are exported in the canonical offline layout "
         "(<dest>/insee/, <dest>/laposte/, <dest>/adminexpress/, "
-        "<dest>/overpass/, <dest>/geoboundaries/), ready for "
+        "<dest>/overpass/, <dest>/openhistoricalmap/, <dest>/geoboundaries/), ready for "
         "--offline-data-directory. Existing content is completely removed "
         "and replaced (confirmation prompt unless --force)",
     ),
@@ -255,6 +281,71 @@ def cmd_restore(
         log_stdout=log_stdout,
         log_file=log_file,
     )
+
+
+@app.command("annotate")
+def cmd_annotate(
+    working_directory: str = typer.Option(
+        "output",
+        "--working-directory",
+        help="Working directory containing the completed contour steps (default: ./output)",
+    ),
+    review_file: str | None = typer.Option(
+        None,
+        "--review-file",
+        help="Versioned JSON decision sidecar; defaults to <working-directory>/18_processing/contour_review.json",
+    ),
+    host: str = typer.Option("127.0.0.1", help="Interface on which the local HTTP server listens"),
+    port: int = typer.Option(5004, min=1, max=65535, help="Local HTTP port"),
+    rules_version: str = typer.Option(
+        "cog-contours-2026-01",
+        help="Version of the automatic contour resolution rules",
+    ),
+    reviewer: str | None = typer.Option(
+        None,
+        help="Reviewer name stored in each decision; defaults to the current OS user",
+    ),
+    prepare_only: bool = typer.Option(
+        False,
+        "--prepare-only",
+        help="Prepare and validate the review dataset, print its counts, and exit without starting the server",
+    ),
+    loglevel: str = typer.Option("INFO", help="Logging level"),
+    log_stdout: bool = typer.Option(
+        True,
+        "--log-stdout/--no-log-stdout",
+        help="Emit log messages to stdout",
+    ),
+    log_file: str | None = typer.Option(
+        None,
+        help="Path to a log file; if set, log messages are also written to this file",
+    ),
+):
+    """Launch the local map application for current contour review candidates."""
+
+    configure_logging(loglevel=loglevel, log_stdout=log_stdout, log_file=log_file)
+    try:
+        result = run_annotation(
+            working_directory=working_directory,
+            review_file=review_file,
+            host=host,
+            port=port,
+            rules_version=rules_version,
+            reviewer=reviewer,
+            prepare_only=prepare_only,
+        )
+    except (FileNotFoundError, ValueError, TypeError) as error:
+        raise typer.BadParameter(str(error)) from error
+    if result is not None:
+        print(
+            json.dumps(
+                {
+                    "rules_version": result["rules_version"],
+                    "counts": result["counts"],
+                },
+                ensure_ascii=False,
+            )
+        )
 
 
 if __name__ == "__main__":

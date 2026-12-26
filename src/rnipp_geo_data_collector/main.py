@@ -1,3 +1,4 @@
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -5,6 +6,11 @@ from pathlib import Path
 import duckdb
 
 from .acquisition.config import AcquisitionConfig, ErrorHandlerConfig
+from .contours.entities import CHAIN_REGISTRY_KEYS, IDENTITY_REGISTRY_KEYS
+from .contours.history import build_historical_contour_proposals
+from .contours.materialize import materialize_validated_contours
+from .contours.model import DEFAULT_RULES_VERSION, file_hash, stable_hash
+from .contours.resolution import resolve_contour_candidates
 from .metadata import InfoCurrentStoredData
 from .processings.adminexpress_geometry_merge import merge_adminexpress_geometry
 from .processings.algeria_departments_geometries import (
@@ -21,17 +27,14 @@ from .processings.foreign_territories_geometries import (
 from .processings.former_colonies_geometries import (
     former_colonies_geometries,
 )
-from .processings.historical_geometries_merge import merge_historical_geometries
-from .processings.merge_external_approx_geometries import (
-    merge_external_approx_geometries,
-)
 from .processings.metropolitan_france_dummy_correction import (
     correct_metropolitan_france_dummy,
 )
 from .processings.morocco_protectorate_geometries import (
     morocco_protectorate_geometries,
 )
-from .processings.osm_geometry_merge import merge_osm_geometry
+from .processings.openhistoricalmap_candidates import acquire_ohm_candidates
+from .processings.osm_candidates import acquire_osm_candidates
 from .processings.postal_codes_merge import merge_postal_codes
 from .processings.tunisia_protectorate_geometries import (
     tunisia_protectorate_geometries,
@@ -60,6 +63,7 @@ _KNOWN_OFFLINE_SOURCES = (
     "laposte",
     "adminexpress",
     "overpass",
+    "openhistoricalmap",
     "geoboundaries",
 )
 
@@ -93,6 +97,7 @@ def _parse_offline_sources(
     offline_sources: str | None,
     overpass_cache_first: bool = False,
     geoboundaries_cache_first: bool = False,
+    ohm_cache_first: bool = False,
 ) -> set[str]:
     """Resolve which acquisition sources are read offline.
 
@@ -128,6 +133,12 @@ def _parse_offline_sources(
             "--offline-sources: the source cannot be declared strictly "
             "offline and cache-first at the same time; remove one of the two"
         )
+    if ohm_cache_first and "openhistoricalmap" in sources:
+        raise ValueError(
+            "--ohm-cache-first contradicts 'openhistoricalmap' in "
+            "--offline-sources: the source cannot be strictly offline and "
+            "cache-first at the same time; remove one of the two"
+        )
     return sources
 
 
@@ -141,6 +152,10 @@ def collect_geo_data(
     offline_sources: str | None = None,
     overpass_cache_first: bool = False,
     geoboundaries_cache_first: bool = False,
+    ohm_cache_first: bool = False,
+    contour_review_file: None | str | Path = None,
+    contour_rules_version: str = DEFAULT_RULES_VERSION,
+    previous_manifest_file: None | str | Path = None,
     threads: int = 1,
     duckdb_extension_directory: str | None = None,
     duckdb_memory_limit: str = "10GB",
@@ -153,12 +168,19 @@ def collect_geo_data(
     # Configure logging
     configure_logging(loglevel=loglevel, log_stdout=log_stdout, log_file=log_file)
 
+    previous_manifest = None
+    if previous_manifest_file is not None:
+        with Path(previous_manifest_file).open(encoding="utf-8") as stream:
+            previous_manifest = json.load(stream)
+        logger.info(f"Loading previous contour manifest from {previous_manifest_file}")
+
     # Set up offline mode (per source: raw files are provided instead of downloaded)
     active_offline_sources = _parse_offline_sources(
         offline=offline,
         offline_sources=offline_sources,
         overpass_cache_first=overpass_cache_first,
         geoboundaries_cache_first=geoboundaries_cache_first,
+        ohm_cache_first=ohm_cache_first,
     )
     offline_data_directory_path: Path | None = None
     if active_offline_sources and offline_data_directory is None:
@@ -179,15 +201,22 @@ def collect_geo_data(
             "<dir>/geoboundaries/ and falls back to the network for the "
             "missing ones"
         )
+    if ohm_cache_first and offline_data_directory is None:
+        raise ValueError(
+            "--ohm-cache-first requires --offline-data-directory: the "
+            "cache-first mode reads OHM responses from <dir>/openhistoricalmap/ "
+            "and falls back to the network for missing ones"
+        )
     if (
         offline_data_directory is not None
         and not active_offline_sources
         and not overpass_cache_first
         and not geoboundaries_cache_first
+        and not ohm_cache_first
     ):
         raise ValueError(
             "--offline-data-directory requires --offline, --offline-sources, "
-            "--overpass-cache-first or --geoboundaries-cache-first"
+            "--overpass-cache-first, --ohm-cache-first or --geoboundaries-cache-first"
         )
     if offline_data_directory is not None:
         if isinstance(offline_data_directory, str):
@@ -208,6 +237,8 @@ def collect_geo_data(
                 relaxed_sources.add("overpass")
             if geoboundaries_cache_first:
                 relaxed_sources.add("geoboundaries")
+            if ohm_cache_first:
+                relaxed_sources.add("openhistoricalmap")
             strict_sources = sorted(active_offline_sources - relaxed_sources)
             logger.info(
                 f"Offline sources {strict_sources}: raw files are read from "
@@ -227,6 +258,12 @@ def collect_geo_data(
                 "geoBoundaries cache-first: the step 10 raw files are read "
                 f"from {offline_data_directory_path / 'geoboundaries'} when "
                 "present (then from the step cache) and downloaded when missing"
+            )
+        if ohm_cache_first:
+            logger.info(
+                "OHM cache-first: the step 09 responses are read from "
+                f"{offline_data_directory_path / 'openhistoricalmap'} when present "
+                "(then from the step cache) and queried online when missing"
             )
 
     # Set up working directory
@@ -261,6 +298,7 @@ def collect_geo_data(
         memory_limit=duckdb_memory_limit,
         max_temp_directory_size=duckdb_max_temp_directory_size,
         temp_directory_duckdb=working_directory_path,
+        allow_extension_install=not active_offline_sources,
     )
 
     # Set up acquisition config
@@ -355,6 +393,15 @@ def collect_geo_data(
         logger.error("Failed to merge postal codes")
         raise RuntimeError(f"Failed to merge postal codes: {e}") from e
 
+    # Preserve the enriched COG inputs before Admin Express replaces the
+    # public registry entries.  Annual reruns must not treat final contours as
+    # new acquisition inputs.
+    for registry_key in (*CHAIN_REGISTRY_KEYS, *IDENTITY_REGISTRY_KEYS):
+        current_stored_data.add_data(
+            key=f"cog_input_{registry_key}",
+            value=current_stored_data.get_data(key=registry_key),
+        )
+
     try:
         download_adminexpress_data(
             acquisition_config=acquisition_config,
@@ -380,10 +427,14 @@ def collect_geo_data(
         logger.error("Failed to merge Admin Express COG geometries")
         raise RuntimeError(f"Failed to merge Admin Express COG geometries: {e}") from e
 
-    # Step 08 Overpass behaviour: strictly offline when the source is declared
-    # offline (no network call at all — relaxed by --overpass-cache-first),
-    # cache-first when --overpass-cache-first is set (the provided responses
-    # are preferred, the network fills the gaps), fully online otherwise.
+    for registry_key in CHAIN_REGISTRY_KEYS:
+        current_stored_data.add_data(
+            key=f"cog_step07_{registry_key}",
+            value=current_stored_data.get_data(key=registry_key),
+        )
+
+    # Steps 08 and 09 acquire candidates only.  Neither step writes a final
+    # COG geometry; resolution is deliberately deferred to step 16.
     overpass_strict_offline = "overpass" in active_offline_sources
     overpass_offline_raw_dir: Path | None = None
     if offline_data_directory_path is not None and (
@@ -392,53 +443,45 @@ def collect_geo_data(
         overpass_offline_raw_dir = _resolve_offline_raw_dir(
             offline_data_directory_path, "overpass"
         )
-
     try:
-        merge_osm_geometry(
+        acquire_osm_candidates(
             duckdb_connection=duckdb_connection,
             acquisition_config=acquisition_config,
             current_stored_data=current_stored_data,
             output_dir=working_directory_path / "08_processing",
             offline=overpass_strict_offline and not overpass_cache_first,
             offline_raw_dir=overpass_offline_raw_dir,
+            cache_first=overpass_cache_first,
         )
     except Exception as e:
         _close_duckdb_connection(duckdb_connection)
-        logger.error("Failed to merge OpenStreetMap geometries")
-        raise RuntimeError(f"Failed to merge OpenStreetMap geometries: {e}") from e
+        logger.error(f"Failed to acquire OSM contour candidates: {e}")
+        raise RuntimeError(f"Failed to acquire OSM contour candidates: {e}") from e
 
+    ohm_strict_offline = "openhistoricalmap" in active_offline_sources
+    ohm_offline_raw_dir: Path | None = None
+    if offline_data_directory_path is not None and (
+        ohm_strict_offline or ohm_cache_first
+    ):
+        ohm_offline_raw_dir = _resolve_offline_raw_dir(
+            offline_data_directory_path, "openhistoricalmap"
+        )
     try:
-        merge_historical_geometries(
+        acquire_ohm_candidates(
             duckdb_connection=duckdb_connection,
+            acquisition_config=acquisition_config,
             current_stored_data=current_stored_data,
             output_dir=working_directory_path / "09_processing",
+            offline=ohm_strict_offline and not ohm_cache_first,
+            offline_raw_dir=ohm_offline_raw_dir,
         )
     except Exception as e:
         _close_duckdb_connection(duckdb_connection)
-        logger.error("Failed to deduce the historical geometries")
-        raise RuntimeError(f"Failed to deduce the historical geometries: {e}") from e
+        logger.error(f"Failed to acquire OHM contour candidates: {e}")
+        raise RuntimeError(f"Failed to acquire OHM contour candidates: {e}") from e
 
-    # Steps 10 to 16 never fail the run: the geoBoundaries download (the
-    # shared acquisition step), the approximate partitions of the Morocco
-    # and Tunisia protectorates (1943-1956), of the four French departments
-    # of Algeria (1943-1962), of the 33 former French colonies and
-    # concessions (1943-2007) and of the foreign countries and territories
-    # of the ``pays`` / ``territoires`` registries (1943-present) are add-on
-    # deliverables — an error here is logged and the pipeline still completes
-    # (the connection is closed normally below). The partitions run in
-    # separate blocks: a failure in one does not skip the others. Steps 11
-    # to 15 produce the partitions, step 16 then merges whichever
-    # backfillable partitions are registered into the chain tables (a
-    # period-aware backfill of their NULL historical geometries); it is
-    # likewise an add-on that never fails the run and leaves the registry
-    # intact on error. The step numbering follows the execution order — the
-    # merge is always the last step, pushed down a rank whenever a new
-    # partition is inserted before it.
-    # Step 10 geoBoundaries behaviour: strictly offline when the source is
-    # declared offline (no download at all — relaxed by
-    # --geoboundaries-cache-first), cache-first when that flag is set (the
-    # provided files are preferred, the network fills the gaps), fully
-    # online otherwise.
+    # Steps 10–15 are migration inputs and approximate candidate partitions.
+    # They remain add-ons: a failure in one does not hide the other candidates.
     geoboundaries_strict_offline = "geoboundaries" in active_offline_sources
     geoboundaries_offline_raw_dir: Path | None = None
     if offline_data_directory_path is not None and (
@@ -447,7 +490,6 @@ def collect_geo_data(
         geoboundaries_offline_raw_dir = _resolve_offline_raw_dir(
             offline_data_directory_path, "geoboundaries"
         )
-
     try:
         download_geoboundaries_data(
             acquisition_config=acquisition_config,
@@ -457,13 +499,17 @@ def collect_geo_data(
             offline_raw_dir=geoboundaries_offline_raw_dir,
             cache_first=geoboundaries_cache_first,
         )
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Failed to acquire geoBoundaries candidates: {e}")
+
+    try:
         morocco_protectorate_geometries(
             duckdb_connection=duckdb_connection,
             current_stored_data=current_stored_data,
             output_dir=working_directory_path / "11_processing",
         )
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Failed to build the Morocco protectorate geometries: {e}")
+        logger.error(f"Failed to build the Morocco protectorate candidates: {e}")
 
     try:
         tunisia_protectorate_geometries(
@@ -472,7 +518,7 @@ def collect_geo_data(
             output_dir=working_directory_path / "12_processing",
         )
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Failed to build the Tunisia protectorate geometries: {e}")
+        logger.error(f"Failed to build the Tunisia protectorate candidates: {e}")
 
     try:
         algeria_departments_geometries(
@@ -481,10 +527,8 @@ def collect_geo_data(
             output_dir=working_directory_path / "13_processing",
         )
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Failed to build the Algeria departments geometries: {e}")
+        logger.error(f"Failed to build the Algeria department candidates: {e}")
 
-    # Step 14 builds the former-colonies partition (the 33 historical rows
-    # of collectivites_outremer left without geometry), step 16 backfills it.
     try:
         former_colonies_geometries(
             duckdb_connection=duckdb_connection,
@@ -492,12 +536,8 @@ def collect_geo_data(
             output_dir=working_directory_path / "14_processing",
         )
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Failed to build the former-colonies geometries: {e}")
+        logger.error(f"Failed to build the former-colonies candidates: {e}")
 
-    # Step 15 builds the foreign-territories partition (the contours of the
-    # 508 ``pays`` + ``territoires`` COG rows): a standalone deliverable —
-    # the identity registries carry no geometry column, so the partition is
-    # not backfilled by the merge step.
     try:
         foreign_territories_geometries(
             duckdb_connection=duckdb_connection,
@@ -505,18 +545,69 @@ def collect_geo_data(
             output_dir=working_directory_path / "15_processing",
         )
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Failed to build the foreign-territories geometries: {e}")
+        logger.error(f"Failed to build the foreign-territories candidates: {e}")
 
+    # Step 16 is the network-free resolution boundary.  It writes all
+    # candidates, assignments, provenance and the initial review queue.
     try:
-        merge_external_approx_geometries(
+        resolve_contour_candidates(
             duckdb_connection=duckdb_connection,
             current_stored_data=current_stored_data,
             output_dir=working_directory_path / "16_processing",
+            review_file=contour_review_file,
+            rules_version=contour_rules_version,
+            previous_manifest=previous_manifest,
         )
-    except Exception as e:  # noqa: BLE001
-        logger.error(
-            f"Failed to merge the external approximate geometries into the chain: {e}"
+    except Exception as e:
+        _close_duckdb_connection(duckdb_connection)
+        logger.error(f"Failed to resolve contour candidates: {e}")
+        raise RuntimeError(f"Failed to resolve contour candidates: {e}") from e
+
+    # Step 17 builds proposals, never automatic historical contours.  The
+    # human review is an external workflow between steps 17 and 18.
+    try:
+        build_historical_contour_proposals(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "17_processing",
+            rules_version=contour_rules_version,
         )
+    except Exception as e:
+        _close_duckdb_connection(duckdb_connection)
+        logger.error(f"Failed to build historical contour proposals: {e}")
+        raise RuntimeError(f"Failed to build historical contour proposals: {e}") from e
+
+    # Step 18 applies only valid automatic assignments and exact, versioned
+    # human decisions.  It is replayable offline with the same cache/sidecar.
+    try:
+        config_hashes = {}
+        if acquisition_config_file is not None:
+            config_hashes["acquisition_config"] = file_hash(acquisition_config_file)
+        if exceptions_handler_config_file is not None:
+            config_hashes["exceptions_handler_config"] = file_hash(
+                exceptions_handler_config_file
+            )
+        config_hashes["acquisition_config_canonical"] = stable_hash(
+            acquisition_config.model_dump(mode="json")
+        )
+        config_hashes["exceptions_handler_config_canonical"] = stable_hash(
+            exceptions_handler_config.model_dump(mode="json")
+        )
+        if previous_manifest_file is not None:
+            config_hashes["previous_manifest"] = file_hash(previous_manifest_file)
+        materialize_validated_contours(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "18_processing",
+            review_file=contour_review_file,
+            rules_version=contour_rules_version,
+            previous_manifest=previous_manifest,
+            config_hashes=config_hashes,
+        )
+    except Exception as e:
+        _close_duckdb_connection(duckdb_connection)
+        logger.error(f"Failed to materialize validated contours: {e}")
+        raise RuntimeError(f"Failed to materialize validated contours: {e}") from e
 
     try:
         duckdb_connection.close()

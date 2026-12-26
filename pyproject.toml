@@ -29,7 +29,7 @@ typer = "^0.29.1"
 pydantic = "^2.14.3"
 pydantic-settings = "^2.16.3"
 validators = "^0.36.0"
-duckdb = "^2.0.0"
+duckdb = "2.0.1"
 pystache = "^0.6.8"
 PyYAML = "^6.0.3"
 rapidfuzz="^3.14.6"
@@ -42,6 +42,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["rnipp_geo_data_collector*"]
+
+[tool.setuptools.package-data]
+"rnipp_geo_data_collector.annotation" = ["static/*.html", "static/*.js", "static/*.css"]
 
 [project.scripts]
 geo_data_collector = "rnipp_geo_data_collector.cli:app"

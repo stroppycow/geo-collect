@@ -6,11 +6,10 @@ The former overseas territories of the French union mostly disappeared with
 the independences: in the COG chain they are historical rows
 (``end_date`` not null) of ``collectivites_outremer`` that step 09 could not
 deduce (no successor, no Admin Express layer) and therefore left with a NULL
-geometry. This step builds an **approximate, documented** contour for each
-of the 33 remaining NULL rows — the only ones left in the chain after the
-Morocco/Tunisia/Algeria backfill of step 16 — and registers them as a
-partition consumed by step 16 (``merge_external_approx_geometries``, which
-runs right after this step).
+geometry. This step builds an **approximate, documented** contour candidate
+for each of the 33 remaining NULL rows and registers a partition for the
+step-16 network-free resolution. It never writes a final chain geometry;
+validated materialisation is deferred to step 18.
 
 The method is the one validated through the dedicated IHM (sidecar
 ``config/external/former_colonies/former_colonies_review.json``, final block
@@ -106,6 +105,7 @@ from typing import Any
 import duckdb
 
 from ..acquisition.suppliers.geoboundaries.requests import geoboundaries_registry_key
+from ..contours.validation import write_partition_gates
 from ..metadata import (
     BooleanColumnDataType,
     DateColumnDataType,
@@ -123,7 +123,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 
-EXCHANGE_CRS = "EPSG:4326"
+EXCHANGE_CRS = "OGC:CRS84"
 
 FORMER_COLONIES_REGISTRY_KEY = "former_colonies_1943_2007"
 OUTPUT_BASENAME = "anciennes_colonies_1943_2007"
@@ -136,7 +136,7 @@ ENTITES_FILENAME = "entites.csv"
 # spans asset, not the holes).
 AOF_HOLES_FILENAME = "aof_partition_1943_holes.geojson"
 
-# Chain tables: the backfill target (required — step 09 output) and the
+# Chain tables: the candidate target (required — step 09 output) and the
 # anti-contamination guard tables (soft: a missing guard table is logged and
 # the guard runs without it — the step-15 ``geometry IS NULL`` predicate
 # remains the primary protection).
@@ -530,7 +530,7 @@ def _load_chain_tables(
     current_stored_data: InfoCurrentStoredData,
 ) -> None:
     """Register the chain cross-check tables: ``fc_chain_target`` (the
-    ``collectivites_outremer`` rows — the backfill target, required) and
+    ``collectivites_outremer`` rows — the candidate target, required) and
     ``fc_chain_guard`` (the NULL-geometry rows of ``communes`` and
     ``departements`` — the anti-contamination guard, soft)."""
     con = duckdb_connection
@@ -539,12 +539,12 @@ def _load_chain_tables(
     except RuntimeError as e:
         raise RuntimeError(
             "Step 14 input not found: the collectivites_outremer table is "
-            "not registered — step 09 must run before this step"
+            "not registered — step 07 must run before this step"
         ) from e
     if not isinstance(target_metadata, GeoParquetFileMetadata):
         raise TypeError(
             f"The metadata for the {TARGET_REGISTRY_KEY} table is not a "
-            "GeoParquetFileMetadata (is step 09 registered?)"
+            "GeoParquetFileMetadata (is step 07 registered?)"
         )
     con.execute(
         f"""
@@ -575,7 +575,7 @@ def _load_chain_tables(
             SELECT {registry_key.removeprefix("insee_")!r} AS source,
                    insee_code, start_date, end_date
             FROM read_parquet('{metadata.path.resolve()!s}')
-            WHERE geometry IS NULL
+            WHERE geometry IS NULL AND end_date IS NULL
             """
         )
     if guard_selects:
@@ -999,10 +999,11 @@ def _build_cercle_table(
 def _check_chain_row(
     con: duckdb.DuckDBPyConnection, entity: FormerColonyEntity
 ) -> None:
-    """The defensive chain cross-check: the (code, period) row must exist in
-    ``collectivites_outremer`` **with a NULL geometry**, and no homonymous
-    code with a compatible period may carry a NULL geometry in
-    ``communes``/``departements`` (the 98501-98508 Mayotte communes trap).
+    """Check that the exact (code, period) COG row exists.
+
+    The row is a candidate target, not a final-geometry materialisation instruction.
+    Only active homonymous rows without a contour participate in the soft
+    anti-contamination guard; historical rows await the later resolution step.
     Raises ``_EntitySkip`` otherwise (never-fail per territory)."""
     row = con.execute(
         f"""
@@ -1022,8 +1023,9 @@ def _check_chain_row(
             "ligne (code, période) introuvable dans collectivites_outremer "
             "(spec obsolète ?)"
         )
-    if not row[0]:
-        raise _EntitySkip("ligne chaîne déjà pourvue d'un contour — jamais écrasé")
+    # Existence of the exact COG row is the migration guard.  Geometry is
+    # deliberately not a prerequisite: step 14 runs before final resolution,
+    # so historical rows are expected to have no validated contour yet.
     # Anti-contamination guard: homonymous code with a NULL contour in
     # communes / departements and a compatible period (half-open overlap;
     # a NULL bound — spec or chain — is open-ended).
@@ -1454,8 +1456,8 @@ def _write_rapport(
             "sa confiance et son drapeau `needs_review` ; l'ensemble a été "
             "validé en IHM (sidecar `former_colonies_review.json`, final "
             "2026-12-23T21:22:20). L'étape s'exécute **après** les étapes "
-            "11-13 et **avant** l'étape 16 (14 produit la partition, "
-            "16 la backfill dans la chaîne)."
+            "11-13 et **avant** la résolution de l'étape 16 (14 produit des "
+            "candidates approximatifs ; 18 matérialise les contours validés)."
         ),
         "",
         f"Résultat : **{len(written)} / {len(results)} lignes** écrites"
@@ -1616,7 +1618,7 @@ def former_colonies_geometries(
         current_stored_data: Registry of the currently stored datasets —
             reads the geoBoundaries boundary tables (step 10,
             ``download_geoboundaries_data``), the step-09 chain tables
-            (the backfill target and the anti-contamination guard) and adds
+            (the candidate target and the anti-contamination guard) and adds
             the output GeoParquet under ``former_colonies_1943_2007``
             (last, atomically).
         output_dir: Directory of the step outputs (``14_processing``).
@@ -1644,6 +1646,7 @@ def former_colonies_geometries(
     # chain row exists with a NULL geometry and carries no homonymous NULL
     # contour elsewhere).
     results: list[_EntityResult] = []
+    unexpected_errors: list[str] = []
     eligible: list[FormerColonyEntity] = []
     for entity in entities:
         try:
@@ -1718,6 +1721,7 @@ def former_colonies_geometries(
                 f"{entity.insee_code} {entity.start_date} ({entity.label}) : "
                 f"ignoré — erreur inattendue : {e}"
             )
+            unexpected_errors.append(f"{entity.insee_code}: {e}")
             results.append(
                 _EntityResult(entity, "skipped", reason=f"erreur inattendue : {e}")
             )
@@ -1736,6 +1740,21 @@ def former_colonies_geometries(
     _write_partition_parquet(duckdb_connection, output_dir, results)
     _write_partition_geojson(output_dir, results)
     _write_coverage_report(output_dir, results)
+    write_partition_gates(
+        output_dir,
+        checks={
+            "written_geometries_present": all(
+                result.geojson is not None for result in written
+            ),
+            "written_areas_measured": all(
+                result.aire_km2 is not None for result in written
+            ),
+            "no_unexpected_errors": not unexpected_errors,
+            "coverage_complete": len(results) == len(entities),
+        },
+        curated_dir=DEFAULT_REPO_ROOT / CURATED_DIR_RELPATH,
+        spec_identity={"registry": FORMER_COLONIES_REGISTRY_KEY},
+    )
     _write_rapport(output_dir, results, context)
     current_stored_data.add_data(
         key=FORMER_COLONIES_REGISTRY_KEY,
