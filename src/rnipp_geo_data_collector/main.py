@@ -152,6 +152,7 @@ def collect_geo_data(
     offline_data_directory: None | str | Path = None,
     offline_sources: str | None = None,
     overpass_cache_first: bool = False,
+    overpass_retry_failed: bool = False,
     geoboundaries_cache_first: bool = False,
     ohm_cache_first: bool = False,
     contour_review_file: None | str | Path = None,
@@ -453,6 +454,7 @@ def collect_geo_data(
             offline=overpass_strict_offline and not overpass_cache_first,
             offline_raw_dir=overpass_offline_raw_dir,
             cache_first=overpass_cache_first,
+            retry_failed_errors=overpass_retry_failed,
         )
     except Exception as e:
         _close_duckdb_connection(duckdb_connection)
@@ -490,6 +492,7 @@ def collect_geo_data(
             offline=overpass_strict_offline and not overpass_cache_first,
             offline_raw_dir=overpass_offline_raw_dir,
             cache_first=overpass_cache_first,
+            retry_failed_errors=overpass_retry_failed,
         )
     except Exception as e:
         _close_duckdb_connection(duckdb_connection)

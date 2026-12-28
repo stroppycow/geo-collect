@@ -6,6 +6,7 @@ import getpass
 import gzip
 import json
 import logging
+from collections.abc import Mapping
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,12 +22,13 @@ from .categories import (
     ensure_item_category,
 )
 from .data import (
+    _build_cases,
     load_candidate_details,
     load_candidate_ids_for_entity,
     prepare_annotation_data,
 )
 from .graph import build_component_payload
-from .sidecar import merge_decisions, read_payload, update_sidecar
+from .sidecar import merge_decisions, read_payload, update_sidecar, update_sidecar_decisions
 
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -36,6 +38,7 @@ MAX_ENTITY_CANDIDATES = 25
 # fetch complete geometries only for the entities selected by the reviewer.
 CLIENT_ITEM_FIELDS = (
     "item_id",
+    "case_id",
     "entity_uri",
     "cog_row_hash",
     "candidate_id",
@@ -120,16 +123,6 @@ def _client_item(item: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _case_item(item: dict[str, Any]) -> dict[str, Any]:
-    result = _client_item(item)
-    result["entity_key"] = item.get("entity_key")
-    result["review_keys"] = item.get("review_keys") or []
-    candidate = item.get("candidate")
-    if candidate is not None:
-        result["candidate"] = _client_candidate(candidate, include_geometry=True)
-    return result
-
-
 class AnnotationApplication:
     """Application state shared by the HTTP handler threads."""
 
@@ -162,6 +155,22 @@ class AnnotationApplication:
                 )
         for item_ids in self._review_items_by_entity.values():
             item_ids.sort()
+        self.cases = data.get("cases") or _build_cases(data["items"])
+        self._case_by_id = {case["case_id"]: case for case in self.cases}
+        self._case_id_by_item = {
+            item_id: case["case_id"]
+            for case in self.cases
+            for item_id in [*case["proposal_ids"], *case["non_arbitrable_ids"]]
+        }
+        self._review_case_by_entity = {
+            case["entity_key"]: case["case_id"]
+            for case in self.cases
+            if case.get("entity_key")
+        }
+        for item_id, case_id in self._case_id_by_item.items():
+            item = self.items.get(item_id)
+            if item is not None:
+                item["case_id"] = case_id
         self._merged_cache: list[dict[str, Any]] | None = None
         self._merged_signature: tuple[int, int] | None = None
         self._geometry_cache: dict[str, dict[str, Any]] = {}
@@ -186,11 +195,160 @@ class AnnotationApplication:
             self._merged_signature = signature
         return self._merged_cache
 
+    def _resolve_case_id(self, value: str) -> str:
+        """Accept either a case id or one of its proposal (item) ids."""
+
+        if value in self._case_by_id:
+            return value
+        case_id = self._case_id_by_item.get(value)
+        if case_id:
+            return case_id
+        raise KeyError(value)
+
+    def _case_context(
+        self, case: Mapping[str, Any], merged_by_id: Mapping[str, dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Build the lightweight navigation/filter view of one case."""
+
+        proposals = [
+            merged_by_id[item_id]
+            for item_id in case["proposal_ids"]
+            if item_id in merged_by_id
+        ]
+        accepted = sum(proposal.get("decision") == "accept" for proposal in proposals)
+        rejected = sum(proposal.get("decision") == "reject" for proposal in proposals)
+        undecided = sum(proposal.get("decision") is None for proposal in proposals)
+        if not proposals:
+            status = "non_arbitrable"
+        elif accepted:
+            status = "accept"
+        elif rejected == len(proposals):
+            status = "reject"
+        elif accepted or rejected:
+            status = "partial"
+        else:
+            status = "undecided"
+        alerts: set[str] = set()
+        sources: set[str] = set()
+        for proposal in proposals:
+            alerts.update(proposal.get("alertes") or [])
+            source = (proposal.get("candidate") or {}).get("source")
+            if source:
+                sources.add(_text(source))
+        if accepted > 1:
+            alerts.add("conflit_acceptations")
+        entity = case.get("entity") or {}
+        search_values = [
+            entity.get("label"),
+            entity.get("insee_code"),
+            entity.get("iso3"),
+            case.get("entity_key"),
+            case.get("entity_uri"),
+        ]
+        for proposal in proposals:
+            candidate = proposal.get("candidate") or {}
+            search_values.extend(
+                [
+                    candidate.get("source"),
+                    candidate.get("source_id"),
+                    proposal.get("note"),
+                    *(proposal.get("reasons") or []),
+                    *(proposal.get("alertes") or []),
+                ]
+            )
+        search = " ".join(_text(value) for value in search_values if value).casefold()
+        return {
+            "case_id": case["case_id"],
+            "entity_key": case["entity_key"],
+            "entity_uri": case.get("entity_uri"),
+            "entity": entity,
+            "category": case.get("category"),
+            "category_label": case.get("category_label"),
+            "historical": bool(case.get("historical")),
+            "status": status,
+            "proposal_count": len(proposals),
+            "arbitrable_count": len(proposals),
+            "accepted": accepted,
+            "rejected": rejected,
+            "undecided": undecided,
+            "decided": accepted + rejected,
+            "alerts": sorted(alerts),
+            "sources": sorted(sources),
+            "has_geometry": any(
+                (proposal.get("candidate") or {}).get("geometry_present")
+                for proposal in proposals
+            ),
+            "can_accept_any": any(proposal.get("can_accept") for proposal in proposals),
+            "non_arbitrable_count": len(case.get("non_arbitrable_ids") or []),
+            "non_arbitrable_reasons": case.get("reasons") or [],
+            "historical_proposals": case.get("historical_proposals") or [],
+            "search": search,
+        }
+
+    @staticmethod
+    def _filter_contexts(
+        contexts: list[dict[str, Any]],
+        *,
+        status: str = "all",
+        source: str = "all",
+        category: str = "all",
+        query: str = "",
+        include_non_arbitrable: bool = False,
+    ) -> list[dict[str, Any]]:
+        normalized_query = query.strip().casefold()
+        result = []
+        for context in contexts:
+            if not include_non_arbitrable and context["status"] == "non_arbitrable":
+                continue
+            if status == "accept" and context["status"] != "accept":
+                continue
+            if status == "reject" and context["status"] != "reject":
+                continue
+            if status == "undecided" and context["status"] not in {"undecided", "partial"}:
+                continue
+            if status == "alerts" and not context["alerts"]:
+                continue
+            if status == "invalid" and (
+                not context["arbitrable_count"] or context["can_accept_any"]
+            ):
+                continue
+            if source != "all" and source not in context["sources"]:
+                continue
+            if category != "all" and context["category"] != category:
+                continue
+            if normalized_query and normalized_query not in context["search"]:
+                continue
+            result.append(context)
+        return result
+
     def _counts(self, items: list[dict[str, Any]]) -> dict[str, Any]:
         counts = dict(self.data.get("counts", {}))
         counts["accepted"] = sum(item.get("decision") == "accept" for item in items)
         counts["rejected"] = sum(item.get("decision") == "reject" for item in items)
         counts["undecided"] = sum(item.get("decision") is None for item in items)
+        by_entity: dict[str, list[dict[str, Any]]] = {}
+        for item in items:
+            key = item.get("entity_key") or item.get("entity_uri") or ""
+            by_entity.setdefault(key, []).append(item)
+        arbitrable_cases = 0
+        decided_cases = 0
+        undecided_cases = 0
+        for members in by_entity.values():
+            proposals = [member for member in members if member.get("candidate_id")]
+            if not proposals:
+                continue
+            arbitrable_cases += 1
+            accepted = sum(member.get("decision") == "accept" for member in proposals)
+            rejected = sum(member.get("decision") == "reject" for member in proposals)
+            if accepted or rejected == len(proposals):
+                decided_cases += 1
+            else:
+                undecided_cases += 1
+        counts["cases"] = len(by_entity)
+        counts["cases_arbitrable"] = arbitrable_cases
+        counts["cases_non_arbitrable"] = len(by_entity) - arbitrable_cases
+        counts["decided_cases"] = decided_cases
+        counts["undecided_cases"] = undecided_cases
         return counts
 
     def _category_summaries(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -200,18 +358,39 @@ class AnnotationApplication:
         summaries = []
         for category, label in CATEGORY_DEFINITIONS:
             subset = grouped.get(category, [])
+            by_entity: dict[str, list[dict[str, Any]]] = {}
+            for item in subset:
+                key = item.get("entity_key") or item.get("entity_uri") or ""
+                by_entity.setdefault(key, []).append(item)
+            cases = 0
+            arbitrable_cases = 0
+            undecided_cases = 0
+            accepted_cases = 0
+            rejected_cases = 0
+            for members in by_entity.values():
+                cases += 1
+                proposals = [member for member in members if member.get("candidate_id")]
+                if not proposals:
+                    continue
+                arbitrable_cases += 1
+                accepted = sum(member.get("decision") == "accept" for member in proposals)
+                rejected = sum(member.get("decision") == "reject" for member in proposals)
+                if accepted:
+                    accepted_cases += 1
+                if rejected == len(proposals) and not accepted:
+                    rejected_cases += 1
+                if accepted or rejected == len(proposals):
+                    pass
+                else:
+                    undecided_cases += 1
             summaries.append(
                 {
                     "id": category,
                     "label": label,
                     "items": len(subset),
-                    "entities": len(
-                        {
-                            item.get("entity_key") or item.get("entity_uri")
-                            for item in subset
-                            if item.get("entity_key") or item.get("entity_uri")
-                        }
-                    ),
+                    "entities": cases,
+                    "cases": arbitrable_cases,
+                    "non_arbitrable": cases - arbitrable_cases,
                     "candidates": len(
                         {
                             item.get("candidate_id")
@@ -219,9 +398,9 @@ class AnnotationApplication:
                             if item.get("candidate_id")
                         }
                     ),
-                    "undecided": sum(item.get("decision") is None for item in subset),
-                    "accepted": sum(item.get("decision") == "accept" for item in subset),
-                    "rejected": sum(item.get("decision") == "reject" for item in subset),
+                    "undecided": undecided_cases,
+                    "accepted": accepted_cases,
+                    "rejected": rejected_cases,
                     "historical": sum(bool(item.get("historical")) for item in subset),
                     "with_geometry": sum(
                         bool((item.get("candidate") or {}).get("geometry_present"))
@@ -253,60 +432,6 @@ class AnnotationApplication:
                 "counts": self._counts(items),
                 "rules_version": self.rules_version,
             }
-
-    @staticmethod
-    def _filter_items(
-        items: list[dict[str, Any]],
-        *,
-        status: str = "all",
-        source: str = "all",
-        category: str = "all",
-        query: str = "",
-    ) -> list[dict[str, Any]]:
-        if status not in {"all", "undecided", "accept", "reject", "alerts", "invalid"}:
-            raise ValueError(f"Statut de filtre inconnu : {status}")
-        if category != "all" and category not in CATEGORY_IDS:
-            raise ValueError(f"Catégorie de filtre inconnue : {category}")
-        normalized_query = query.strip().casefold()
-        result = []
-        for item in items:
-            candidate = item.get("candidate") or {}
-            entity = item.get("entity") or {}
-            if status == "accept" and item.get("decision") != "accept":
-                continue
-            if status == "reject" and item.get("decision") != "reject":
-                continue
-            if status == "undecided" and item.get("decision") is not None:
-                continue
-            if status == "alerts" and not (item.get("alertes") or []):
-                continue
-            if status == "invalid" and item.get("can_accept"):
-                continue
-            if source != "all" and candidate.get("source") != source:
-                continue
-            if category != "all" and item.get("category") != category:
-                continue
-            if normalized_query:
-                haystack = " ".join(
-                    _text(value)
-                    for value in (
-                        entity.get("label"),
-                        entity.get("insee_code"),
-                        entity.get("iso3"),
-                        item.get("entity_key"),
-                        item.get("entity_uri"),
-                        item.get("candidate_id"),
-                        candidate.get("source"),
-                        candidate.get("source_id"),
-                        *(item.get("reasons") or []),
-                        *(item.get("alertes") or []),
-                        item.get("note"),
-                    )
-                ).casefold()
-                if normalized_query not in haystack:
-                    continue
-            result.append(item)
-        return result
 
     def _candidate_path(self) -> Path | None:
         value = self.data.get("candidate_file") or self.data.get("counts", {}).get(
@@ -382,45 +507,65 @@ class AnnotationApplication:
 
     def case(
         self,
-        item_id: str | None = None,
+        case_id: str | None = None,
         *,
         status: str = "all",
         source: str = "all",
         category: str = "all",
         query: str = "",
+        include_non_arbitrable: bool = False,
     ) -> dict[str, Any]:
-        """Return exactly one case and its lightweight navigation context."""
+        """Return exactly one COG-entity case and its navigation context.
+
+        A case groups every proposal bound to one COG entity (URI).  The
+        response carries the full proposal list but no complete geometries:
+        the frontend loads the active proposal geometry on demand.
+        """
+
+        if status not in {"all", "undecided", "accept", "reject", "alerts", "invalid"}:
+            raise ValueError(f"Statut de filtre inconnu : {status}")
+        if category != "all" and category not in CATEGORY_IDS:
+            raise ValueError(f"Catégorie de filtre inconnue : {category}")
 
         with self.lock:
             items = self._merged_items()
-            filtered = self._filter_items(
-                items, status=status, source=source, category=category, query=query
+            merged_by_id = {item["item_id"]: item for item in items}
+            contexts = [
+                self._case_context(case, merged_by_id) for case in self.cases
+            ]
+            filtered = self._filter_contexts(
+                contexts,
+                status=status,
+                source=source,
+                category=category,
+                query=query,
+                include_non_arbitrable=include_non_arbitrable,
             )
             selected: dict[str, Any] | None = None
-            navigation_items = filtered
             outside_filters = False
-            if item_id is not None:
+            if case_id is not None:
+                resolved = self._resolve_case_id(case_id)
                 selected = next(
-                    (item for item in items if item["item_id"] == item_id), None
+                    (context for context in contexts if context["case_id"] == resolved),
+                    None,
                 )
                 if selected is None:
-                    raise KeyError(item_id)
-                outside_filters = selected["item_id"] not in {
-                    item["item_id"] for item in filtered
+                    raise KeyError(case_id)
+                outside_filters = resolved not in {
+                    context["case_id"] for context in filtered
                 }
             elif filtered:
                 selected = filtered[0]
 
             if selected is not None:
-                self._ensure_item_geometry(selected)
                 if outside_filters:
                     # A direct link can open a case outside the active filters,
                     # but it must not silently replace those filters with the
                     # whole queue.  Keep the matching count and disable
                     # previous/next until the reviewer changes the filters.
                     navigation = {
-                        "previous_id": None,
-                        "next_id": None,
+                        "previous_case_id": None,
+                        "next_case_id": None,
                         "position": 0,
                         "total": len(filtered),
                         "outside_filters": True,
@@ -428,20 +573,20 @@ class AnnotationApplication:
                 else:
                     index = next(
                         index
-                        for index, item in enumerate(navigation_items)
-                        if item["item_id"] == selected["item_id"]
+                        for index, context in enumerate(filtered)
+                        if context["case_id"] == selected["case_id"]
                     )
                     navigation = {
-                        "previous_id": navigation_items[index - 1]["item_id"] if index > 0 else None,
-                        "next_id": navigation_items[index + 1]["item_id"] if index + 1 < len(navigation_items) else None,
+                        "previous_case_id": filtered[index - 1]["case_id"] if index > 0 else None,
+                        "next_case_id": filtered[index + 1]["case_id"] if index + 1 < len(filtered) else None,
                         "position": index + 1,
-                        "total": len(navigation_items),
+                        "total": len(filtered),
                         "outside_filters": False,
                     }
             else:
                 navigation = {
-                    "previous_id": None,
-                    "next_id": None,
+                    "previous_case_id": None,
+                    "next_case_id": None,
                     "position": 0,
                     "total": 0,
                     "outside_filters": False,
@@ -453,8 +598,13 @@ class AnnotationApplication:
                 candidate_source = (item.get("candidate") or {}).get("source")
                 if candidate_source:
                     sources.add(_text(candidate_source))
+            case_payload = (
+                self._case_payload(selected, merged_by_id)
+                if selected is not None
+                else None
+            )
             return {
-                "item": _case_item(selected) if selected is not None else None,
+                "case": case_payload,
                 "navigation": navigation,
                 "counts": counts,
                 "sources": sorted(sources),
@@ -464,20 +614,35 @@ class AnnotationApplication:
                     "source": source,
                     "category": category,
                     "query": query,
+                    "include_non_arbitrable": include_non_arbitrable,
                 },
                 "rules_version": self.rules_version,
             }
 
-    def component(self, item_id: str, *, mode: str = "qualified") -> dict[str, Any]:
+    def _case_payload(
+        self,
+        context: Mapping[str, Any],
+        merged_by_id: Mapping[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        case = self._case_by_id[context["case_id"]]
+        proposals = [
+            merged_by_id[item_id]
+            for item_id in case["proposal_ids"]
+            if item_id in merged_by_id
+        ]
+        payload = dict(context)
+        payload["proposals"] = [_client_item(proposal) for proposal in proposals]
+        return payload
+
+    def component(self, case_id: str, *, mode: str = "qualified") -> dict[str, Any]:
         with self.lock:
-            item = self.items.get(item_id)
-            if item is None:
-                raise KeyError(item_id)
+            case = self._case_by_id[self._resolve_case_id(case_id)]
             return build_component_payload(
                 self.data.get("graph") or {},
                 mode=mode,
-                entity_key=item.get("entity_key") or "",
+                entity_key=case.get("entity_key") or "",
                 review_items_by_entity=self._review_items_by_entity,
+                review_case_by_entity=self._review_case_by_entity,
             )
 
     def geometry(self, item_id: str) -> dict[str, Any]:
@@ -529,6 +694,22 @@ class AnnotationApplication:
                 "geometry_simplified": False,
             }
 
+    def _ensure_no_other_acceptance(self, item: dict[str, Any]) -> None:
+        """Block a second accepted proposal inside the same COG-entity case."""
+
+        case_id = self._case_id_by_item.get(item["item_id"])
+        for other in self._merged_items():
+            if other["item_id"] == item["item_id"]:
+                continue
+            if other.get("decision") != "accept":
+                continue
+            if self._case_id_by_item.get(other["item_id"]) == case_id:
+                raise ValueError(
+                    "Une autre proposition de ce cas est déjà acceptée : effacez-la ou "
+                    "rejetez-la avant d'en accepter une autre (le pipeline n'en retient "
+                    "qu'une par entité)."
+                )
+
     def decide(
         self,
         item_id: str,
@@ -553,6 +734,8 @@ class AnnotationApplication:
                         "Acceptation impossible : géométrie invalide/absente, "
                         "proposition incomplète, provenance incomplete ou liaison obsolète."
                     )
+            if normalised == "accept":
+                self._ensure_no_other_acceptance(item)
             update_sidecar(
                 self.review_file,
                 item,
@@ -564,6 +747,83 @@ class AnnotationApplication:
             self._merged_cache = None
             self._merged_signature = None
         return {"ok": True, "item_id": item_id, "decision": normalised}
+
+    def decide_case(
+        self,
+        case_id: str,
+        item_id: str,
+        *,
+        decision: str | None,
+        note: str = "",
+        reject_others: bool = False,
+    ) -> dict[str, Any]:
+        """Decide one proposal and optionally reject the other undecided ones.
+
+        ``reject_others`` only writes rejections for the case's other
+        arbitrable proposals that carry no decision yet; existing decisions are
+        never overwritten and stale/conflicting bindings are reported as
+        skipped.  Everything is written in one atomic sidecar update.
+        """
+
+        with self.lock:
+            case = self._case_by_id[self._resolve_case_id(case_id)]
+            target = self.items.get(item_id)
+            if target is None or self._case_id_by_item.get(item_id) != case["case_id"]:
+                raise KeyError(item_id)
+            clear = decision is None or (
+                isinstance(decision, str) and decision.strip().lower() in {"", "null"}
+            )
+            normalised = None
+            if not clear:
+                normalised = normalise_decision({"decision": decision})
+                if normalised is None:
+                    raise ValueError(f"Décision inconnue : {decision!r}")
+                if normalised == "accept" and not target.get("can_accept"):
+                    raise ValueError(
+                        "Acceptation impossible : géométrie invalide/absente, "
+                        "proposition incomplète, provenance incomplete ou liaison obsolète."
+                    )
+            if normalised == "accept":
+                self._ensure_no_other_acceptance(target)
+
+            updates: list[tuple[dict[str, Any], str | None, str]] = [
+                (target, normalised if not clear else None, note)
+            ]
+            rejected_others = 0
+            skipped: list[str] = []
+            if reject_others and normalised is not None:
+                merged = self._merged_items()
+                merged_by_id = {merged_item["item_id"]: merged_item for merged_item in merged}
+                for other_id in case["proposal_ids"]:
+                    if other_id == item_id:
+                        continue
+                    other = self.items.get(other_id)
+                    if other is None:
+                        continue
+                    merged_other = merged_by_id.get(other_id, other)
+                    if merged_other.get("decision") is not None:
+                        continue
+                    if other.get("stale_binding") or other.get("conflicting_hashes"):
+                        skipped.append(other_id)
+                        continue
+                    updates.append((other, "reject", note))
+                    rejected_others += 1
+            update_sidecar_decisions(
+                self.review_file,
+                updates,
+                reviewer=self.reviewer,
+                rules_version=self.rules_version,
+            )
+            self._merged_cache = None
+            self._merged_signature = None
+        return {
+            "ok": True,
+            "case_id": case["case_id"],
+            "item_id": item_id,
+            "decision": normalised,
+            "rejected_others": rejected_others,
+            "skipped": skipped,
+        }
 
 
 def _default_reviewer() -> str:
@@ -607,6 +867,13 @@ class AnnotationRequestHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _query_value(query: dict[str, list[str]], name: str, default: str = "") -> str:
         return query.get(name, [default])[0]
+
+    @staticmethod
+    def _query_bool(query: dict[str, list[str]], name: str, default: bool = False) -> bool:
+        raw = query.get(name, [None])[0]
+        if raw is None:
+            return default
+        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
 
     def log_message(self, format: str, *args: Any) -> None:
         logger.info("annotation HTTP %s - %s", self.client_address[0], format % args)
@@ -709,28 +976,34 @@ class AnnotationRequestHandler(BaseHTTPRequestHandler):
                         source=self._query_value(query, "source", "all"),
                         category=self._query_value(query, "category", "all"),
                         query=self._query_value(query, "q"),
+                        include_non_arbitrable=self._query_bool(
+                            query, "include_non_arbitrable", False
+                        ),
                     ),
                 )
             elif path.startswith("/api/case/"):
-                item_id = unquote(path[len("/api/case/") :])
+                case_id = unquote(path[len("/api/case/") :])
                 self._send_json(
                     200,
                     self.application.case(
-                        item_id,
+                        case_id,
                         status=self._query_value(query, "status", "all"),
                         source=self._query_value(query, "source", "all"),
                         category=self._query_value(query, "category", "all"),
                         query=self._query_value(query, "q"),
+                        include_non_arbitrable=self._query_bool(
+                            query, "include_non_arbitrable", False
+                        ),
                     ),
                 )
             elif path.startswith("/api/cases/") and path.endswith("/component"):
-                item_id = unquote(
+                case_id = unquote(
                     path[len("/api/cases/") : -len("/component")]
                 )
                 self._send_json(
                     200,
                     self.application.component(
-                        item_id,
+                        case_id,
                         mode=self._query_value(query, "mode", "qualified"),
                     ),
                 )
@@ -759,21 +1032,37 @@ class AnnotationRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         try:
             path = self._route(urlparse(self.path).path)
-            if path != "/api/decision":
-                self._send_error(404, f"route inconnue : {path}")
-                return
             payload = self._payload()
-            item_id = _text(payload.get("item_id") or payload.get("key"))
-            if not item_id:
-                raise ValueError("item_id est obligatoire")
-            if "decision" not in payload:
-                raise ValueError("decision est obligatoire (accept, reject ou null)")
-            result = self.application.decide(
-                item_id,
-                decision=payload.get("decision"),
-                note=_text(payload.get("note") or ""),
-            )
-            self._send_json(200, result)
+            if path == "/api/decision":
+                item_id = _text(payload.get("item_id") or payload.get("key"))
+                if not item_id:
+                    raise ValueError("item_id est obligatoire")
+                if "decision" not in payload:
+                    raise ValueError("decision est obligatoire (accept, reject ou null)")
+                result = self.application.decide(
+                    item_id,
+                    decision=payload.get("decision"),
+                    note=_text(payload.get("note") or ""),
+                )
+                self._send_json(200, result)
+                return
+            if path.startswith("/api/cases/") and path.endswith("/decision"):
+                case_id = unquote(path[len("/api/cases/") : -len("/decision")])
+                item_id = _text(payload.get("item_id") or payload.get("key"))
+                if not item_id:
+                    raise ValueError("item_id est obligatoire")
+                if "decision" not in payload:
+                    raise ValueError("decision est obligatoire (accept, reject ou null)")
+                result = self.application.decide_case(
+                    case_id,
+                    item_id,
+                    decision=payload.get("decision"),
+                    note=_text(payload.get("note") or ""),
+                    reject_others=bool(payload.get("reject_others")),
+                )
+                self._send_json(200, result)
+                return
+            self._send_error(404, f"route inconnue : {path}")
         except KeyError:
             self._send_error(404, "élément de revue introuvable")
         except (ValueError, TypeError, FileNotFoundError) as error:

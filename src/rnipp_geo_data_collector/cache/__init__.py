@@ -11,12 +11,19 @@ to ``collect`` through ``--offline-data-directory`` as-is. The
 :func:`restore_cache` entry point does the reverse for an S3 cache: it
 materialises it into a local directory.
 
+Failed acquisitions are not exported: a response manifest carrying a
+non-empty ``error`` field — and its paired raw response file, when present —
+is left behind, so a cache never propagates a failure. A request missing
+from such a cache is re-queried in cache-first/online mode and reported as a
+plain cache miss in strict offline mode.
+
 When the destination already holds content, the user is asked to confirm its
 complete removal and the replacement; ``--force`` (``force=True``) skips the
 prompt. The S3 client settings are optional and fall back to the standard
 ``AWS_*`` environment variables (boto3 default chain).
 """
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -123,13 +130,55 @@ def _confirm_replacement(
         raise typer.Abort()
 
 
+def _failed_acquisition_files(files: list[Path]) -> set[Path]:
+    """Return the raw files of the failed acquisitions among ``files``.
+
+    A response manifest whose JSON holds a non-empty ``error`` field marks a
+    failed acquisition: the manifest itself and its paired raw response file
+    (``response_file`` when it resolves inside ``files``, or the
+    ``<hash>.json`` convention for ``<hash>.manifest.json``) are excluded
+    from the cache export, so the cache never propagates a failure.
+    Manifests without an ``error`` field, with a null ``error`` or with
+    unparseable JSON are kept (no silent data loss).
+    """
+    file_set = set(files)
+    excluded: set[Path] = set()
+    for path in files:
+        if not path.name.endswith(".manifest.json"):
+            continue
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        error = manifest.get("error")
+        if not isinstance(error, str) or not error:
+            continue
+        excluded.add(path)
+        paired: list[Path] = []
+        response_file = manifest.get("response_file")
+        if isinstance(response_file, str) and response_file:
+            paired.append(path.parent / response_file)
+        raw_name = path.name.removesuffix(".manifest.json") + ".json"
+        paired.append(path.parent / raw_name)
+        for candidate in paired:
+            if candidate in file_set:
+                excluded.add(candidate)
+    return excluded
+
+
 def _collect_raw_files(working_directory: Path) -> list[RawFile]:
     """Collect the raw files of every present acquisition source.
 
+    Failed acquisitions are not exported: response manifests carrying a
+    non-empty ``error`` field and their paired raw response file are left
+    behind, so the cache never propagates a failure. Sources whose raw
+    directory is missing, empty or holding only failed acquisitions are
+    skipped (partial runs); raises when no raw file at all was found.
+
     Returns ``(file, relative path)`` pairs in the canonical offline layout
-    (``<source>/<filename>``). Sources whose raw directory is missing or
-    empty are skipped (partial runs); raises when no raw file at all was
-    found.
+    (``<source>/<filename>``).
     """
     files: list[RawFile] = []
     for source, step_raw in SOURCE_STEP_RAW_DIRS.items():
@@ -140,6 +189,19 @@ def _collect_raw_files(working_directory: Path) -> list[RawFile]:
         source_files = sorted(path for path in raw_dir.rglob("*") if path.is_file())
         if not source_files:
             logger.info(f"Source {source}: raw directory {raw_dir} is empty — skipped")
+            continue
+        excluded = _failed_acquisition_files(source_files)
+        if excluded:
+            logger.info(
+                f"Source {source}: excluding {len(excluded)} failed "
+                f"acquisition file(s) from {raw_dir}"
+            )
+        source_files = [path for path in source_files if path not in excluded]
+        if not source_files:
+            logger.info(
+                f"Source {source}: raw directory {raw_dir} holds only failed "
+                "acquisition(s) — skipped"
+            )
             continue
         files.extend(
             (path, f"{source}/{path.relative_to(raw_dir).as_posix()}")
@@ -179,7 +241,10 @@ def cache_raw_data(
     layout (``<destination>/insee/``, ``<destination>/laposte/``,
     ``<destination>/adminexpress/``, ``<destination>/overpass/``,
     ``<destination>/openhistoricalmap/``, ``<destination>/geoboundaries/``), ready to be fed back to ``collect``
-    through ``--offline-data-directory``.
+    through ``--offline-data-directory``. Failed acquisitions are not
+    exported: response manifests carrying a non-empty ``error`` field (and
+    their paired raw response file) are left behind, so the cache never
+    propagates a failure.
     Existing content at the destination is completely removed and replaced:
     the user is asked to confirm this removal unless ``force`` is set.
     Errors are raised as ``RuntimeError``; a declined confirmation raises

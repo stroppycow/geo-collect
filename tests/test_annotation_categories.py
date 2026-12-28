@@ -169,20 +169,20 @@ class CategoryNavigationTests(unittest.TestCase):
                 reviewer="alice",
             )
             payload = application.case(category="anciennes_communes_maghreb")
-            self.assertEqual(payload["item"]["item_id"], "maghreb")
+            self.assertEqual(payload["case"]["proposals"][0]["item_id"], "maghreb")
             self.assertEqual(payload["navigation"]["total"], 1)
-            self.assertEqual(payload["item"]["category"], "anciennes_communes_maghreb")
+            self.assertEqual(payload["case"]["category"], "anciennes_communes_maghreb")
             self.assertEqual(payload["filters"]["category"], "anciennes_communes_maghreb")
             self.assertFalse(payload["navigation"]["outside_filters"])
 
             outside = application.case(
                 "metro", category="anciennes_communes_maghreb"
             )
-            self.assertEqual(outside["item"]["item_id"], "metro")
+            self.assertEqual(outside["case"]["proposals"][0]["item_id"], "metro")
             self.assertTrue(outside["navigation"]["outside_filters"])
             self.assertEqual(outside["navigation"]["total"], 1)
-            self.assertIsNone(outside["navigation"]["previous_id"])
-            self.assertIsNone(outside["navigation"]["next_id"])
+            self.assertIsNone(outside["navigation"]["previous_case_id"])
+            self.assertIsNone(outside["navigation"]["next_case_id"])
 
             summaries = {
                 summary["id"]: summary for summary in payload["categories"]

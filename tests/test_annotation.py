@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 from rnipp_geo_data_collector.annotation.data import (
     CANDIDATE_COLUMNS,
     _build_items,
+    case_identity,
     load_candidate_details,
     prepare_annotation_data,
 )
@@ -32,9 +33,11 @@ from rnipp_geo_data_collector.annotation.server import (
 )
 from rnipp_geo_data_collector.annotation.sidecar import (
     apply_decision,
+    apply_decisions,
     empty_payload,
     read_payload,
     update_sidecar,
+    update_sidecar_decisions,
 )
 from rnipp_geo_data_collector.cli import app
 from rnipp_geo_data_collector.contours.history import EventEdge
@@ -146,6 +149,51 @@ class SidecarTests(unittest.TestCase):
                 decision="reject",
             )
 
+    def test_batch_decisions_keep_full_bindings_and_fail_atomically(self) -> None:
+        first = review_item()
+        second = review_item(
+            item_id="item-b",
+            candidate_id="candidate-b",
+            candidate_hash="candidate-hash-b",
+        )
+        payload = apply_decisions(
+            empty_payload(),
+            [(first, "accept", "ok"), (second, "reject", "à revoir")],
+            reviewer="alice",
+        )
+        self.assertEqual(len(payload["decisions"]), 2)
+        bindings = {
+            (record["candidate_id"], record["decision"]) for record in payload["decisions"]
+        }
+        self.assertEqual(bindings, {("candidate-a", "accept"), ("candidate-b", "reject")})
+        for record in payload["decisions"]:
+            for field in ("entity_uri", "cog_row_hash", "candidate_id", "candidate_hash", "rules_version"):
+                self.assertIn(field, record)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "review.json"
+            update_sidecar_decisions(
+                path,
+                [(first, "accept", "ok"), (second, "reject", "à revoir")],
+                reviewer="alice",
+            )
+            written = read_payload(path)
+            self.assertEqual(len(written["decisions"]), 2)
+            self.assertEqual(list(path.parent.glob(".*.tmp")), [])
+
+            # A failing update raises before anything is written.
+            other = Path(temporary) / "other.json"
+            update_sidecar_decisions(other, [(first, "accept", "")], reviewer="alice")
+            with self.assertRaises(ValueError):
+                update_sidecar_decisions(
+                    other,
+                    [
+                        (second, "reject", ""),
+                        (review_item(item_id="broken", candidate_id="", candidate_hash=""), "reject", ""),
+                    ],
+                )
+            self.assertEqual(len(read_payload(other)["decisions"]), 1)
+
     def test_stale_binding_blocks_new_decisions_but_allows_clear(self) -> None:
         item = review_item(stale_binding=True)
         with self.assertRaisesRegex(ValueError, "obsolète"):
@@ -174,9 +222,10 @@ class AnnotationHTTPTests(unittest.TestCase):
         items = [
             review_item(),
             review_item(item_id="blocked", candidate_id="candidate-b", candidate_hash="hash-b", can_accept=False),
+            review_item(item_id="item-c", candidate_id="candidate-c", candidate_hash="hash-c"),
         ]
         self.server = create_annotation_server(
-            {"items": items, "counts": {"items": 2}},
+            {"items": items, "counts": {"items": 3}},
             review_file=self.sidecar,
             host="127.0.0.1",
             port=0,
@@ -231,7 +280,7 @@ class AnnotationHTTPTests(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=5) as response:
             self.assertEqual(response.headers.get("Content-Encoding"), "gzip")
             compressed_payload = json.loads(gzip.decompress(response.read()))
-        self.assertEqual(len(compressed_payload["items"]), 2)
+        self.assertEqual(len(compressed_payload["items"]), 3)
 
         status, payload = self.post("/api/decision", {"item_id": "item-a", "decision": "accept", "note": "ok"})
         self.assertEqual(status, 200)
@@ -258,6 +307,199 @@ class AnnotationHTTPTests(unittest.TestCase):
         self.assertIn("Acceptation impossible", payload["error"])
         status, _ = self.post("/does-not-exist", {})
         self.assertEqual(status, 404)
+
+    def test_case_grouping_bulk_decision_and_second_acceptance_block(self) -> None:
+        case_id = case_identity("insee_communes|uri/a")
+        status, body, _ = self.get(f"/api/case/{quote(case_id, safe='')}")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        case = payload["case"]
+        self.assertEqual(case["case_id"], case_id)
+        self.assertEqual(case["status"], "undecided")
+        self.assertEqual(case["proposal_count"], 3)
+        self.assertEqual(
+            [proposal["item_id"] for proposal in case["proposals"]],
+            ["item-a", "blocked", "item-c"],
+        )
+        self.assertNotIn("item", payload)
+        self.assertIn("previous_case_id", payload["navigation"])
+        self.assertIn("next_case_id", payload["navigation"])
+
+        # Bulk accept: item-a accepted, the other undecided arbitrable
+        # proposals rejected with the same note, in one atomic write.
+        status, payload = self.post(
+            f"/api/cases/{quote(case_id, safe='')}/decision",
+            {"item_id": "item-a", "decision": "accept", "note": "bulk", "reject_others": True},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["rejected_others"], 2)
+        self.assertEqual(payload["skipped"], [])
+
+        _, body, _ = self.get(f"/api/case/{quote(case_id, safe='')}")
+        case = json.loads(body)["case"]
+        self.assertEqual(case["status"], "accept")
+        self.assertEqual(case["accepted"], 1)
+        self.assertEqual(case["rejected"], 2)
+        decisions = {
+            proposal["item_id"]: proposal["decision"] for proposal in case["proposals"]
+        }
+        self.assertEqual(
+            decisions, {"item-a": "accept", "blocked": "reject", "item-c": "reject"}
+        )
+
+        # A second acceptance in the same case is blocked on both endpoints.
+        status, payload = self.post("/api/decision", {"item_id": "item-c", "decision": "accept"})
+        self.assertEqual(status, 400)
+        self.assertIn("déjà acceptée", payload["error"])
+        status, payload = self.post(
+            f"/api/cases/{quote(case_id, safe='')}/decision",
+            {"item_id": "item-c", "decision": "accept"},
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("déjà acceptée", payload["error"])
+
+        # Every decision keeps its full sidecar binding.
+        sidecar = json.loads(self.sidecar.read_text(encoding="utf-8"))
+        self.assertEqual(len(sidecar["decisions"]), 3)
+        for record in sidecar["decisions"]:
+            for field in ("entity_uri", "cog_row_hash", "candidate_id", "candidate_hash", "rules_version"):
+                self.assertIn(field, record)
+
+        # Unknown case or foreign item: 404.
+        status, _ = self.post("/api/cases/nope/decision", {"item_id": "item-a", "decision": "reject"})
+        self.assertEqual(status, 404)
+        status, _ = self.post(
+            f"/api/cases/{quote(case_id, safe='')}/decision",
+            {"item_id": "foreign-item", "decision": "reject"},
+        )
+        self.assertEqual(status, 404)
+
+
+class CaseApplicationTests(unittest.TestCase):
+    """Case grouping, aggregated statuses, navigation and bulk decisions."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.sidecar = Path(self.temporary.name) / "review.json"
+        self.items = [
+            review_item(),
+            review_item(
+                item_id="item-b",
+                candidate_id="candidate-b",
+                candidate_hash="candidate-hash-b",
+            ),
+            review_item(
+                item_id="item-c",
+                candidate_id="",
+                candidate_hash="",
+                can_accept=False,
+                proposals=[
+                    {
+                        "proposal_id": "proposal-c",
+                        "operation": "replace",
+                        "status": "needs_review",
+                        "reason": "historical",
+                    }
+                ],
+            ),
+            review_item(
+                item_id="item-d",
+                entity_key="insee_communes|uri/d",
+                entity_uri="uri/d",
+                candidate_id="",
+                candidate_hash="",
+                can_accept=False,
+            ),
+        ]
+        self.application = AnnotationApplication(
+            {"items": self.items, "counts": {}},
+            review_file=self.sidecar,
+            reviewer="alice",
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_case_groups_all_proposals_of_one_entity(self) -> None:
+        payload = self.application.case()
+        case = payload["case"]
+        self.assertEqual(case["entity_key"], "insee_communes|uri/a")
+        self.assertEqual(
+            [proposal["item_id"] for proposal in case["proposals"]],
+            ["item-a", "item-b"],
+        )
+        self.assertEqual(case["proposal_count"], 2)
+        self.assertEqual(case["non_arbitrable_count"], 1)
+        self.assertEqual(case["status"], "undecided")
+        # Candidate-less proposals stay as case context, not arbitrable cards.
+        self.assertEqual(
+            [proposal["proposal_id"] for proposal in case["historical_proposals"]],
+            ["proposal-c"],
+        )
+        # Navigation is case-level; non-arbitrable cases are excluded by default.
+        self.assertEqual(payload["navigation"]["total"], 1)
+        self.assertEqual(payload["counts"]["cases"], 2)
+        self.assertEqual(payload["counts"]["cases_arbitrable"], 1)
+        self.assertEqual(payload["counts"]["cases_non_arbitrable"], 1)
+        self.assertEqual(payload["counts"]["undecided_cases"], 1)
+
+        included = self.application.case(include_non_arbitrable=True)
+        self.assertEqual(included["navigation"]["total"], 2)
+
+    def test_status_aggregation_and_second_acceptance_block(self) -> None:
+        case_id = case_identity("insee_communes|uri/a")
+        self.application.decide("item-a", decision="accept", note="ok")
+        case = self.application.case(case_id)["case"]
+        self.assertEqual(case["status"], "accept")
+        self.assertEqual(case["accepted"], 1)
+        self.assertEqual(case["undecided"], 1)
+
+        with self.assertRaisesRegex(ValueError, "déjà acceptée"):
+            self.application.decide("item-b", decision="accept")
+        with self.assertRaisesRegex(ValueError, "déjà acceptée"):
+            self.application.decide_case(case_id, "item-b", decision="accept")
+
+        # Clearing the acceptance re-enables a new one on another proposal.
+        self.application.decide("item-a", decision=None)
+        self.application.decide("item-b", decision="accept")
+        case = self.application.case(case_id)["case"]
+        self.assertEqual(case["status"], "accept")
+        self.assertEqual(case["accepted"], 1)
+
+    def test_bulk_decision_keeps_existing_decisions(self) -> None:
+        case_id = case_identity("insee_communes|uri/a")
+        # An existing rejection must not be overwritten by the bulk action.
+        self.application.decide("item-b", decision="reject", note="ancienne")
+        result = self.application.decide_case(
+            case_id, "item-a", decision="accept", note="validée", reject_others=True
+        )
+        self.assertEqual(result["rejected_others"], 0)
+        self.assertEqual(result["skipped"], [])
+
+        case = self.application.case(case_id)["case"]
+        decisions = {proposal["item_id"]: proposal["decision"] for proposal in case["proposals"]}
+        self.assertEqual(decisions, {"item-a": "accept", "item-b": "reject"})
+        self.assertEqual(case["status"], "accept")
+        notes = {
+            proposal["item_id"]: proposal["note"]
+            for proposal in self.application.case(case_id)["case"]["proposals"]
+        }
+        self.assertEqual(notes, {"item-a": "validée", "item-b": "ancienne"})
+
+    def test_bulk_decision_rejects_undecided_siblings(self) -> None:
+        case_id = case_identity("insee_communes|uri/a")
+        result = self.application.decide_case(
+            case_id, "item-a", decision="accept", note="validée", reject_others=True
+        )
+        self.assertEqual(result["rejected_others"], 1)
+        case = self.application.case(case_id)["case"]
+        decisions = {proposal["item_id"]: proposal["decision"] for proposal in case["proposals"]}
+        self.assertEqual(decisions, {"item-a": "accept", "item-b": "reject"})
+        self.assertEqual(case["status"], "accept")
+        sidecar = json.loads(self.sidecar.read_text(encoding="utf-8"))
+        self.assertEqual(len(sidecar["decisions"]), 2)
+        for record in sidecar["decisions"]:
+            self.assertEqual(record["note"], "validée")
 
 
 class GraphComponentTests(unittest.TestCase):
@@ -586,6 +828,22 @@ class AnnotationDataTests(unittest.TestCase):
         self.assertFalse(items["uri/c"]["can_accept"])
         self.assertIn("proposition_sans_candidat", items["uri/c"]["alertes"])
 
+        # One case per COG entity; candidate-less proposals stay case context.
+        self.assertEqual(data["counts"]["cases"], 3)
+        self.assertEqual(data["counts"]["cases_arbitrable"], 2)
+        self.assertEqual(data["counts"]["cases_non_arbitrable"], 1)
+        cases = {case["entity_key"]: case for case in data["cases"]}
+        self.assertEqual(len(cases["insee_communes|uri/a"]["proposal_ids"]), 1)
+        self.assertEqual(len(cases["insee_communes|uri/b"]["proposal_ids"]), 1)
+        self.assertEqual(cases["insee_communes|uri/c"]["proposal_ids"], [])
+        self.assertEqual(len(cases["insee_communes|uri/c"]["non_arbitrable_ids"]), 1)
+        self.assertEqual(
+            cases["insee_communes|uri/b"]["historical_proposals"][0]["proposal_id"],
+            "proposal-b",
+        )
+        for item in data["items"]:
+            self.assertEqual(item["case_id"], case_identity(item["entity_key"]))
+
     def test_metadata_mode_defers_full_geometry_until_detail_request(self) -> None:
         data = prepare_annotation_data(
             self.root, connection=self.connection, load_geometries=False
@@ -625,32 +883,54 @@ class AnnotationDataTests(unittest.TestCase):
         try:
             with urllib.request.urlopen(base + "/api/case/next", timeout=30) as response:
                 payload = json.loads(response.read())
-            self.assertIsInstance(payload["item"], dict)
+            self.assertIsInstance(payload["case"], dict)
             self.assertNotIn("items", payload)
-            self.assertEqual(payload["navigation"]["total"], 3)
-            item = payload["item"]
-            self.assertEqual(item["candidate"]["geometry"]["type"], "Polygon")
-            self.assertFalse(item["candidate"]["geometry_simplified"])
+            # uri/c has no arbitrable candidate: excluded from the default queue.
+            self.assertEqual(payload["navigation"]["total"], 2)
+            case = payload["case"]
+            self.assertEqual(case["status"], "undecided")
+            self.assertEqual(case["proposal_count"], 1)
+            proposal = case["proposals"][0]
+            self.assertEqual(case["entity_key"], "insee_communes|uri/a")
+            self.assertEqual(proposal["case_id"], case["case_id"])
+            self.assertEqual(proposal["candidate_id"], "candidate-a")
+
+            with urllib.request.urlopen(
+                base + "/api/case/next?include_non_arbitrable=true", timeout=30
+            ) as response:
+                included = json.loads(response.read())
+            self.assertEqual(included["navigation"]["total"], 3)
+            self.assertEqual(included["counts"]["cases_non_arbitrable"], 1)
+
+            # Case payloads defer geometry; it loads per proposal on demand.
+            self.assertIsNone(proposal["candidate"].get("geometry"))
+            geometry_url = (
+                base + "/api/geometry/" + quote(proposal["item_id"], safe="")
+            )
+            with urllib.request.urlopen(geometry_url, timeout=30) as response:
+                geometry = json.loads(response.read())
+            self.assertEqual(geometry["geometry"]["type"], "Polygon")
 
             component_url = (
                 base
                 + "/api/cases/"
-                + quote(item["item_id"], safe="")
+                + quote(case["case_id"], safe="")
                 + "/component?mode=qualified"
             )
             with urllib.request.urlopen(component_url, timeout=30) as response:
                 component = json.loads(response.read())
             self.assertEqual(component["mode"], "qualified")
             self.assertEqual(component["total_nodes"], 1)
-            self.assertEqual(component["nodes"][0]["id"], item["entity_key"])
+            self.assertEqual(component["nodes"][0]["id"], case["entity_key"])
+            self.assertEqual(component["nodes"][0]["case_id"], case["case_id"])
 
-            geometry_url = (
+            entity_url = (
                 base
                 + "/api/entities/"
-                + quote(item["entity_key"], safe="")
+                + quote(case["entity_key"], safe="")
                 + "/geometries"
             )
-            with urllib.request.urlopen(geometry_url, timeout=30) as response:
+            with urllib.request.urlopen(entity_url, timeout=30) as response:
                 geometries = json.loads(response.read())
             self.assertFalse(geometries["geometry_simplified"])
             self.assertEqual(

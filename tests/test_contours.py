@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from rnipp_geo_data_collector.contours.acquisition import (
     cache_paths,
+    cached_error_is_fresh,
     cached_response_is_current,
     request_identity,
     write_json_response,
@@ -585,6 +587,50 @@ class AcquisitionCacheTests(unittest.TestCase):
             self.assertFalse(cached_response_is_current(manifest, source="osm", endpoint="https://example", request=request, targets=[{"entity": "b"}], cog_version="cog1"))
             manifest["error"] = "source unavailable"
             self.assertFalse(cached_response_is_current(manifest, source="osm", endpoint="https://example", request=request, targets=targets, cog_version="cog1"))
+
+    def test_error_manifest_negative_cache_ttl(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            request = {"kind": "test", "query": "q"}
+            targets = [{"entity": "a"}]
+            identity = request_identity(source="osm", endpoint="https://example", request=request, targets=targets, cog_version="cog1")
+            raw, manifest_path = cache_paths(root, identity["request_hash"])
+            write_response_manifest(
+                manifest_path,
+                source="osm",
+                endpoint="https://example",
+                canonical_request=request,
+                targets=targets,
+                cog_version="cog1",
+                raw_path=raw,
+                error="boom",
+            )
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertIsNotNone(manifest.get("attempted_at"))
+            now = datetime.now(UTC)
+            kwargs = {
+                "source": "osm",
+                "endpoint": "https://example",
+                "request": request,
+                "targets": targets,
+                "cog_version": "cog1",
+                "now": now,
+            }
+            # A freshly stamped error is reused within the TTL.
+            self.assertEqual(cached_error_is_fresh(manifest, max_age_seconds=3600, **kwargs), "boom")
+            # An error older than the TTL is not reused.
+            stale = dict(manifest, attempted_at=(now - timedelta(hours=2)).isoformat())
+            self.assertIsNone(cached_error_is_fresh(stale, max_age_seconds=3600, **kwargs))
+            self.assertEqual(cached_error_is_fresh(stale, max_age_seconds=3 * 3600, **kwargs), "boom")
+            # A non-positive TTL disables the mechanism entirely.
+            self.assertIsNone(cached_error_is_fresh(manifest, max_age_seconds=0, **kwargs))
+            # A manifest without a parsable timestamp is never reused.
+            self.assertIsNone(cached_error_is_fresh(dict(manifest, attempted_at=None), max_age_seconds=3600, **kwargs))
+            self.assertIsNone(cached_error_is_fresh(dict(manifest, attempted_at="not-a-date"), max_age_seconds=3600, **kwargs))
+            # A different request identity does not match.
+            self.assertIsNone(cached_error_is_fresh(manifest, max_age_seconds=3600, **{**kwargs, "targets": [{"entity": "b"}]}))
+            # A valid response manifest is not an error.
+            self.assertIsNone(cached_error_is_fresh(dict(manifest, error=None), max_age_seconds=3600, **kwargs))
 
 
 if __name__ == "__main__":

@@ -6,13 +6,19 @@ import json
 import os
 import tempfile
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from .model import file_hash, stable_hash, utc_now_iso, write_json_atomic
 
 RESPONSE_SCHEMA_VERSION = 1
+
+#: ``write_response_manifest`` default for ``attempted_at``: error manifests
+#: are stamped with the current time so recent failures can be negatively
+#: cached.  Pass ``None`` explicitly to omit the stamp; a manifest without a
+#: parsable ``attempted_at`` is never reused (see ``cached_error_is_fresh``).
+AUTO_ATTEMPTED_AT: Any = object()
 
 
 def _timestamp_from_file(path: Path) -> str:
@@ -67,6 +73,7 @@ def write_response_manifest(
     retrieved_at: str | None = None,
     snapshot: str | None = None,
     error: str | None = None,
+    attempted_at: Any = AUTO_ATTEMPTED_AT,
 ) -> dict[str, Any]:
     """Write the minimum acquisition manifest required by the specification."""
 
@@ -102,6 +109,17 @@ def write_response_manifest(
         "snapshot": snapshot,
         "error": error,
     }
+    if error is not None:
+        # Failed acquisitions are never valid responses, but recording when
+        # they were attempted allows recent failures to be reused instead of
+        # re-queried on every run (negative caching).  An explicit ``None``
+        # omits the stamp so the failure is never reused.
+        if attempted_at is AUTO_ATTEMPTED_AT:
+            manifest["attempted_at"] = utc_now_iso()
+        elif isinstance(attempted_at, str):
+            manifest["attempted_at"] = attempted_at
+    elif isinstance(attempted_at, str):
+        manifest["attempted_at"] = attempted_at
     write_json_atomic(manifest_path, manifest)
     return manifest
 
@@ -144,6 +162,60 @@ def cached_response_is_current(
         and manifest.get("response_hash") is not None
         and not manifest.get("error")
     )
+
+
+def cached_error_is_fresh(
+    manifest: Mapping[str, Any] | None,
+    *,
+    source: str,
+    endpoint: str,
+    request: Any,
+    targets: Any,
+    cog_version: Any,
+    max_age_seconds: float,
+    now: datetime | None = None,
+) -> str | None:
+    """Return the recorded error when the same failed request is recent enough.
+
+    Negative caching: an acquisition error manifest whose identity matches the
+    requested one suppresses a repeated query while it is younger than
+    ``max_age_seconds``.  The error never becomes a valid response; it only
+    avoids re-running the same failing request on every pipeline execution.
+    ``max_age_seconds <= 0`` disables the mechanism, and a manifest without a
+    parsable ``attempted_at`` timestamp is never reused.
+    """
+
+    if not manifest or max_age_seconds <= 0:
+        return None
+    error = manifest.get("error")
+    if not isinstance(error, str) or not error:
+        return None
+    identities = request_identity(
+        source=source,
+        endpoint=endpoint,
+        request=request,
+        targets=targets,
+        cog_version=cog_version,
+    )
+    if (
+        manifest.get("source") != source
+        or manifest.get("endpoint") != endpoint
+        or manifest.get("request_hash") != identities["request_hash"]
+        or manifest.get("targets_hash") != identities["targets_hash"]
+        or manifest.get("cog_version_hash") != identities["cog_version_hash"]
+    ):
+        return None
+    attempted_at = manifest.get("attempted_at")
+    if not isinstance(attempted_at, str):
+        return None
+    try:
+        attempted = datetime.fromisoformat(attempted_at)
+    except ValueError:
+        return None
+    reference = now if now is not None else datetime.now(UTC)
+    if reference - attempted > timedelta(seconds=max_age_seconds):
+        return None
+    return error
 
 
 def write_json_response(

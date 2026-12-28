@@ -185,12 +185,18 @@ poetry run geo_data_collector annotate \
 The default URL is <http://127.0.0.1:5004/>. The application reads the review
 queue, candidate Parquet tables, historical proposals and COG metadata; it
 does not modify candidate tables, final GeoParquet files, `entites.csv` or any
-other source artifact. It presents one case at a time, with a qualified
-connected-component graph by default and an optional all-edge view whose
-ambiguous edges are explicitly non-probative. Complete, non-simplified GeoJSON
-is loaded only for the current case and a selected graph node; component
-metadata responses are bounded. Its only write is the selected versioned JSON
-sidecar, updated atomically. Decisions use the same entity/COG-row/candidate/rules
+other source artifact. A case is one COG entity: the application presents one
+case at a time with all of its arbitrable proposals, historical proposals
+without an exact binding shown as case context. Cases without arbitrable
+proposals are excluded from the default queue and counted separately. It uses
+a qualified connected-component graph by default and an optional all-edge view
+whose ambiguous edges are explicitly non-probative. Complete, non-simplified
+GeoJSON is loaded only for the selected proposal and a selected graph node;
+component metadata responses are bounded. Its only write is the selected
+versioned JSON sidecar, updated atomically; “accept and reject the others”
+writes the acceptance and the rejections of the other undecided proposals in
+one atomic update, and a second acceptance inside one case is blocked.
+Decisions use the same entity/COG-row/candidate/rules
 binding as `collect --contour-review-file`; legacy `entites` sidecars are
 rejected rather than silently misread. Candidates without an exact binding,
 invalid geometries and incomplete provenance remain visible but cannot be
@@ -540,6 +546,10 @@ geo_data_collector cache \
 - **Partial runs**: sources whose raw directory is missing or empty are
   skipped (logged); a working directory without any raw data fails with an
   explicit error.
+- **Failed acquisitions**: error response manifests (and their paired raw
+  file) are **not** exported — a cache never propagates a failure. Offline
+  replay reports a plain cache miss for those requests (same outcome as
+  before); cache-first or online mode simply retries them.
 
 The cache feeds the offline mode as-is:
 

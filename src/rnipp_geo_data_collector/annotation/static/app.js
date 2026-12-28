@@ -3,11 +3,12 @@
   'use strict';
 
   const state = {
-    item: null,
+    case: null,
+    activeItemId: null,
     navigation: {},
     counts: {},
     sources: new Set(),
-    filters: { status: 'all', source: 'all', category: 'all', q: '' },
+    filters: { status: 'all', source: 'all', category: 'all', q: '', includeNonArbitrable: false },
     map: null,
     overlay: null,
     contourLayers: new Map(),
@@ -22,6 +23,7 @@
     nodeCandidates: new Map(),
     candidateVisibility: new Map(),
     nodeRequestSerials: new Map(),
+    geometryCache: new Map(),
     requestSerial: 0,
     componentSerial: 0,
     nodeSerial: 0,
@@ -48,6 +50,14 @@
     const text = String(value || '');
     return text.length > length ? `${text.slice(0, length)}…` : text;
   };
+  const caseStatusLabels = {
+    undecided: 'à arbitrer',
+    partial: 'partiellement arbitré',
+    accept: 'accepté',
+    reject: 'rejeté',
+    non_arbitrable: 'non arbitrable',
+  };
+  const caseStatusLabel = (status) => caseStatusLabels[status] || status || 'à arbitrer';
   const proposalOperationLabels = {
     fusion: 'Fusion',
     division: 'Division',
@@ -55,6 +65,8 @@
     changement_de_statut: 'Changement de statut',
     no_successor: 'Pas de successeur',
     replace: 'Remplacement',
+    continuity: 'Continuité',
+    unknown: 'Événement inconnu',
   };
   const proposalStatusLabels = {
     needs_review: 'à arbitrer',
@@ -83,35 +95,34 @@
     return match?.[1] || null;
   }
 
-  function currentCandidateIsProposal(item = state.item) {
+  function activeProposal() {
+    const proposals = state.case?.proposals || [];
+    return proposals.find((proposal) => proposal.item_id === state.activeItemId) || proposals[0] || null;
+  }
+
+  function currentCandidateIsProposal(item = activeProposal()) {
     return Boolean(item?.candidate && (
       candidateIsProposal(item.candidate) || (item.proposals || []).length > 0
     ));
   }
 
   function candidateHasProposalRole(candidate) {
+    const active = activeProposal();
     return candidateIsProposal(candidate) || Boolean(
       candidate
-      && candidate.candidate_id === state.item?.candidate_id
-      && currentCandidateIsProposal(state.item)
+      && active
+      && candidate.candidate_id === active.candidate_id
+      && currentCandidateIsProposal(active)
     );
   }
 
-  function currentRoleLabel(item = state.item) {
+  function currentRoleLabel(item = activeProposal()) {
     if (!item?.candidate) return 'Aucun candidat';
     return currentCandidateIsProposal(item) ? 'Proposition' : 'Candidat de source';
   }
 
-  function currentContourLabel(item = state.item) {
-    if (!currentCandidateIsProposal(item)) return 'CAS';
-    if (item?.entity_key && state.nodeCandidates.has(item.entity_key) && candidateHasProposalRole(item.candidate)) {
-      return `CAS·P${candidateOrdinal(item.candidate, item.entity_key, true)}`;
-    }
-    const proposals = item?.proposals || [];
-    const proposalId = proposalIdForCandidate(item?.candidate);
-    const index = proposals.findIndex((proposal) => proposal.proposal_id === proposalId);
-    if (index >= 0) return `CAS·P${index + 1}`;
-    return proposals.length === 1 ? 'CAS·P1' : 'CAS·P?';
+  function currentContourLabel() {
+    return 'ACTIVE';
   }
 
   function proposalOperationLabel(operation) {
@@ -140,6 +151,7 @@
     liaison_obsolete: 'liaison obsolète',
     candidat_incomplet: 'candidat incomplet',
     rejet_sans_note: 'rejet sans note',
+    conflit_acceptations: 'plusieurs propositions acceptées',
   };
 
   function toast(message, error = false) {
@@ -164,6 +176,7 @@
       source: state.filters.source,
       category: state.filters.category || 'all',
       q: state.filters.q,
+      include_non_arbitrable: state.filters.includeNonArbitrable ? 'true' : 'false',
     });
     return params.toString();
   }
@@ -197,19 +210,19 @@
     const all = {
       id: 'all',
       label: 'Toutes les catégories',
-      items: state.counts.items || 0,
-      entities: state.counts.entities || 0,
-      undecided: state.counts.undecided || 0,
+      cases: state.counts.cases_arbitrable || 0,
+      non_arbitrable: state.counts.cases_non_arbitrable || 0,
+      undecided: state.counts.undecided_cases || 0,
       historical: state.counts.historical || 0,
     };
     const entries = [all, ...state.categories];
     list.innerHTML = entries.map((category) => {
       const active = (state.filters.category || 'all') === category.id;
-      const disabled = category.id !== 'all' && !category.items;
+      const disabled = category.id !== 'all' && !category.cases && !category.non_arbitrable;
       return `<button type="button" class="category-card ${active ? 'active' : ''}" data-category="${esc(category.id)}" ${disabled ? 'disabled' : ''}>
         <span>${esc(category.label)}</span>
         <strong>${category.undecided || 0} à arbitrer</strong>
-        <small>${category.items || 0} cas · ${category.entities || 0} entités${category.historical ? ` · ${category.historical} anciennes` : ''}</small>
+        <small>${category.cases || 0} cas arbitrables · ${category.non_arbitrable || 0} sans candidat${category.historical ? ` · ${category.historical} anciennes` : ''}</small>
       </button>`;
     }).join('');
     list.querySelectorAll('[data-category]').forEach((button) => {
@@ -219,7 +232,7 @@
         void loadCase();
       });
     });
-    byId('category-summary').textContent = `${state.counts.undecided || 0} cas restants · ${state.categories.length} catégories`;
+    byId('category-summary').textContent = `${state.counts.undecided_cases || 0} cas restants · ${state.categories.length} catégories`;
   }
 
   function toggleCategoryNavigation() {
@@ -232,49 +245,99 @@
 
   function updateProgress() {
     const counts = state.counts;
-    const decided = (counts.accepted || 0) + (counts.rejected || 0);
-    byId('global-progress').textContent = `${decided}/${counts.items || 0} arbitrés · ${counts.undecided || 0} restants`;
+    const decided = counts.decided_cases || 0;
+    const arbitrable = counts.cases_arbitrable || 0;
+    const remaining = counts.undecided_cases || 0;
+    byId('global-progress').textContent = `${decided}/${arbitrable} cas arbitrés · ${remaining} restants`;
     const navigation = state.navigation || {};
     byId('case-position').textContent = navigation.outside_filters
       ? `Cas hors filtre · ${navigation.total || 0} cas correspondants`
       : navigation.total
         ? `Cas ${navigation.position || 0}/${navigation.total}`
         : 'Aucun cas';
-    byId('previous-case').disabled = !navigation.previous_id;
-    byId('next-case').disabled = !navigation.next_id;
+    byId('previous-case').disabled = !navigation.previous_case_id;
+    byId('next-case').disabled = !navigation.next_case_id;
   }
 
-  async function loadCase(itemId = null) {
+  function defaultActiveItemId(caseData) {
+    const proposals = caseData?.proposals || [];
+    if (!proposals.length) return null;
+    const accepted = proposals.find((proposal) => proposal.decision === 'accept');
+    if (accepted) return accepted.item_id;
+    const acceptable = proposals.find((proposal) => proposal.can_accept);
+    if (acceptable) return acceptable.item_id;
+    return proposals[0].item_id;
+  }
+
+  async function ensureActiveGeometry() {
+    const proposal = activeProposal();
+    if (!proposal || !proposal.candidate_id) return;
+    const cached = state.geometryCache.get(proposal.candidate_id);
+    if (cached) {
+      proposal.candidate = { ...(proposal.candidate || {}), ...cached };
+      return;
+    }
+    if (proposal.candidate?.geometry) {
+      state.geometryCache.set(proposal.candidate_id, {
+        geometry: proposal.candidate.geometry,
+        geometry_loaded: true,
+      });
+      return;
+    }
+    try {
+      const payload = await fetchJson(`/api/geometry/${encodeURIComponent(proposal.item_id)}`);
+      const detail = { geometry: payload.geometry, geometry_loaded: true };
+      state.geometryCache.set(proposal.candidate_id, detail);
+      const current = activeProposal();
+      if (current && current.item_id === proposal.item_id) {
+        current.candidate = { ...(current.candidate || {}), ...detail };
+      }
+    } catch (error) {
+      toast(error.message || String(error), true);
+    }
+  }
+
+  async function selectProposal(itemId) {
+    if (state.activeItemId === itemId) return;
+    state.activeItemId = itemId;
+    await ensureActiveGeometry();
+    renderDetail();
+    renderMap(true);
+  }
+
+  async function loadCase(caseId = null) {
     const serial = ++state.requestSerial;
-    const path = itemId ? `/api/case/${encodeURIComponent(itemId)}` : '/api/case/next';
+    const path = caseId ? `/api/case/${encodeURIComponent(caseId)}` : '/api/case/next';
     try {
       const payload = await fetchJson(`${path}?${filterQuery()}`);
       if (serial !== state.requestSerial) return;
-      state.item = payload.item;
+      state.case = payload.case;
       state.navigation = payload.navigation || {};
       state.counts = payload.counts || {};
+      state.activeItemId = defaultActiveItemId(state.case);
       state.component = null;
       state.selectedNodeId = null;
       state.selectedNodeIds.clear();
       state.candidateVisibility.clear();
       populateSources(payload.sources || []);
       populateCategories(payload.categories || []);
+      await ensureActiveGeometry();
       renderAll();
-      if (state.item && state.graphVisible) await loadComponent();
+      if (state.case && state.graphVisible) await loadComponent();
     } catch (error) {
       if (serial === state.requestSerial) toast(error.message || String(error), true);
     }
   }
 
   async function loadComponent() {
-    const item = state.item;
-    if (!item || !state.graphVisible) return;
+    const caseData = state.case;
+    if (!caseData || !state.graphVisible) return;
     const serial = ++state.componentSerial;
     try {
       const payload = await fetchJson(
-        `/api/cases/${encodeURIComponent(item.item_id)}/component?mode=${encodeURIComponent(state.graphMode)}`,
+        `/api/cases/${encodeURIComponent(caseData.case_id)}/component?mode=${encodeURIComponent(state.graphMode)}`,
       );
-      if (serial !== state.componentSerial || state.item?.item_id !== item.item_id) return;
+      if (serial !== state.componentSerial || state.case?.case_id !== caseData.case_id) return;
       state.component = payload;
       renderGraph();
       renderGraphWarning();
@@ -296,63 +359,64 @@
     renderNodeDetail();
   }
 
-  function proposalListHtml(item) {
-    const proposals = item.proposals || [];
-    if (!proposals.length) return '<p class="muted">Aucune proposition historique liée à ce cas.</p>';
-    const currentProposalId = proposalIdForCandidate(item.candidate);
-    return `<ol class="proposal-list">${proposals.map((proposal, index) => {
-      const isCurrent = Boolean(item.candidate_id && item.candidate) && (currentProposalId
-        ? proposal.proposal_id === currentProposalId
-        : proposals.length === 1);
-      return `<li class="proposal-item ${isCurrent ? 'current' : ''}">
-        <span class="proposal-index">P${index + 1}</span>
-        <div class="proposal-copy">
-          <div class="proposal-title"><strong>${esc(proposalOperationLabel(proposal.operation))}</strong>
-            <span class="status-badge">${esc(proposalStatusLabel(proposal.status))}</span>
-            ${isCurrent ? '<span class="current-marker">candidat courant</span>' : ''}</div>
-          ${proposal.reason ? `<p>${esc(proposalReasonLabel(proposal.reason))}</p>` : ''}
-          <code title="${esc(proposal.proposal_id || '')}">${esc(shortIdentifier(proposal.proposal_id, 16))}</code>
-        </div>
-      </li>`;
-    }).join('')}</ol>`;
+  function historicalBannerHtml(caseData) {
+    const proposals = caseData.historical_proposals || [];
+    if (!proposals.length) return '';
+    return `<div class="detail-section historical-banner"><h3>Proposition historique</h3>${proposals.map((proposal) => `
+      <div class="historical-proposal">
+        <div class="proposal-title"><strong>${esc(proposalOperationLabel(proposal.operation))}</strong>
+          <span class="status-badge">${esc(proposalStatusLabel(proposal.status))}</span></div>
+        ${proposal.reason ? `<p>${esc(proposalReasonLabel(proposal.reason))}</p>` : ''}
+        <code title="${esc(proposal.proposal_id || '')}">${esc(shortIdentifier(proposal.proposal_id, 16))}</code>
+      </div>`).join('')}</div>`;
   }
 
-  function renderDetail() {
-    const panel = byId('detail');
-    const item = state.item;
-    if (!item) {
-      panel.innerHTML = '<div class="empty-detail">Aucun cas ne correspond aux filtres.</div>';
-      return;
-    }
-    const entity = item.entity || {};
-    const candidate = item.candidate;
-    const proposals = item.proposals || [];
-    const currentProposal = currentCandidateIsProposal(item);
-    const proposalCountLabel = proposals.length
-      ? `${proposals.length} proposition${proposals.length > 1 ? 's' : ''} liée${proposals.length > 1 ? 's' : ''}`
-      : currentProposal ? 'Proposition graphique identifiée' : 'Aucune proposition historique';
-    const caseSummaryHelp = candidate?.geometry
-      ? `Le contour <strong>${esc(currentContourLabel(item))}</strong> est en trait épais. Les propositions de contexte sont en pointillés ; les autres contours de contexte sont en trait fin.`
-      : 'Aucun contour complet n’est disponible pour ce cas.';
-    const caseSummary = `<div class="case-role-summary ${currentProposal ? 'proposal' : 'source'}">
-      <div class="case-role-summary-heading"><span class="role-badge ${currentProposal ? 'proposal' : 'source'}">${esc(currentRoleLabel(item))}</span><strong>${esc(proposalCountLabel)}</strong></div>
-      <p>${caseSummaryHelp}</p>
-    </div>`;
-    const categoryLabel = item.category_label || entity.category_label || item.entity_type || 'Catégorie à qualifier';
-    const alerts = (item.alertes || []).map((alert) => `<li>${esc(alertLabels[alert] || alert)} <code>${esc(alert)}</code></li>`).join('');
-    const bindingComplete = Boolean(item.entity_uri && item.cog_row_hash && item.candidate_id && item.candidate_hash);
-    const stale = Boolean(item.stale_binding || item.conflicting_hashes?.length);
-    const canDecide = bindingComplete && Boolean(candidate) && !stale;
-    const canClear = bindingComplete && Boolean(item.decision);
+  function proposalCardHtml(proposal, index) {
+    const candidate = proposal.candidate || {};
+    const isActive = proposal.item_id === state.activeItemId;
+    const role = candidateIsProposal(candidate) ? 'proposal' : 'source';
+    const roleLabel = candidateIsProposal(candidate) ? 'Proposition' : 'Candidat de source';
+    const method = candidate.derivation || candidate.match_method || 'méthode inconnue';
+    const area = candidate.area_km2 == null ? 'aire à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`;
+    const decisionBadge = proposal.decision
+      ? `<span class="badge ${esc(proposal.decision)}">${esc(statusLabel(proposal.decision))}</span>`
+      : '<span class="badge current">à arbitrer</span>';
+    const alerts = (proposal.alertes || []).slice(0, 3)
+      .map((alert) => `<span class="chip alert">${esc(alertLabels[alert] || alert)}</span>`).join('');
+    return `<button type="button" class="proposal-card ${isActive ? 'active' : ''} role-${role}" data-proposal-id="${esc(proposal.item_id)}">
+      <span class="proposal-card-index">P${index + 1}</span>
+      <span class="proposal-card-body">
+        <span class="proposal-card-title"><span class="role-badge ${role}">${esc(roleLabel)}</span> ${esc(candidate.source || 'source inconnue')} ${decisionBadge}</span>
+        <span class="proposal-card-meta">${esc(method)} · ${esc(candidate.source_period || 'période absente')}</span>
+        <span class="proposal-card-meta">${esc(candidate.geometry_type || 'géométrie')} · ${esc(area)}</span>
+        ${alerts ? `<span class="proposal-card-alerts">${alerts}</span>` : ''}
+      </span>
+    </button>`;
+  }
+
+  function activeProposalDetailHtml(proposal) {
+    const candidate = proposal.candidate || {};
+    const role = candidateIsProposal(candidate) ? 'proposal' : 'source';
+    const roleLabel = candidateIsProposal(candidate) ? 'Proposition' : 'Candidat de source';
+    const bindingComplete = Boolean(proposal.entity_uri && proposal.cog_row_hash && proposal.candidate_id && proposal.candidate_hash);
+    const stale = Boolean(proposal.stale_binding || proposal.conflicting_hashes?.length);
+    const canDecide = bindingComplete && Boolean(proposal.candidate_id) && !stale;
+    const canClear = bindingComplete && Boolean(proposal.decision);
     const reason = !bindingComplete
       ? 'Cette proposition n’a pas de liaison complète avec un candidat du pipeline : aucune décision ne peut être écrite.'
-      : !candidate ? 'Le candidat n’a pas été retrouvé dans la table des candidats.'
-        : stale ? 'La liaison entity/COG/candidat est obsolète ou en conflit : accepter ou rejeter est bloqué.' : '';
-    const candidateDetails = candidate ? `
-      <details class="technical-details"><summary>Détails techniques et provenance</summary><dl>
+      : stale ? 'La liaison entity/COG/candidat est obsolète ou en conflit : accepter ou rejeter est bloqué.' : '';
+    const acceptedElsewhere = (state.case?.proposals || []).some(
+      (other) => other.item_id !== proposal.item_id && other.decision === 'accept',
+    );
+    const otherUndecided = (state.case?.proposals || []).filter(
+      (other) => other.item_id !== proposal.item_id && !other.decision,
+    ).length;
+    const canBulk = Boolean(proposal.can_accept) && !acceptedElsewhere && otherUndecided > 0 && canDecide;
+    const candidateDetails = `
+      <details class="technical-details" open><summary>Détails techniques et provenance</summary><dl>
         <dt>Source</dt><dd>${esc(candidate.source || '—')} <code>${esc(candidate.source_id || '')}</code></dd>
         <dt>Période</dt><dd>${esc(candidate.source_period || 'absente')}</dd>
-        <dt>Temporalité</dt><dd>${item.period_compatible ? 'compatible avec la ligne COG' : 'override humain possible, à justifier dans la note'}</dd>
+        <dt>Temporalité</dt><dd>${proposal.period_compatible ? 'compatible avec la ligne COG' : 'override humain possible, à justifier dans la note'}</dd>
         <dt>Dates</dt><dd>${esc(candidate.source_start_date || '—')} → ${esc(candidate.source_end_date || 'ouvert')}</dd>
         <dt>Aire</dt><dd>${candidate.area_km2 == null ? 'calcul à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`}</dd>
         <dt>Type</dt><dd>${esc(candidate.geometry_type || '—')} · CRS ${esc(candidate.crs || '—')}</dd>
@@ -362,53 +426,90 @@
         <dt>Snapshot</dt><dd><code>${esc(candidate.source_snapshot || '—')}</code></dd>
         <dt>Hash source</dt><dd><code>${esc(candidate.source_hash || '—')}</code></dd>
         <dt>Géométrie</dt><dd>${candidate.geometry ? 'complète, non simplifiée' : 'non disponible pour affichage'}</dd>
-      </dl></details>` : '<p>Aucun candidat associé.</p>';
-    panel.innerHTML = `
-      <h2 class="detail-title">${esc(entity.label || item.entity_uri)}</h2>
-      <div class="detail-subtitle">${esc(entity.insee_code || item.entity_uri)} · ${esc(entity.start_date || '—')} → ${esc(entity.end_date || 'présent')}<br>
-        <span class="category-badge">${esc(categoryLabel)}</span>${item.historical ? '<span class="badge historical">ancienne entité</span>' : ''}${state.navigation?.outside_filters ? '<span class="badge alert">cas ouvert hors des filtres</span>' : ''}<br>
-        <a href="${esc(item.entity_uri)}" target="_blank" rel="noreferrer">${esc(item.entity_uri)}</a></div>
-      ${caseSummary}
-      <div><span class="badge ${esc(item.decision || 'current')}">${esc(statusLabel(item.decision))}</span>
-        ${item.can_accept ? '<span class="badge accept">acceptation possible</span>' : '<span class="badge alert">acceptation bloquée</span>'}</div>
-      ${alerts ? `<div class="detail-section"><h3>Alertes</h3><ul class="alert-list">${alerts}</ul></div>` : ''}
-      <div class="detail-section candidate-section"><h3>Candidat à arbitrer</h3>
-        <p class="candidate-role-note"><span class="role-badge ${currentProposal ? 'proposal' : 'source'}">${esc(currentRoleLabel(item))}</span> ${esc(candidate?.source || 'aucune source')}</p>
-        ${candidateDetails}
-        <details><summary>Identifiants de liaison</summary><dl>
-          <dt>Candidat</dt><dd><code>${esc(item.candidate_id || '—')}</code></dd>
-          <dt>Hash candidat</dt><dd><code>${esc(item.candidate_hash || '—')}</code></dd>
-          <dt>Hash ligne COG</dt><dd><code>${esc(item.cog_row_hash || '—')}</code></dd>
-        </dl></details>
+      </dl></details>`;
+    return `<div class="detail-section active-proposal">
+      <h3>Proposition sélectionnée <span class="role-badge ${role}">${esc(roleLabel)}</span></h3>
+      <p class="candidate-role-note">${esc(candidate.source || 'aucune source')} · ${esc(candidate.derivation || candidate.match_method || '—')}</p>
+      ${candidateDetails}
+      <details><summary>Identifiants de liaison</summary><dl>
+        <dt>Candidat</dt><dd><code>${esc(proposal.candidate_id || '—')}</code></dd>
+        <dt>Hash candidat</dt><dd><code>${esc(proposal.candidate_hash || '—')}</code></dd>
+        <dt>Hash ligne COG</dt><dd><code>${esc(proposal.cog_row_hash || '—')}</code></dd>
+      </dl></details>
+      ${reason ? `<p class="badge alert">${esc(reason)}</p>` : ''}
+      <label class="note-label" for="decision-note">Note de revue</label>
+      <textarea id="decision-note" placeholder="Justifie la décision (recommandé pour un rejet)">${esc(proposal.note || '')}</textarea>
+      <div class="decision-actions">
+        <button id="accept-decision" type="button" ${!canDecide || !proposal.can_accept || acceptedElsewhere ? 'disabled' : ''} title="${acceptedElsewhere ? 'Une autre proposition de ce cas est déjà acceptée' : ''}">Accepter (v)</button>
+        <button id="reject-decision" class="danger" type="button" ${!canDecide ? 'disabled' : ''}>Rejeter (r)</button>
+        <button id="clear-decision" class="clear" type="button" ${!canClear ? 'disabled' : ''}>Effacer (e)</button>
       </div>
-      ${proposals.length ? `<details class="detail-section proposal-details" open><summary>Propositions liées <span>${proposals.length}</span></summary>${proposalListHtml(item)}</details>` : ''}
-      ${reason ? `<div class="detail-section"><p class="badge alert">${esc(reason)}</p></div>` : ''}
-      <div class="detail-section">
-        <label class="note-label" for="decision-note">Note de revue</label>
-        <textarea id="decision-note" placeholder="Justifie la décision (recommandé pour un rejet)">${esc(item.note || '')}</textarea>
-        <div class="decision-actions">
-          <button id="accept-decision" type="button" ${!canDecide || !item.can_accept ? 'disabled' : ''}>Accepter (v)</button>
-          <button id="reject-decision" class="danger" type="button" ${!canDecide ? 'disabled' : ''}>Rejeter (r)</button>
-          <button id="clear-decision" class="clear" type="button" ${!canClear ? 'disabled' : ''}>Effacer (e)</button>
-        </div>
-        ${item.decided_at ? `<p class="detail-subtitle">Décidé par ${esc(item.reviewer || '—')} le ${esc(item.decided_at)}</p>` : ''}
-      </div>`;
-    byId('accept-decision').addEventListener('click', () => saveDecision('accept'));
-    byId('reject-decision').addEventListener('click', () => saveDecision('reject'));
-    byId('clear-decision').addEventListener('click', () => saveDecision(null));
+      ${canBulk ? `<div class="bulk-actions"><button id="bulk-accept" type="button" class="secondary">Accepter et rejeter les ${otherUndecided} autres</button></div>` : ''}
+      ${proposal.decided_at ? `<p class="detail-subtitle">Décidé par ${esc(proposal.reviewer || '—')} le ${esc(proposal.decided_at)}</p>` : ''}
+    </div>`;
+  }
+
+  function renderDetail() {
+    const panel = byId('detail');
+    const caseData = state.case;
+    if (!caseData) {
+      panel.innerHTML = '<div class="empty-detail">Aucun cas ne correspond aux filtres.</div>';
+      return;
+    }
+    const entity = caseData.entity || {};
+    const proposals = caseData.proposals || [];
+    const active = activeProposal();
+    const categoryLabel = caseData.category_label || entity.category_label || 'Catégorie à qualifier';
+    const alerts = (caseData.alerts || []).map((alert) => `<li>${esc(alertLabels[alert] || alert)} <code>${esc(alert)}</code></li>`).join('');
+    const nonArbitrable = proposals.length === 0
+      ? `<div class="detail-section non-arbitrable">
+          <p class="badge alert">Aucune proposition avec candidat arbitrable pour cette entité.</p>
+          ${(caseData.non_arbitrable_reasons || []).length ? `<ul class="alert-list">${caseData.non_arbitrable_reasons.map((reason) => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}
+        </div>`
+      : '';
+    const listHtml = proposals.length
+      ? `<div class="detail-section proposals-section"><h3>Propositions du cas <span>${proposals.length}</span></h3>
+          <div class="proposal-cards">${proposals.map((proposal, index) => proposalCardHtml(proposal, index)).join('')}</div>
+        </div>`
+      : '';
+    panel.innerHTML = `
+      <h2 class="detail-title">${esc(entity.label || caseData.entity_uri)}</h2>
+      <div class="detail-subtitle">${esc(entity.insee_code || caseData.entity_uri)} · ${esc(entity.start_date || '—')} → ${esc(entity.end_date || 'présent')}<br>
+        <span class="category-badge">${esc(categoryLabel)}</span>${caseData.historical ? '<span class="badge historical">ancienne entité</span>' : ''}${state.navigation?.outside_filters ? '<span class="badge alert">cas ouvert hors des filtres</span>' : ''}<br>
+        <a href="${esc(caseData.entity_uri)}" target="_blank" rel="noreferrer">${esc(caseData.entity_uri)}</a></div>
+      <div class="case-status-line">
+        <span class="badge ${esc(caseData.status)}">${esc(caseStatusLabel(caseData.status))}</span>
+        <span class="muted">${proposals.length} proposition${proposals.length > 1 ? 's' : ''} · ${caseData.decided || 0} décidée${(caseData.decided || 0) > 1 ? 's' : ''}</span>
+      </div>
+      ${historicalBannerHtml(caseData)}
+      ${alerts ? `<div class="detail-section"><h3>Alertes</h3><ul class="alert-list">${alerts}</ul></div>` : ''}
+      ${nonArbitrable}
+      ${listHtml}
+      ${active ? activeProposalDetailHtml(active) : ''}`;
+    bindDetailEvents();
+  }
+
+  function bindDetailEvents() {
+    byId('accept-decision')?.addEventListener('click', () => saveDecision('accept'));
+    byId('reject-decision')?.addEventListener('click', () => saveDecision('reject'));
+    byId('clear-decision')?.addEventListener('click', () => saveDecision(null));
+    byId('bulk-accept')?.addEventListener('click', () => void saveBulkAccept());
+    document.querySelectorAll('[data-proposal-id]').forEach((button) => {
+      button.addEventListener('click', () => void selectProposal(button.dataset.proposalId));
+    });
   }
 
   async function saveDecision(decision) {
-    const item = state.item;
-    if (!item) return;
+    const proposal = activeProposal();
+    if (!proposal) return;
     const note = byId('decision-note')?.value || '';
-    const bindingComplete = Boolean(item.entity_uri && item.cog_row_hash && item.candidate_id && item.candidate_hash);
-    if (decision === null && (!bindingComplete || !item.decision)) return;
-    if (decision !== null && (item.stale_binding || item.conflicting_hashes?.length)) {
+    const bindingComplete = Boolean(proposal.entity_uri && proposal.cog_row_hash && proposal.candidate_id && proposal.candidate_hash);
+    if (decision === null && (!bindingComplete || !proposal.decision)) return;
+    if (decision !== null && (proposal.stale_binding || proposal.conflicting_hashes?.length)) {
       toast('Décision bloquée : liaison entity/COG/candidat obsolète ou en conflit.', true);
       return;
     }
-    if (decision === 'accept' && !item.can_accept) {
+    if (decision === 'accept' && !proposal.can_accept) {
       toast('Acceptation bloquée : géométrie, provenance ou liaison incomplète.', true);
       return;
     }
@@ -416,11 +517,36 @@
       await fetchJson('/api/decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ item_id: item.item_id, decision, note }),
+        body: JSON.stringify({ item_id: proposal.item_id, decision, note }),
       });
-      const nextId = state.navigation.next_id;
-      await loadCase(nextId || null);
+      await loadCase(state.case?.case_id || null);
       toast(decision === null ? 'Décision effacée.' : `Décision ${decision === 'accept' ? 'acceptée' : 'rejetée'} enregistrée.`);
+    } catch (error) {
+      toast(error.message || String(error), true);
+    }
+  }
+
+  async function saveBulkAccept() {
+    const proposal = activeProposal();
+    const caseData = state.case;
+    if (!proposal || !caseData) return;
+    const note = byId('decision-note')?.value || '';
+    const otherUndecided = (caseData.proposals || []).filter(
+      (other) => other.item_id !== proposal.item_id && !other.decision,
+    ).length;
+    if (!otherUndecided) return;
+    const confirmed = window.confirm(
+      `Accepter cette proposition et rejeter les ${otherUndecided} autre${otherUndecided > 1 ? 's' : ''} proposition${otherUndecided > 1 ? 's' : ''} arbitrable${otherUndecided > 1 ? 's' : ''} sans décision ?`,
+    );
+    if (!confirmed) return;
+    try {
+      const result = await fetchJson(`/api/cases/${encodeURIComponent(caseData.case_id)}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item_id: proposal.item_id, decision: 'accept', note, reject_others: true }),
+      });
+      await loadCase(caseData.case_id);
+      toast(`Proposition acceptée · ${result.rejected_others} autre${result.rejected_others > 1 ? 's' : ''} rejetée${result.rejected_others > 1 ? 's' : ''}.`);
     } catch (error) {
       toast(error.message || String(error), true);
     }
@@ -500,7 +626,8 @@
   }
 
   function contourLabel(candidate, entityKey, fallbackIndex = 0) {
-    if (candidate.candidate_id === state.item?.candidate_id) return currentContourLabel();
+    const active = activeProposal();
+    if (active && candidate.candidate_id === active.candidate_id) return currentContourLabel();
     const nodeIndex = Math.max(0, [...state.selectedNodeIds].indexOf(entityKey)) + 1;
     const proposal = candidateHasProposalRole(candidate);
     const ordinal = candidateOrdinal(candidate, entityKey, proposal) || fallbackIndex + 1;
@@ -508,7 +635,8 @@
   }
 
   function visibleContextCandidates() {
-    const currentCandidateId = state.item?.candidate_id;
+    const active = activeProposal();
+    const currentCandidateId = active?.candidate_id;
     const result = [];
     [...state.selectedNodeIds].forEach((entityKey, nodeIndex) => {
       const candidates = state.nodeCandidates.get(entityKey) || [];
@@ -535,17 +663,17 @@
 
   function renderMapLegend(contextCandidates) {
     const legend = byId('map-legend');
-    const item = state.item;
-    const currentColor = item?.decision === 'accept' ? '#21874a' : item?.decision === 'reject' ? '#c43245' : '#e07a1f';
-    const currentCandidate = item?.candidate;
+    const active = activeProposal();
+    const currentColor = active?.decision === 'accept' ? '#21874a' : active?.decision === 'reject' ? '#c43245' : '#e07a1f';
+    const currentCandidate = active?.candidate;
     const entries = [
       {
-        label: currentContourLabel(item),
+        label: currentContourLabel(),
         role: 'current',
-        title: item?.entity?.label || item?.entity_uri || 'Cas courant',
-        subtitle: `${currentRoleLabel(item)} · ${currentCandidate?.source || 'source inconnue'}`,
+        title: state.case?.entity?.label || state.case?.entity_uri || 'Proposition active',
+        subtitle: `${currentRoleLabel(active)} · ${currentCandidate?.source || 'source inconnue'}`,
         color: currentColor,
-        candidateId: item?.candidate_id,
+        candidateId: active?.candidate_id,
         geometry: currentCandidate?.geometry,
       },
       ...contextCandidates.map((entry) => ({
@@ -559,7 +687,7 @@
       })),
     ];
     const roleKey = `<div class="legend-role-key" aria-label="Légende des styles de contours">
-      <span><i class="legend-line current"></i>Cas</span>
+      <span><i class="legend-line current"></i>Active</span>
       <span><i class="legend-line proposal"></i>Proposition · pointillés</span>
       <span><i class="legend-line context"></i>Contexte · trait fin</span>
     </div>`;
@@ -582,14 +710,14 @@
     if (state.overlay) state.overlay.remove();
     state.contourLayers.clear();
     state.overlay = L.featureGroup().addTo(state.map);
-    const item = state.item;
-    const currentGeometry = item?.candidate?.geometry;
-    const currentColor = item?.decision === 'accept' ? '#21874a' : item?.decision === 'reject' ? '#c43245' : '#e07a1f';
+    const active = activeProposal();
+    const currentGeometry = active?.candidate?.geometry;
+    const currentColor = active?.decision === 'accept' ? '#21874a' : active?.decision === 'reject' ? '#c43245' : '#e07a1f';
     if (currentGeometry) {
       addGeometry(currentGeometry, currentColor, 4, null, {
         role: 'current',
-        label: currentContourLabel(item),
-        candidateId: item.candidate_id,
+        label: currentContourLabel(),
+        candidateId: active.candidate_id,
       });
     }
     const contextCandidates = visibleContextCandidates();
@@ -601,11 +729,11 @@
         candidateId: entry.candidate.candidate_id,
       });
     });
-    const currentProposal = Boolean(currentGeometry && currentCandidateIsProposal(item));
+    const currentProposal = Boolean(currentGeometry && currentCandidateIsProposal(active));
     const proposalCount = contextCandidates.filter((entry) => entry.role === 'proposal').length + (currentProposal ? 1 : 0);
     const contextCount = contextCandidates.filter((entry) => entry.role === 'context').length;
     const statusParts = [
-      `Cas : ${currentRoleLabel(item)}`,
+      `Proposition active : ${currentRoleLabel(active)}`,
       `${proposalCount} proposition${proposalCount > 1 ? 's' : ''} visible${proposalCount > 1 ? 's' : ''}`,
       `${contextCount} contour${contextCount > 1 ? 's' : ''} de contexte`,
     ];
@@ -682,7 +810,7 @@
     button.textContent = state.graphVisible ? 'Masquer' : 'Afficher';
     button.setAttribute('aria-expanded', String(state.graphVisible));
     button.title = state.graphVisible ? 'Masquer le graphe (g)' : 'Afficher le graphe (g)';
-    if (load && state.graphVisible && state.item && !state.component) void loadComponent();
+    if (load && state.graphVisible && state.case && !state.component) void loadComponent();
   }
 
   function toggleGraphVisibility() {
@@ -747,13 +875,13 @@
     const component = state.component;
     const nodes = (component?.nodes || []).map((node) => {
       const selected = state.selectedNodeIds.has(node.id);
-      const current = node.id === state.item?.entity_key;
-      const hasReview = (node.review_item_ids || []).length > 0;
+      const current = node.id === state.case?.entity_key;
+      const hasReview = Boolean(node.case_id) || (node.review_item_ids || []).length > 0;
       const category = node.category_label || node.category || node.entity_type || '';
       return {
         id: node.id,
         label: `${node.label || node.id}\n${node.insee_code || ''} · ${node.start_date || '—'} → ${node.end_date || 'présent'}`,
-        title: `<strong>${esc(node.label || node.id)}</strong><br>${esc(node.entity_type || '')} · ${esc(category)}<br>INSEE : ${esc(node.insee_code || '—')}<br>${esc(node.start_date || 'date inconnue')} → ${esc(node.end_date || 'présent')}<br><code>${esc(node.entity_uri || node.id)}</code><br>${(node.review_item_ids || []).length} cas de revue`,
+        title: `<strong>${esc(node.label || node.id)}</strong><br>${esc(node.entity_type || '')} · ${esc(category)}<br>INSEE : ${esc(node.insee_code || '—')}<br>${esc(node.start_date || 'date inconnue')} → ${esc(node.end_date || 'présent')}<br><code>${esc(node.entity_uri || node.id)}</code><br>${(node.review_item_ids || []).length} proposition${(node.review_item_ids || []).length > 1 ? 's' : ''} de revue`,
         shape: 'box',
         color: {
           background: selected ? '#ede9fe' : current ? '#fff0d9' : '#ffffff',
@@ -808,7 +936,7 @@
 
   function initialiseCandidateVisibility(entityKey) {
     const candidates = state.nodeCandidates.get(entityKey) || [];
-    const currentCandidateId = state.item?.candidate_id;
+    const currentCandidateId = activeProposal()?.candidate_id;
     let visibleCount = 0;
     candidates.forEach((candidate) => {
       if (state.candidateVisibility.has(candidate.candidate_id)) return;
@@ -855,19 +983,20 @@
   }
 
   function candidateChoiceHtml(candidate, index, node) {
-    const currentCandidateId = state.item?.candidate_id;
+    const active = activeProposal();
+    const currentCandidateId = active?.candidate_id;
     const current = candidate.candidate_id === currentCandidateId;
     const disabled = !candidate.geometry || !candidate.candidate_id || current;
     const visible = candidateIsVisible(candidate, index) && !disabled;
     const role = candidateHasProposalRole(candidate) ? 'proposal' : 'context';
-    const label = current ? currentContourLabel(state.item) : contourLabel(candidate, node.id, index);
-    const roleText = current ? currentRoleLabel(state.item) : contourRoleLabel(role);
+    const label = current ? currentContourLabel() : contourLabel(candidate, node.id, index);
+    const roleText = current ? currentRoleLabel(active) : contourRoleLabel(role);
     const area = candidate.area_km2 == null ? 'aire à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`;
     const method = candidate.derivation || candidate.match_method || 'méthode inconnue';
     return `<label class="candidate-choice ${visible ? 'selected' : ''} role-${role}">
       <input type="checkbox" data-candidate-id="${esc(candidate.candidate_id || '')}" ${visible ? 'checked' : ''} ${disabled ? 'disabled' : ''} aria-label="${esc(`${label} — ${node.label || node.id} — ${roleText}`)}">
       <span class="candidate-choice-content">
-        <span class="candidate-choice-title"><strong>${esc(label)}</strong><span class="role-badge ${role}">${esc(roleText)}</span>${current ? '<span class="current-marker">cas courant</span>' : ''}</span>
+        <span class="candidate-choice-title"><strong>${esc(label)}</strong><span class="role-badge ${role}">${esc(roleText)}</span>${current ? '<span class="current-marker">proposition active</span>' : ''}</span>
         <span class="candidate-choice-meta">${esc(node.label || node.id)} · ${esc(candidate.source || 'source')} · ${esc(method)}</span>
         <span class="candidate-choice-meta">${esc(candidate.geometry_type || 'géométrie')} · ${esc(area)}</span>
         <code title="${esc(candidate.candidate_id || '')}">${esc(shortIdentifier(candidate.candidate_id, 16))}</code>
@@ -894,6 +1023,7 @@
           ${candidateGroupHtml('Contours de contexte / source', contextCandidates, node, 'context')}`
         : '<p>Aucun candidat avec géométrie pour cette unité.</p>';
     const category = node.category_label || node.category || node.entity_type || '—';
+    const caseId = node.case_id || (node.review_item_ids || [])[0];
     return `<section class="comparison-node" style="border-left-color:${esc(comparisonColor(node.id))}">
       <div class="comparison-node-heading"><h3>${esc(node.label || node.id)}</h3><button type="button" class="clear" data-remove-node="${esc(node.id)}">Retirer</button></div>
       <dl>
@@ -902,7 +1032,7 @@
         <dt>URI</dt><dd>${node.entity_uri ? `<a href="${esc(node.entity_uri)}" target="_blank" rel="noreferrer">${esc(node.entity_uri)}</a>` : esc(node.id)}</dd>
       </dl>
       <div class="node-actions">
-        ${(node.review_item_ids || []).map((itemId, index) => `<button type="button" class="secondary" data-case-id="${esc(itemId)}">Ouvrir le cas ${index + 1}</button>`).join('')}
+        ${caseId ? `<button type="button" class="secondary" data-case-id="${esc(caseId)}">Ouvrir le cas</button>` : ''}
         <button type="button" class="secondary" data-fit-map>Recentrer la carte</button>
       </div>
       <div class="detail-section candidate-browser"><h3>Propositions et contours du nœud</h3><p class="muted">Les étiquettes <strong>N…·P…</strong> identifient les propositions et <strong>N…·C…</strong> les contours de contexte. Deux candidats sont cochés par défaut.</p>${candidateHtml}</div>
@@ -919,7 +1049,8 @@
       return;
     }
     const visibleCandidates = visibleContextCandidates();
-    const currentProposalVisible = Boolean(state.item?.candidate?.geometry && currentCandidateIsProposal(state.item));
+    const active = activeProposal();
+    const currentProposalVisible = Boolean(active?.candidate?.geometry && currentCandidateIsProposal(active));
     const visibleProposals = visibleCandidates.filter((entry) => entry.role === 'proposal').length + (currentProposalVisible ? 1 : 0);
     const visibleContexts = visibleCandidates.filter((entry) => entry.role === 'context').length;
     panel.innerHTML = `<p class="muted">${selectedNodes.length}/${MAX_COMPARISON_NODES} nœuds · ${visibleProposals} proposition${visibleProposals > 1 ? 's' : ''} et ${visibleContexts} contour${visibleContexts > 1 ? 's' : ''} de contexte affichés · géométries complètes.</p>` + selectedNodes.map(comparisonNodeHtml).join('');
@@ -971,11 +1102,15 @@
       state.filters.category = event.target.value;
       void loadCase();
     });
+    byId('include-non-arbitrable')?.addEventListener('change', (event) => {
+      state.filters.includeNonArbitrable = event.target.checked;
+      void loadCase();
+    });
     byId('category-toggle').addEventListener('click', toggleCategoryNavigation);
     byId('fit-map').addEventListener('click', () => renderMap(true));
     byId('clear-comparison').addEventListener('click', clearComparison);
-    byId('previous-case').addEventListener('click', () => navigate(state.navigation.previous_id));
-    byId('next-case').addEventListener('click', () => navigate(state.navigation.next_id));
+    byId('previous-case').addEventListener('click', () => navigate(state.navigation.previous_case_id));
+    byId('next-case').addEventListener('click', () => navigate(state.navigation.next_case_id));
     byId('graph-mode').addEventListener('change', (event) => {
       state.graphMode = event.target.value;
       state.component = null;
@@ -1013,8 +1148,8 @@
       if (event.key === 'g') { event.preventDefault(); toggleGraphVisibility(); return; }
       if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomGraph(1.25); return; }
       if (event.key === '-') { event.preventDefault(); zoomGraph(0.8); return; }
-      if (event.key === 'j' || event.key === 'ArrowDown') { event.preventDefault(); navigate(state.navigation.next_id); return; }
-      if (event.key === 'k' || event.key === 'ArrowUp') { event.preventDefault(); navigate(state.navigation.previous_id); return; }
+      if (event.key === 'j' || event.key === 'ArrowDown') { event.preventDefault(); navigate(state.navigation.next_case_id); return; }
+      if (event.key === 'k' || event.key === 'ArrowUp') { event.preventDefault(); navigate(state.navigation.previous_case_id); return; }
       if (event.key === 'v') { event.preventDefault(); void saveDecision('accept'); return; }
       if (event.key === 'r') { event.preventDefault(); void saveDecision('reject'); return; }
       if (event.key === 'e' || event.key === 'Backspace') { event.preventDefault(); void saveDecision(null); }

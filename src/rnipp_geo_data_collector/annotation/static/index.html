@@ -41,6 +41,7 @@
       <select id="category-filter" aria-label="Filtrer par catégorie">
         <option value="all">Toutes les catégories</option>
       </select>
+      <label class="filter-checkbox"><input id="include-non-arbitrable" type="checkbox"> inclure les cas non arbitrables</label>
     </div>
   </section>
 
@@ -105,8 +106,8 @@
     <table>
       <tr><td><kbd>j</kbd> / <kbd>↓</kbd></td><td>cas suivant</td></tr>
       <tr><td><kbd>k</kbd> / <kbd>↑</kbd></td><td>cas précédent</td></tr>
-      <tr><td><kbd>v</kbd></td><td>accepter le cas</td></tr>
-      <tr><td><kbd>r</kbd></td><td>rejeter le cas</td></tr>
+      <tr><td><kbd>v</kbd></td><td>accepter la proposition sélectionnée</td></tr>
+      <tr><td><kbd>r</kbd></td><td>rejeter la proposition sélectionnée</td></tr>
       <tr><td><kbd>e</kbd> / <kbd>Retour arrière</kbd></td><td>effacer la décision</td></tr>
       <tr><td><kbd>/</kbd></td><td>recherche</td></tr>
       <tr><td><kbd>?</kbd></td><td>afficher cette aide</td></tr>
@@ -115,6 +116,7 @@
       <tr><td><kbd>Échap</kbd></td><td>fermer la recherche ou cette aide</td></tr>
     </table>
     <p>Le graphe utilise les arêtes qualifiées par défaut. Les arêtes ambiguës du mode « toutes » sont des indices visuels, pas des déductions automatiques. Sur la carte, <strong>CAS</strong> identifie le cas courant, <strong>N…·P…</strong> une proposition et <strong>N…·C…</strong> un contour de contexte ; la couleur identifie l’entité. Les compteurs indiquent le nombre de propositions, y compris lorsqu’il n’y en a qu’une ou aucune.</p>
+    <p>Un <strong>cas</strong> regroupe toutes les propositions d’une même entité COG. La proposition historique sert de contexte ; la liste de propositions ne contient que les candidats arbitrables. Une seule proposition peut être acceptée par cas : « Accepter et rejeter les autres » rejette uniquement les autres propositions sans décision, avec la même note.</p>
     <button id="close-help" type="button">Fermer</button>
   </dialog>
 

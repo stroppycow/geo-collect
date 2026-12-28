@@ -27,6 +27,7 @@ geo_data_collector annotate [OPTIONS]  # launch the local contour-review map app
 | `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, in either layout: one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/`, `<dir>/openhistoricalmap/`, `<dir>/geoboundaries/` — the format exported by `cache`) or a working directory (`<dir>/01_processing/raw/`, …). Required with `--offline` or `--offline-sources`; rejected without them. |
 | `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`, `openhistoricalmap`, `geoboundaries`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
 | `--overpass-cache-first / --no-overpass-cache-first` | `False` | Overpass-only mixed mode: the step 08 boundary and French-commune place-seed responses are read from `<--offline-data-directory>/overpass/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `overpass` listed in `--offline-sources`. |
+| `--overpass-retry-failed / --no-overpass-retry-failed` | `False` | Re-query Overpass requests whose error manifest is still recent. By default a failed Overpass acquisition is negatively cached: its error manifest is reused instead of re-queried for `overpass.error_retry_after_seconds` (default 24 h), so repeated runs do not repeat the same failing requests. This flag forces a fresh attempt regardless of that delay. |
 | `--ohm-cache-first / --no-ohm-cache-first` | `False` | OHM-only mixed mode: hashed OHM responses and manifests are read from `<--offline-data-directory>/openhistoricalmap/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `openhistoricalmap` listed in `--offline-sources`. |
 | `--geoboundaries-cache-first / --no-geoboundaries-cache-first` | `False` | geoBoundaries-only mixed mode: the step 10 raw files are read from `<--offline-data-directory>/geoboundaries/` when present (then from the step cache) and downloaded when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `geoboundaries` listed in `--offline-sources`. |
 | `--threads INT` | `1` | DuckDB threads. |
@@ -230,6 +231,15 @@ Voronoi case remains unresolved), for OHM the affected historical candidates
 remain unresolved, and for geoBoundaries the step 10 add-on error is logged
 and the run completes.
 
+Failed Overpass acquisitions are negatively cached: the error manifest of a
+failed request is reused instead of re-querying it for
+`overpass.error_retry_after_seconds` (default 24 h, configurable in the
+acquisition file; 0 disables the mechanism), so repeated runs do not repeat
+the same failing Overpass queries. `--overpass-retry-failed` forces a fresh
+attempt of those recently failed requests regardless of the delay. The
+recorded error never becomes a geometry — the affected cases stay unresolved
+— and strict offline mode is unaffected (it never queries the network).
+
 ## `cache` command
 
 `geo_data_collector cache` exports the **raw data** downloaded by the last
@@ -244,6 +254,15 @@ computation artefacts are **not** stored: the cache is small and feeds the
 S3 (or any S3-compatible store via `--s3-endpoint-url`). Sources whose raw
 directory is missing or empty are skipped (logged); a working directory
 without any raw data fails with an explicit error.
+
+Failed acquisitions are **not** exported: a response manifest carrying a
+non-empty `error` field — and its paired raw response file, when present —
+is left behind, so a cache never propagates a failure. Replaying such a
+cache is unaffected: in strict offline mode a missing request is reported as
+a plain cache miss (the same outcome the error manifest produced), and in
+cache-first or online mode the request is simply retried instead of honoring
+the negatively-cached error of the exporting machine. A source whose raw
+directory holds only failed acquisitions is skipped like an empty one.
 
 ### Options
 

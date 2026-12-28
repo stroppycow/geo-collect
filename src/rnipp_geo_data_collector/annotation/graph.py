@@ -205,6 +205,7 @@ def build_component_payload(
     mode: str = "qualified",
     entity_key: str,
     review_items_by_entity: Mapping[str, Sequence[str]] | None = None,
+    review_case_by_entity: Mapping[str, str] | None = None,
     max_nodes: int = DEFAULT_MAX_COMPONENT_NODES,
     max_edges: int = DEFAULT_MAX_COMPONENT_EDGES,
 ) -> dict[str, Any]:
@@ -319,10 +320,12 @@ def build_component_payload(
         or len(selected_edges) < len(eligible_edges)
     )
     review_items_by_entity = review_items_by_entity or {}
+    review_case_by_entity = review_case_by_entity or {}
     nodes = []
     for key in selected_members:
         node = dict(nodes_by_id.get(key, {"id": key, "entity_key": key, "label": key}))
         node["review_item_ids"] = sorted(review_items_by_entity.get(key, []))
+        node["case_id"] = review_case_by_entity.get(key)
         nodes.append(node)
 
     qualified_count = sum(edge.get("qualified") is True for edge in eligible_edges)

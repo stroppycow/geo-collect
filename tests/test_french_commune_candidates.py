@@ -4,6 +4,7 @@ import csv
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,6 +14,7 @@ import duckdb
 
 from rnipp_geo_data_collector.acquisition.config import AcquisitionConfig
 from rnipp_geo_data_collector.contours.acquisition import (
+    AUTO_ATTEMPTED_AT,
     cache_paths,
     request_identity,
     write_response_manifest,
@@ -32,8 +34,10 @@ from rnipp_geo_data_collector.metadata import (
     StringColumnDataType,
 )
 from rnipp_geo_data_collector.processings.french_commune_candidates import (
+    _create_input_tables,
     _fusion_groups,
     _place_query,
+    _target_bbox,
     build_french_commune_candidates,
 )
 from rnipp_geo_data_collector.processings.openhistoricalmap_candidates import _targets
@@ -168,14 +172,21 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         self,
         registry: InfoCurrentStoredData,
         names: list[str],
-        payload: dict[str, Any],
+        payload: dict[str, Any] | None,
         *,
         raw_dir: Path | None = None,
+        error: str | None = None,
+        attempted_at: Any = AUTO_ATTEMPTED_AT,
     ) -> Path:
         catalog = load_entity_catalog(self.connection, registry, include_identities=False)
         group = _fusion_groups(catalog)[0]
         config = AcquisitionConfig().overpass
-        query = _place_query(names, config.query_timeout)
+        # Mirror the production identity: the query is restricted to the
+        # target-commune bbox derived from the Admin Express contour.
+        _create_input_tables(self.connection, registry)
+        bbox = _target_bbox(self.connection, "NEW")
+        self.assertIsNotNone(bbox)
+        query = _place_query(names, config.query_timeout, bbox)
         identities = [{"plan_id": group.plan_id, "labels": names}]
         cog_version = stable_hash(source_file_hashes(catalog))
         canonical = {"kind": "place_seed", "query": query}
@@ -190,7 +201,8 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
             raw_dir = self.root / "08_processing" / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         raw_path, manifest_path = cache_paths(raw_dir, identity["request_hash"])
-        raw_path.write_text(json.dumps(payload), encoding="utf-8")
+        if payload is not None:
+            raw_path.write_text(json.dumps(payload), encoding="utf-8")
         write_response_manifest(
             manifest_path,
             source="osm",
@@ -199,6 +211,8 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
             targets=identities,
             cog_version=cog_version,
             raw_path=raw_path,
+            error=error,
+            attempted_at=attempted_at,
         )
         return raw_dir
 
@@ -487,6 +501,308 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         count = count_row[0]
         self.assertEqual(count, 2)
         self.assertTrue(list((self.root / "08_processing" / "raw").glob("*.json")))
+
+    def test_voronoi_fallback_is_fetched_per_plan_with_target_bbox(self) -> None:
+        rows = [
+            cog_row("uri/a1", "A1", "Alphaone", "1943-01-01", "1973-01-01", "event/fusion-1"),
+            cog_row("uri/b1", "B1", "Betaone", "1943-01-01", "1973-01-01", "event/fusion-1"),
+            cog_row("uri/new1", "N1", "New1", "1973-01-01", None, "event/fusion-1"),
+            cog_row("uri/a2", "A2", "Alphatwo", "1943-01-01", "1973-01-01", "event/fusion-2"),
+            cog_row("uri/b2", "B2", "Betatwo", "1943-01-01", "1973-01-01", "event/fusion-2"),
+            cog_row("uri/new2", "N2", "New2", "1973-01-01", None, "event/fusion-2"),
+        ]
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW1",
+                    "code": "N1",
+                    "label": "New1",
+                    "wkt": "POLYGON((0 0,2 0,2 2,0 2,0 0))",
+                },
+                {
+                    "cleabs": "NEW2",
+                    "code": "N2",
+                    "label": "New2",
+                    "wkt": "POLYGON((10 10,12 10,12 12,10 12,10 10))",
+                },
+            ],
+            [],
+        )
+        queries: list[str] = []
+
+        def fake_query(session: Any, config: Any, query: str) -> dict[str, Any]:
+            queries.append(query)
+            if "Alphaone" in query:
+                return {
+                    "elements": [
+                        {
+                            "type": "node",
+                            "id": 301,
+                            "lon": 0.5,
+                            "lat": 0.5,
+                            "tags": {"place": "town", "name": "Alphaone", "ref:INSEE": "A1"},
+                        },
+                        {
+                            "type": "node",
+                            "id": 302,
+                            "lon": 1.5,
+                            "lat": 1.5,
+                            "tags": {"place": "village", "name": "Betaone", "ref:INSEE": "B1"},
+                        },
+                    ]
+                }
+            return {
+                "elements": [
+                    {
+                        "type": "node",
+                        "id": 303,
+                        "lon": 10.5,
+                        "lat": 10.5,
+                        "tags": {"place": "town", "name": "Alphatwo", "ref:INSEE": "A2"},
+                    },
+                    {
+                        "type": "node",
+                        "id": 304,
+                        "lon": 11.5,
+                        "lat": 11.5,
+                        "tags": {"place": "village", "name": "Betatwo", "ref:INSEE": "B2"},
+                    },
+                ]
+            }
+
+        with patch(
+            "rnipp_geo_data_collector.processings.osm_candidates.run_overpass_query",
+            side_effect=fake_query,
+        ):
+            output = build_french_commune_candidates(
+                self.connection,
+                registry,
+                self.root / "09_processing",
+                acquisition_config=AcquisitionConfig(),
+                offline=False,
+            )
+        # One request per fusion plan, each restricted to its own target
+        # bbox and carrying a single-plan cache identity.
+        self.assertEqual(len(queries), 2)
+        first_group = [query for query in queries if "Alphaone" in query]
+        second_group = [query for query in queries if "Alphatwo" in query]
+        self.assertEqual(len(first_group), 1)
+        self.assertEqual(len(second_group), 1)
+        self.assertIn("(0.0,0.0,2.0,2.0)", first_group[0])
+        self.assertIn("Betaone", first_group[0])
+        self.assertIn("(10.0,10.0,12.0,12.0)", second_group[0])
+        self.assertIn("Betatwo", second_group[0])
+        path = str(output).replace("'", "''")
+        candidates = self.connection.execute(
+            f"SELECT entity_uri, source FROM read_parquet('{path}')"
+        ).fetchall()
+        self.assertEqual(
+            sorted(candidates),
+            sorted(
+                [
+                    ("uri/a1", "osm_voronoi"),
+                    ("uri/b1", "osm_voronoi"),
+                    ("uri/a2", "osm_voronoi"),
+                    ("uri/b2", "osm_voronoi"),
+                ]
+            ),
+        )
+
+    def test_voronoi_reuses_recent_error_manifest_without_network(self) -> None:
+        rows = [
+            cog_row("uri/a", "A", "Alpha", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/b", "B", "Beta", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/new", "N", "New", "1973-01-01", None, "event/fusion"),
+        ]
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW",
+                    "code": "N",
+                    "label": "New",
+                    "wkt": "POLYGON((0 0,4 0,4 4,0 4,0 0))",
+                }
+            ],
+            [],
+        )
+        recorded = "Request error while querying Overpass: Response ended prematurely"
+        raw_dir = self._write_place_cache(
+            registry,
+            ["Alpha", "Beta"],
+            None,
+            raw_dir=self.root / "08_processing" / "raw",
+            error=recorded,
+        )
+        manifest_path = next(raw_dir.glob("*.manifest.json"))
+        attempted_before = json.loads(manifest_path.read_text(encoding="utf-8"))["attempted_at"]
+        with patch(
+            "rnipp_geo_data_collector.processings.osm_candidates.run_overpass_query",
+            side_effect=AssertionError("negative cache attempted a network request"),
+        ):
+            output = build_french_commune_candidates(
+                self.connection,
+                registry,
+                self.root / "09_processing",
+                acquisition_config=AcquisitionConfig(),
+                offline=False,
+            )
+        path = str(output).replace("'", "''")
+        count_row = self.connection.execute(
+            f"SELECT count(*) FROM read_parquet('{path}')"
+        ).fetchone()
+        self.assertIsNotNone(count_row)
+        assert count_row is not None
+        self.assertEqual(count_row[0], 0)
+        with (self.root / "09_processing" / "french_commune_candidates_report.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            report = list(csv.DictReader(stream))
+        self.assertEqual(len(report), 1)
+        self.assertEqual(report[0]["mode"], "voronoi_incomplete")
+        self.assertIn("missing or ambiguous OSM place seeds", report[0]["reason"])
+        self.assertIn(recorded, report[0]["reason"])
+        # The error manifest is reused as-is: not rewritten, never a geometry.
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["error"], recorded)
+        self.assertEqual(manifest["attempted_at"], attempted_before)
+        self.assertIsNone(manifest["response_hash"])
+
+    def test_voronoi_retry_failed_errors_forces_fresh_query(self) -> None:
+        rows = [
+            cog_row("uri/a", "A", "Alpha", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/b", "B", "Beta", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/new", "N", "New", "1973-01-01", None, "event/fusion"),
+        ]
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW",
+                    "code": "N",
+                    "label": "New",
+                    "wkt": "POLYGON((0 0,4 0,4 4,0 4,0 0))",
+                }
+            ],
+            [],
+        )
+        self._write_place_cache(
+            registry,
+            ["Alpha", "Beta"],
+            None,
+            raw_dir=self.root / "08_processing" / "raw",
+            error="Request error while querying Overpass: Response ended prematurely",
+        )
+        payload = {
+            "elements": [
+                {
+                    "type": "node",
+                    "id": 101,
+                    "lon": 1.0,
+                    "lat": 2.0,
+                    "tags": {"place": "town", "name": "Alpha", "ref:INSEE": "A"},
+                },
+                {
+                    "type": "node",
+                    "id": 102,
+                    "lon": 3.0,
+                    "lat": 2.0,
+                    "tags": {"place": "village", "name": "Beta", "ref:INSEE": "B"},
+                },
+            ]
+        }
+        with patch(
+            "rnipp_geo_data_collector.processings.osm_candidates.run_overpass_query",
+            return_value=payload,
+        ) as query:
+            output = build_french_commune_candidates(
+                self.connection,
+                registry,
+                self.root / "09_processing",
+                acquisition_config=AcquisitionConfig(),
+                offline=False,
+                retry_failed_errors=True,
+            )
+        query.assert_called_once()
+        path = str(output).replace("'", "''")
+        count_row = self.connection.execute(
+            f"SELECT count(*) FROM read_parquet('{path}')"
+        ).fetchone()
+        self.assertIsNotNone(count_row)
+        assert count_row is not None
+        self.assertEqual(count_row[0], 2)
+        # The successful fetch replaced the negatively cached error manifest.
+        manifest_path = next((self.root / "08_processing" / "raw").glob("*.manifest.json"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertIsNone(manifest["error"])
+        self.assertIsNotNone(manifest["response_hash"])
+
+    def test_voronoi_expired_error_manifest_is_retried(self) -> None:
+        rows = [
+            cog_row("uri/a", "A", "Alpha", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/b", "B", "Beta", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/new", "N", "New", "1973-01-01", None, "event/fusion"),
+        ]
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW",
+                    "code": "N",
+                    "label": "New",
+                    "wkt": "POLYGON((0 0,4 0,4 4,0 4,0 0))",
+                }
+            ],
+            [],
+        )
+        expired = (datetime.now(UTC) - timedelta(hours=25)).isoformat()
+        self._write_place_cache(
+            registry,
+            ["Alpha", "Beta"],
+            None,
+            raw_dir=self.root / "08_processing" / "raw",
+            error="Request error while querying Overpass: Response ended prematurely",
+            attempted_at=expired,
+        )
+        payload = {
+            "elements": [
+                {
+                    "type": "node",
+                    "id": 101,
+                    "lon": 1.0,
+                    "lat": 2.0,
+                    "tags": {"place": "town", "name": "Alpha", "ref:INSEE": "A"},
+                },
+                {
+                    "type": "node",
+                    "id": 102,
+                    "lon": 3.0,
+                    "lat": 2.0,
+                    "tags": {"place": "village", "name": "Beta", "ref:INSEE": "B"},
+                },
+            ]
+        }
+        with patch(
+            "rnipp_geo_data_collector.processings.osm_candidates.run_overpass_query",
+            return_value=payload,
+        ) as query:
+            output = build_french_commune_candidates(
+                self.connection,
+                registry,
+                self.root / "09_processing",
+                acquisition_config=AcquisitionConfig(),
+                offline=False,
+            )
+        # The default 24 h negative-cache TTL expired: the request is retried.
+        query.assert_called_once()
+        path = str(output).replace("'", "''")
+        count_row = self.connection.execute(
+            f"SELECT count(*) FROM read_parquet('{path}')"
+        ).fetchone()
+        self.assertIsNotNone(count_row)
+        assert count_row is not None
+        self.assertEqual(count_row[0], 2)
 
     def test_missing_place_response_leaves_voronoi_case_unresolved(self) -> None:
         rows = [

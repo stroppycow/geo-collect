@@ -25,6 +25,18 @@ The Voronoi place-seed responses use the same Overpass cache as step 08
 (`08_processing/raw/` or `raw-data/overpass/`). A missing cached response is
 recorded as an acquisition error; it never becomes a valid contour.
 
+Each French-commune fusion plan sends its own place-seed Overpass query,
+restricted to the bounding box of its new commune (seeds are filtered by
+intersection with the target contour anyway) and carrying a single-plan cache
+identity: changing or adding one plan never invalidates the other plans'
+requests. Failed Overpass acquisitions are negatively cached: an error
+manifest stamped with `attempted_at` suppresses the same request for
+`overpass.error_retry_after_seconds` (default 24 h, 0 disables the mechanism)
+instead of re-querying it on every run, and `--overpass-retry-failed` forces a
+retry regardless of that delay. A recorded error is still never a geometry:
+the case stays unresolved or incomplete, and the logs and reports
+distinguish cache hits, recent-error skips and fresh fetches.
+
 The postal enrichment canonicalises history-graph vertex order before computing
 connected components. This makes `cluster_id`, CSV row order and the resulting
 COG file hashes reproducible when the logical inputs are unchanged. Cache
@@ -102,17 +114,20 @@ one-to-many commune fusion, the step-09 French-commune candidate builder:
    result is valid and covered by the new contour;
 3. only when those exact methods cannot determine every old contour, acquires
    or reuses cached OSM `place=city|town|village|hamlet` nodes as Voronoi
-   seeds. Cells are computed in a metric UTM CRS and clipped again to the new
-   commune in CRS84. Non-polygonal boundary artifacts are removed with
-   `ST_CollectionExtract(..., 3)` without simplifying the polygon vertices.
-   Four bounding-box corners are assigned to the nearest natural seed as
-   computational coverage anchors, then merged back into that seed's cell so
-   the diagram covers the whole commune; these anchors are not historical
-   entities or provenance seeds. Coverage and pairwise overlap are validated
-   on the final CRS84 geometries before export, allowing at most 1 m² or one
-   part per million of the target area for projection/topology artifacts. A
-   complete, unambiguous seed set is required; otherwise the case remains
-   unresolved rather than receiving an invented contour.
+   seeds — one Overpass query per fusion plan, restricted to the envelope of
+   the new commune and cached under a single-plan identity, so changing one
+   plan never invalidates the other plans' requests. Cells are computed in a
+   metric UTM CRS and clipped again to the new commune in CRS84. Non-polygonal
+   boundary artifacts are removed with `ST_CollectionExtract(..., 3)` without
+   simplifying the polygon vertices. Four bounding-box corners are assigned to
+   the nearest natural seed as computational coverage anchors, then merged
+   back into that seed's cell so the diagram covers the whole commune; these
+   anchors are not historical entities or provenance seeds. Coverage and
+   pairwise overlap are validated on the final CRS84 geometries before export,
+   allowing at most 1 m² or one part per million of the target area for
+   projection/topology artifacts. A complete, unambiguous seed set is required;
+   otherwise the case remains unresolved rather than receiving an invented
+   contour.
 
 The outputs are `contour_candidates_french_communes.parquet` and
 `french_commune_candidates_report.csv`. Direct associated contours, set
@@ -241,10 +256,12 @@ final export checks that hash against the exported geometry.
 ## Human annotation application
 
 `geo_data_collector annotate` starts a local, standard-library HTTP server and
-a vendored Leaflet frontend for the current contour review queue. It is intended
-for entity-by-entity arbitration of the candidates that the resolver can still
-consume, including direct source/partition candidates and `cog_graph`
-alternatives linked to historical proposals.
+a vendored Leaflet frontend for the current contour review queue. A **case** is
+one COG entity (`entity_key`/`entity_uri`): the UI shows one case at a time
+with every proposal bound to that entity, intended for arbitration of the
+candidates that the resolver can still consume, including direct
+source/partition candidates and `cog_graph` alternatives linked to historical
+proposals.
 
 ```bash
 geo_data_collector annotate \
@@ -268,15 +285,30 @@ target are exposed, using the `graph:<proposal_id>:<source_id>` link when needed
 Proposals without an exact candidate binding remain visible but are not
 arbitrable.
 
-The UI presents one review case at a time, with previous/next navigation,
+The UI presents one case at a time, with previous/next case navigation,
 search/filtering, source/period/provenance details, notes, accept/reject/clear
-actions and keyboard shortcuts. Category cards and the category selector show
-live volumes (cases, entities and decisions still to arbitrate) for metropolitan,
+actions and keyboard shortcuts. Each case header identifies the COG entity and
+summarises its status (`undecided`, `partial`, `accept`, `reject`); historical
+proposals without an exact candidate binding appear as a case context banner,
+while the proposal list contains only the arbitrable contour candidates of the
+same entity. Candidate-less lines are counted in the banner, never shown as
+cards. Decisions remain per candidate/proposition. “Accepter cette proposition
+et rejeter les autres” accepts the selected proposal and rejects only the other
+undecided arbitrable proposals of the same case, with the same note, in one
+atomic write. A second acceptance inside one case is blocked by the server and
+the UI (the pipeline keeps at most one accepted candidate per entity); existing
+conflicting acceptances are surfaced as alerts. After a decision the reviewer
+stays on the current case; navigation to the next/previous case is explicit.
+Cases without any arbitrable proposal are excluded from the default queue and
+counted separately; the “inclure les cas non arbitrables” checkbox reveals
+them. Category cards and the category selector show
+live volumes (arbitrable cases, non-arbitrable cases and decisions still to
+arbitrate) for metropolitan,
 DOM and COM communes, historical Maghreb communes, historical COM/colonies and
 the other COG entity types. The category is derived from the step-04
 `location_typology` and the COG row; `historical` remains a separate badge for
 old French communes. Preparation is metadata-only: full GeoJSON is loaded when
-a case or graph node is selected, not for the whole queue.
+a proposal or graph node is selected, not for the whole queue.
 
 The map supports comparison of the current case with up to six graph nodes.
 Clicking nodes adds/removes them from the comparison; each node has its own
@@ -295,27 +327,36 @@ categories and URIs, and the collapsed panel keeps its show button available.
 
 The HTTP API separates navigation, graph metadata and detail geometries:
 
-- `/api/categories` returns live category summaries (cases, entities, candidates,
-  undecided/accepted/rejected and historical counts). `/api/case/next` and
-  `/api/case/<item_id>` also include these summaries and accept a `category`
-  query parameter (`all` or a category ID). They return one `item` plus
-  navigation and filters; the current candidate's complete, non-simplified
-  geometry is included when available. A direct link to a case excluded by the
+- `/api/categories` returns live category summaries (arbitrable and
+  non-arbitrable cases, candidates, undecided/accepted/rejected and historical
+  counts). `/api/case/next` and `/api/case/<case_id>` also include these
+  summaries and accept `category` and `include_non_arbitrable` query
+  parameters. They return one `case` (entity context, aggregated status,
+  historical proposals and the list of arbitrable proposals) plus case-level
+  navigation (`previous_case_id`/`next_case_id`) and filters; geometries are
+  not embedded. A direct link to a case accepted by `item_id` resolves to its
+  case. A direct link to a case excluded by the
   active filters keeps those filters, disables previous/next navigation and
   marks the case as outside the filter instead of switching to the whole queue.
-- `/api/cases/<item_id>/component?mode=qualified|all` returns graph metadata
+- `/api/geometry/<item_id>` returns the complete, non-simplified GeoJSON of one
+  selected proposal on demand.
+- `/api/cases/<case_id>/component?mode=qualified|all` returns graph metadata
   only. `qualified` is the default deduction context and uses rule-qualified
   edges. `all` additionally exposes ambiguous/cross-type edges, marked
   non-probative in the UI and never used for automatic deductions. Responses
   are bounded (100 nodes/500 edges by default) and use a connected subgraph
   around the current case when truncated; no component geometries are loaded.
+  Graph nodes carry their `case_id`.
 - `/api/entities/<entity_key>/geometries` returns complete, non-simplified
   GeoJSON for at most 25 candidates of one selected graph node. The frontend
   calls it for each selected comparison node and displays the current case plus
-  the checked candidates of all selected nodes. The legacy
-  `/api/geometry/<item_id>` route remains available for compatibility.
+  the checked candidates of all selected nodes.
 
-Large JSON responses are gzip-compressed. The legacy `/api/entities` listing
+Decisions are written by `POST /api/decision` (one proposal) or
+`POST /api/cases/<case_id>/decision` (one proposal plus, with
+`reject_others: true`, rejections of the other undecided arbitrable proposals
+of the case, in one atomic sidecar write). Large JSON responses are gzip-compressed.
+The legacy `/api/entities` listing
 is retained for API compatibility but is not the frontend's primary path.
 The only state it writes is the selected sidecar, atomically and under a server
 lock. It uses the
@@ -361,6 +402,10 @@ for new or changed human arbitrations.
 Use `--ohm-cache-first`, `--overpass-cache-first` or
 `--geoboundaries-cache-first` for a source-specific mixed mode. Strict offline
 mode disables network extension installation as well as source requests.
+Failed Overpass acquisitions are negatively cached for
+`overpass.error_retry_after_seconds` (default 24 h) so a run does not repeat
+the same failing queries; `--overpass-retry-failed` forces a retry of those
+recently failed requests regardless of that delay.
 
 ## Verification
 

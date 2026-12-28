@@ -526,16 +526,52 @@ def _write_exact_candidates(
     return fallback, report
 
 
-def _place_query(names: list[str], query_timeout: int) -> str:
-    """Build a bounded Overpass query for town/village place nodes."""
+def _place_query(
+    names: list[str],
+    query_timeout: int,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> str:
+    """Build a bounded Overpass query for town/village place nodes.
+
+    The optional ``bbox`` is ``(south, west, north, east)`` in degrees and
+    restricts the search to the target-commune envelope: place seeds are
+    filtered with ``ST_Intersects`` on the new commune anyway, so the bbox
+    only removes the planet-wide scan without ever excluding a usable node.
+    """
 
     variants = set().union(*(_name_query_variants(name) for name in names))
     names_regex = "|".join(_escape_regex(name) for name in sorted(variants))
+    bbox_clause = ""
+    if bbox is not None:
+        south, west, north, east = bbox
+        bbox_clause = f"({south},{west},{north},{east})"
     return (
         f"[out:json][timeout:{query_timeout}];"
-        f'node["place"~"^(city|town|village|hamlet)$"]["name"~"^({names_regex})$"];'
+        f'node["place"~"^(city|town|village|hamlet)$"]["name"~"^({names_regex})$"]{bbox_clause};'
         "out body;"
     )
+
+
+def _target_bbox(
+    connection: duckdb.DuckDBPyConnection, cleabs: str
+) -> tuple[float, float, float, float] | None:
+    """Return the target-commune envelope as ``(south, west, north, east)``."""
+
+    geometry = "CAST(t.geometrie AS GEOMETRY('OGC:CRS84'))"
+    row = connection.execute(
+        f"""
+        SELECT
+            ST_YMin({geometry}) AS south,
+            ST_XMin({geometry}) AS west,
+            ST_YMax({geometry}) AS north,
+            ST_XMax({geometry}) AS east
+        FROM fc_communes t
+        WHERE t.cleabs = {sql_string(cleabs)}
+        """
+    ).fetchone()
+    if row is None or any(value is None for value in row):
+        return None
+    return tuple(float(value) for value in row)  # type: ignore[return-value]
 
 
 def _acquire_place_candidates(
@@ -548,8 +584,15 @@ def _acquire_place_candidates(
     offline_raw_dir: Path | None,
     offline: bool,
     cache_first: bool,
+    retry_failed_errors: bool = False,
 ) -> dict[str, str]:
-    """Acquire and index OSM place nodes for the fallback groups."""
+    """Acquire and index OSM place nodes for the fallback groups.
+
+    One request per plan, restricted to the target-commune bbox: each cache
+    identity depends on a single fusion group, so adding, removing or changing
+    one plan never invalidates the requests of the other plans, and a failing
+    request blocks only its own case instead of a whole batch.
+    """
 
     connection.execute("DROP TABLE IF EXISTS fc_place_candidates")
     connection.execute(
@@ -570,66 +613,53 @@ def _acquire_place_candidates(
     config = acquisition_config.overpass
     session = _new_session(config) if not offline else None
     errors: dict[str, str] = {}
-    cache_targets = [
-        {
-            "plan_id": plan.group.plan_id,
-            "sources": [
-                {"entity_key": source["entity_key"], "label": source["label"]}
-                for source in plan.sources
-            ],
-        }
-        for plan in plans
-    ]
     cog_version = stable_hash(source_file_hashes(catalog))
+    resolved = 0
+    skipped = 0
     try:
-        for start in range(0, len(plans), 20):
-            batch = plans[start : start + 20]
+        for position, plan in enumerate(plans, start=1):
             names = sorted(
                 {
                     str(source["label"])
-                    for plan in batch
                     for source in plan.sources
                     if source.get("label")
                 }
             )
-            if not names:
+            if plan.target_match is None or not names:
+                # Without a target contour or place name, no seed can be
+                # placed inside the new commune; the case stays unresolved
+                # without querying Overpass.
+                skipped += 1
                 continue
-            query = _place_query(names, config.query_timeout)
+            bbox = _target_bbox(connection, str(plan.target_match["cleabs"]))
+            if bbox is None:
+                skipped += 1
+                continue
+            query = _place_query(names, config.query_timeout, bbox)
             identities = [
                 {
                     "plan_id": plan.group.plan_id,
-                    "labels": sorted(
-                        str(source["label"])
-                        for source in plan.sources
-                        if source.get("label")
-                    ),
+                    "labels": names,
                 }
-                for plan in batch
             ]
-            logger.info(
-                "French commune Voronoi seed batch %d/%d (%d place names)",
-                start + len(batch),
-                len(plans),
-                len(names),
-            )
             payload, response_hash, error = _load_or_fetch_response(
                 session=session,
                 config=config,
                 query=query,
-                targets=cache_targets[start : start + 20],
                 target_identities=identities,
                 cog_version=cog_version,
                 raw_dir=raw_dir,
                 offline_raw_dir=offline_raw_dir,
                 offline=offline,
                 cache_first=cache_first,
+                retry_failed_errors=retry_failed_errors,
                 request_kind="place_seed",
                 source="osm",
             )
             if payload is None:
-                for plan in batch:
-                    errors[plan.group.plan_id] = error or "OSM place-node response unavailable"
+                errors[plan.group.plan_id] = error or "OSM place-node response unavailable"
                 continue
+            resolved += 1
             rows: list[tuple[Any, ...]] = []
             for element in payload.get("elements", []):
                 if element.get("type") != "node":
@@ -641,33 +671,36 @@ def _acquire_place_candidates(
                 if not name or element.get("lon") is None or element.get("lat") is None:
                     continue
                 normalized = normalize_label(str(name))
-                for plan in batch:
-                    for source in plan.sources:
-                        if normalized != normalize_label(str(source.get("label") or "")):
-                            continue
-                        rows.append(
-                            (
-                                plan.group.plan_id,
-                                source["entity_key"],
-                                element.get("id"),
-                                str(name),
-                                tags.get("ref:INSEE"),
-                                element.get("lon"),
-                                element.get("lat"),
-                                response_hash or "unknown",
-                            )
+                for source in plan.sources:
+                    if normalized != normalize_label(str(source.get("label") or "")):
+                        continue
+                    rows.append(
+                        (
+                            plan.group.plan_id,
+                            source["entity_key"],
+                            element.get("id"),
+                            str(name),
+                            tags.get("ref:INSEE"),
+                            element.get("lon"),
+                            element.get("lat"),
+                            response_hash or "unknown",
                         )
+                    )
             if rows:
                 connection.executemany(
                     "INSERT INTO fc_place_candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     rows,
                 )
-            logger.info(
-                "French commune Voronoi seed batch %d/%d: %d candidate nodes",
-                start + len(batch),
-                len(plans),
-                len(rows),
-            )
+            if position % 50 == 0 or position == len(plans):
+                logger.info(
+                    "French commune Voronoi seed requests: %d/%d processed, "
+                    "%d resolved, %d failed, %d skipped",
+                    position,
+                    len(plans),
+                    resolved,
+                    len(errors),
+                    skipped,
+                )
     finally:
         if session is not None:
             session.close()
@@ -1231,6 +1264,7 @@ def build_french_commune_candidates(
     offline: bool = False,
     offline_raw_dir: Path | None = None,
     cache_first: bool = False,
+    retry_failed_errors: bool = False,
 ) -> Path:
     """Build historical French-commune candidates without using OHM.
 
@@ -1272,6 +1306,7 @@ def build_french_commune_candidates(
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            retry_failed_errors=retry_failed_errors,
         )
         ready, seed_report = _prepare_voronoi_seeds(
             duckdb_connection,

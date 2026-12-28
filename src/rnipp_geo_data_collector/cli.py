@@ -58,6 +58,15 @@ def cmd_collect_geo_data(
         "strictly offline; cannot be combined with 'overpass' listed in "
         "--offline-sources",
     ),
+    overpass_retry_failed: bool = typer.Option(
+        False,
+        "--overpass-retry-failed/--no-overpass-retry-failed",
+        help="Re-query Overpass requests whose error manifest is still recent. "
+        "By default a failed Overpass acquisition is negatively cached: its "
+        "error manifest is reused instead of re-queried for "
+        "overpass.error_retry_after_seconds (default 24 h), so repeated runs "
+        "do not repeat the same failing requests",
+    ),
     geoboundaries_cache_first: bool = typer.Option(
         False,
         "--geoboundaries-cache-first/--no-geoboundaries-cache-first",
@@ -117,6 +126,7 @@ def cmd_collect_geo_data(
         offline_data_directory=offline_data_directory,
         offline_sources=offline_sources,
         overpass_cache_first=overpass_cache_first,
+        overpass_retry_failed=overpass_retry_failed,
         geoboundaries_cache_first=geoboundaries_cache_first,
         ohm_cache_first=ohm_cache_first,
         contour_review_file=contour_review_file,
@@ -146,8 +156,10 @@ def cmd_cache(
         "06, 08, 09, 10) are exported in the canonical offline layout "
         "(<dest>/insee/, <dest>/laposte/, <dest>/adminexpress/, "
         "<dest>/overpass/, <dest>/openhistoricalmap/, <dest>/geoboundaries/), ready for "
-        "--offline-data-directory. Existing content is completely removed "
-        "and replaced (confirmation prompt unless --force)",
+        "--offline-data-directory. Failed acquisitions (error response "
+        "manifests and their raw file) are not exported. Existing content "
+        "is completely removed and replaced (confirmation prompt unless "
+        "--force)",
     ),
     force: bool = typer.Option(
         False,

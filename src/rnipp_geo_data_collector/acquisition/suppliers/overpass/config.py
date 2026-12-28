@@ -20,6 +20,11 @@ class OverpassSupplierConfig(BaseModel):
     # Value of the [timeout:...] instruction of the Overpass QL header (the
     # server-side budget of a query, in seconds).
     query_timeout: int = 300
+    # Negative caching: a failed Overpass acquisition writes an error manifest
+    # which is reused (instead of re-queried) for this many seconds. Set to 0
+    # to re-query failed requests on every run; --overpass-retry-failed forces
+    # a retry regardless of this delay.
+    error_retry_after_seconds: float = 86400.0
     # Similarity threshold (0-100, rapidfuzz scale) above which a name
     # fallback candidate relation is accepted to fill a missing contour
     # (second pass for the codes whose ref:INSEE tag was not found).

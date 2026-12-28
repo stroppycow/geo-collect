@@ -10,7 +10,7 @@ decision must not erase decisions belonging to another rules version.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -187,6 +187,53 @@ def update_sidecar(
         item,
         decision=decision,
         note=note,
+        reviewer=reviewer,
+        rules_version=rules_version,
+    )
+    write_payload(path, updated)
+    return updated
+
+
+def apply_decisions(
+    payload: Mapping[str, Any],
+    updates: Sequence[tuple[Mapping[str, Any], str | None, str]],
+    *,
+    reviewer: str = "annotation-cli",
+    rules_version: str = DEFAULT_RULES_VERSION,
+) -> dict[str, Any]:
+    """Apply several exact decisions to one payload without intermediate writes.
+
+    Each update reuses :func:`apply_decision`, so every record keeps its full
+    ``(entity_uri, cog_row_hash, candidate_id, candidate_hash, rules_version)``
+    binding.  A failing update raises before the caller writes anything.
+    """
+
+    result = dict(payload)
+    for item, decision, note in updates:
+        result = apply_decision(
+            result,
+            item,
+            decision=decision,
+            note=note,
+            reviewer=reviewer,
+            rules_version=rules_version,
+        )
+    return result
+
+
+def update_sidecar_decisions(
+    path: str | Path,
+    updates: Sequence[tuple[Mapping[str, Any], str | None, str]],
+    *,
+    reviewer: str = "annotation-cli",
+    rules_version: str = DEFAULT_RULES_VERSION,
+) -> dict[str, Any]:
+    """Read, apply several decisions and atomically write one sidecar."""
+
+    payload = read_payload(path, rules_version=rules_version)
+    updated = apply_decisions(
+        payload,
+        updates,
         reviewer=reviewer,
         rules_version=rules_version,
     )

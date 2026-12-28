@@ -214,3 +214,36 @@ body { min-height: 100vh; display: flex; flex-direction: column; }
   .map-legend { top: 110px; left: 6px; right: 6px; bottom: auto; width: auto; max-width: none; max-height: 45%; }
   .legend-contour-label { flex-basis: 42px; }
 }
+
+/* Case-based review: entity case, proposal list, historical banner, bulk action. */
+.filter-checkbox { display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; color: #24344d; white-space: nowrap; }
+.filter-checkbox input { width: auto; }
+.case-status-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.badge.undecided { background: #fff0d9; color: #8a4b00; }
+.badge.partial { background: #e7ecf4; color: #2457a6; }
+.badge.non_arbitrable { background: #edf1f6; color: #68778c; }
+.historical-banner { border-left: 4px solid #7655b5; background: #f5f2fb; border-radius: 5px; padding: 8px 10px; }
+.historical-banner h3 { color: #65428d; }
+.historical-proposal { padding: 5px 0; border-top: 1px dashed #d4c8e8; font-size: .78rem; }
+.historical-proposal:first-of-type { border-top: 0; }
+.historical-proposal p { margin: 4px 0; color: #526178; line-height: 1.4; }
+.historical-proposal code { display: block; font-size: .62rem; color: #68778c; overflow-wrap: anywhere; }
+.proposals-section h3 span { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 8px; background: #eee7f8; color: #65428d; font-size: .7rem; }
+.proposal-cards { display: flex; flex-direction: column; gap: 6px; }
+.proposal-card { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 8px; text-align: left; background: #fff; color: #24344d; border: 1px solid #e1e7ef; border-radius: 5px; }
+.proposal-card:hover { background: #f4f7fb; border-color: #c8d2e0; }
+.proposal-card.active { border-color: #7655b5; background: #f7f4fc; box-shadow: inset 3px 0 #7655b5; }
+.proposal-card-index { flex: 0 0 28px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: #64748b; color: white; font-size: .68rem; font-weight: 700; }
+.proposal-card.active .proposal-card-index { background: #7655b5; }
+.proposal-card-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.proposal-card-title { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: .78rem; font-weight: 650; }
+.proposal-card-meta { color: #526178; font-size: .7rem; line-height: 1.35; overflow-wrap: anywhere; }
+.proposal-card-alerts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+.chip { display: inline-block; border-radius: 8px; padding: 1px 6px; font-size: .65rem; background: #fff0c9; color: #805500; }
+.chip.alert { background: #fff0c9; color: #805500; }
+.non-arbitrable { border-left: 4px solid #94a3b8; background: #f8fafc; border-radius: 5px; padding: 8px 10px; }
+.active-proposal { background: #fbfcfe; border: 1px solid #e1e7ef; border-radius: 5px; padding: 10px; margin-top: 12px; }
+.active-proposal h3 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bulk-actions { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #d7dfe9; }
+.bulk-actions button { width: 100%; background: #65428d; }
+.bulk-actions button:hover { background: #573a7a; }

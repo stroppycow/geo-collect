@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -398,6 +398,84 @@ def _build_items(
     return items
 
 
+CASE_NAMESPACE = "annotation-cog-case-v1"
+
+
+def case_identity(entity_key: str) -> str:
+    """Stable identifier of one COG entity case (one URI)."""
+
+    return stable_hash({"namespace": CASE_NAMESPACE, "entity_key": entity_key})
+
+
+def _case_sort_key(entity: Mapping[str, Any], entity_key: str) -> tuple[str, ...]:
+    return (
+        _text(entity.get("label")),
+        _text(entity.get("insee_code")),
+        _text(entity.get("start_date")),
+        _text(entity_key),
+    )
+
+
+def _build_cases(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group review items into one case per COG entity (``entity_key``/URI).
+
+    A case collects every proposal bound to the same COG entity: arbitrable
+    candidates (``proposal_ids``) and candidate-less historical proposals
+    (``non_arbitrable_ids``).  Decisions stay bound to each candidate, so the
+    case itself never carries a sidecar binding.
+    """
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        grouped.setdefault(_text(item.get("entity_key")), []).append(item)
+
+    cases: list[dict[str, Any]] = []
+    for entity_key, members in grouped.items():
+        first = members[0]
+        entity = dict(first.get("entity") or {})
+        proposal_ids: list[str] = []
+        non_arbitrable_ids: list[str] = []
+        historical_proposals: dict[str, dict[str, Any]] = {}
+        reasons: set[str] = set()
+        for item in members:
+            item_id = _text(item.get("item_id"))
+            if item.get("candidate_id"):
+                proposal_ids.append(item_id)
+            else:
+                non_arbitrable_ids.append(item_id)
+            for reason in item.get("reasons") or []:
+                text = _text(reason)
+                if text:
+                    reasons.add(text)
+            for proposal in item.get("proposals") or []:
+                proposal_id = _text(proposal.get("proposal_id"))
+                if not proposal_id or proposal_id in historical_proposals:
+                    continue
+                historical_proposals[proposal_id] = {
+                    "proposal_id": proposal_id,
+                    "operation": proposal.get("operation"),
+                    "status": proposal.get("status"),
+                    "reason": proposal.get("reason"),
+                }
+        cases.append(
+            {
+                "case_id": case_identity(entity_key),
+                "entity_key": entity_key,
+                "entity_uri": _text(first.get("entity_uri")),
+                "entity": entity,
+                "category": first.get("category"),
+                "category_label": first.get("category_label"),
+                "historical": bool(first.get("historical")),
+                "historical_proposals": list(historical_proposals.values()),
+                "proposal_ids": proposal_ids,
+                "non_arbitrable_ids": non_arbitrable_ids,
+                "reasons": sorted(reasons),
+            }
+        )
+    cases.sort(key=lambda case: _case_sort_key(case.get("entity") or {}, case["entity_key"]))
+    return cases
+
+
 def _candidate_query(
     candidate_path: Path, *, geometry_mode: str = "simplified"
 ) -> str:
@@ -668,16 +746,25 @@ def prepare_annotation_data(
 
     finalized.sort(
         key=lambda item: (
-            _text(item["entity"].get("label")),
-            _text(item["entity"].get("insee_code")),
-            _text(item["entity"].get("start_date")),
+            *_case_sort_key(item.get("entity") or {}, item["entity_key"]),
             _text(item["candidate_id"]),
             item["item_id"],
         )
     )
+    cases = _build_cases(finalized)
+    case_id_by_item = {
+        item_id: case["case_id"]
+        for case in cases
+        for item_id in [*case["proposal_ids"], *case["non_arbitrable_ids"]]
+    }
+    for item in finalized:
+        item["case_id"] = case_id_by_item[item["item_id"]]
     counts = {
         "items": len(finalized),
         "entities": len({item["entity_key"] for item in finalized}),
+        "cases": len(cases),
+        "cases_arbitrable": sum(1 for case in cases if case["proposal_ids"]),
+        "cases_non_arbitrable": sum(1 for case in cases if not case["proposal_ids"]),
         "candidates": len({item["candidate_id"] for item in finalized if item["candidate_id"]}),
         "with_geometry": sum(
             1
@@ -696,12 +783,13 @@ def prepare_annotation_data(
         "candidate_file": str(candidate_path),
     }
     logger.info(
-        "Annotation data prepared: %d items, %d entities, %d candidates (%d with geometry)",
-        counts["items"], counts["entities"], counts["candidates"], counts["with_geometry"],
+        "Annotation data prepared: %d cases, %d items, %d candidates (%d with geometry)",
+        len(cases), len(finalized), counts["candidates"], counts["with_geometry"],
     )
     return {
         "rules_version": rules_version,
         "items": finalized,
+        "cases": cases,
         "counts": counts,
         "working_directory": str(root),
         "candidate_file": str(candidate_path),

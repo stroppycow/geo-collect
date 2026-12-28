@@ -20,7 +20,9 @@ from rapidfuzz import fuzz
 
 from ..acquisition.config import AcquisitionConfig
 from ..contours.acquisition import (
+    AUTO_ATTEMPTED_AT,
     cache_paths,
+    cached_error_is_fresh,
     cached_response_is_current,
     load_json_response,
     read_response_manifest,
@@ -274,6 +276,7 @@ def _write_error_manifest(
     targets: Any,
     cog_version: Any,
     error: str,
+    attempted_at: Any = AUTO_ATTEMPTED_AT,
 ) -> None:
     write_response_manifest(
         manifest_path,
@@ -285,6 +288,7 @@ def _write_error_manifest(
         raw_path=raw_path,
         retrieved_at=None,
         error=error,
+        attempted_at=attempted_at,
     )
 
 
@@ -293,18 +297,25 @@ def _load_or_fetch_response(
     session: Any,
     config: Any,
     query: str,
-    targets: list[dict[str, Any]],
     target_identities: list[dict[str, Any]],
     cog_version: Any,
     raw_dir: Path,
     offline_raw_dir: Path | None,
     offline: bool,
     cache_first: bool,
+    retry_failed_errors: bool = False,
     legacy_name: str | None = None,
     request_kind: str,
     source: str = "osm",
 ) -> tuple[dict[str, Any] | None, str | None, str | None]:
-    """Load a current cache entry, or fetch and cache one response."""
+    """Load a current cache entry, or fetch and cache one response.
+
+    Failed acquisitions are negatively cached: an error manifest whose request,
+    target and COG identities still match is reused instead of re-queried while
+    it is younger than ``config.error_retry_after_seconds`` (``retry_failed_
+    errors`` forces a fresh attempt).  The recorded error is never a response:
+    callers keep treating it as an acquisition failure.
+    """
 
     endpoint = config.endpoint_url
     canonical_request = {"kind": request_kind, "query": query}
@@ -326,49 +337,78 @@ def _load_or_fetch_response(
     if provided_raw is not None and provided_manifest is not None:
         candidates.append((provided_raw, provided_manifest, True))
     candidates.append((raw_path, manifest_path, False))
+    error_retry_after = float(getattr(config, "error_retry_after_seconds", 0.0) or 0.0)
     for candidate_raw, candidate_manifest, from_provided in candidates:
         manifest = read_response_manifest(candidate_manifest)
-        if not cached_response_is_current(
+        if cached_response_is_current(
             manifest,
             source=source,
             endpoint=endpoint,
             request=canonical_request,
             targets=target_identities,
             cog_version=cog_version,
-        ) or bool((manifest or {}).get("error")):
-            continue
-        if manifest is None or not candidate_raw.is_file():
-            continue
-        if file_hash(candidate_raw) != manifest.get("response_hash"):
-            # A manifest without matching bytes is not a valid cache hit.
-            continue
-        # A cached response is reused as-is, including an empty element list.
-        # Copy with metadata and rebuild the destination manifest from the
-        # supplied identity: copying a file must not turn its retrieval time
-        # into the time of this run, and a stale step-cache file must not win
-        # over the explicitly preferred provided cache.
-        if from_provided:
-            raw_path.parent.mkdir(parents=True, exist_ok=True)
-            if candidate_raw.resolve() != raw_path.resolve():
-                shutil.copy2(candidate_raw, raw_path)
-            written_manifest = write_response_manifest(
-                manifest_path,
+        ):
+            if manifest is None or not candidate_raw.is_file():
+                continue
+            if file_hash(candidate_raw) != manifest.get("response_hash"):
+                # A manifest without matching bytes is not a valid cache hit.
+                continue
+            # A cached response is reused as-is, including an empty element list.
+            # Copy with metadata and rebuild the destination manifest from the
+            # supplied identity: copying a file must not turn its retrieval time
+            # into the time of this run, and a stale step-cache file must not win
+            # over the explicitly preferred provided cache.
+            if from_provided:
+                raw_path.parent.mkdir(parents=True, exist_ok=True)
+                if candidate_raw.resolve() != raw_path.resolve():
+                    shutil.copy2(candidate_raw, raw_path)
+                written_manifest = write_response_manifest(
+                    manifest_path,
+                    source=source,
+                    endpoint=endpoint,
+                    canonical_request=canonical_request,
+                    targets=target_identities,
+                    cog_version=cog_version,
+                    raw_path=raw_path,
+                    response_schema_version=manifest.get("schema_version") or 1,
+                    retrieved_at=manifest.get("retrieved_at"),
+                    snapshot=manifest.get("snapshot"),
+                )
+                logger.debug("Reusing cached %s response", request_kind)
+                return (
+                    load_json_response(raw_path),
+                    file_hash_for_manifest(written_manifest),
+                    None,
+                )
+            logger.debug("Reusing cached %s response", request_kind)
+            return load_json_response(candidate_raw), file_hash_for_manifest(manifest), None
+
+    if not offline and not retry_failed_errors and error_retry_after > 0:
+        # Negative caching, consulted only when no valid response exists: a
+        # recorded acquisition error suppresses the same request for
+        # ``error_retry_after`` seconds.  A valid response always wins over an
+        # error manifest regardless of the candidate order.  Strict offline
+        # mode never queries the network and keeps its original behaviour;
+        # ``retry_failed_errors`` forces a fresh attempt.
+        for _candidate_raw, candidate_manifest, _from_provided in candidates:
+            recent_error = cached_error_is_fresh(
+                read_response_manifest(candidate_manifest),
                 source=source,
                 endpoint=endpoint,
-                canonical_request=canonical_request,
+                request=canonical_request,
                 targets=target_identities,
                 cog_version=cog_version,
-                raw_path=raw_path,
-                response_schema_version=manifest.get("schema_version") or 1,
-                retrieved_at=manifest.get("retrieved_at"),
-                snapshot=manifest.get("snapshot"),
+                max_age_seconds=error_retry_after,
             )
-            return (
-                load_json_response(raw_path),
-                file_hash_for_manifest(written_manifest),
-                None,
-            )
-        return load_json_response(candidate_raw), file_hash_for_manifest(manifest), None
+            if recent_error is not None:
+                logger.info(
+                    "Skipping %s request: reusing acquisition error recorded "
+                    "within the last %.0f seconds: %s",
+                    request_kind,
+                    error_retry_after,
+                    recent_error,
+                )
+                return None, None, recent_error
 
     # Migration fallback for caches produced by the old prefix/entity naming
     # scheme.  It is accepted only as an explicitly supplied offline input;
@@ -406,9 +446,14 @@ def _load_or_fetch_response(
             targets=target_identities,
             cog_version=cog_version,
             error=error,
+            # A strict-offline cache miss says nothing about the health of the
+            # remote source: leave it unstamped so a later online run queries
+            # the request afresh instead of reusing this "error".
+            attempted_at=None,
         )
         return None, None, error
 
+    logger.debug("Querying Overpass for %s (%d target identities)", request_kind, len(target_identities))
     try:
         payload = run_overpass_query(session, config, query)
     except (RuntimeError, TimeoutError, OSError, ValueError) as error:
@@ -571,6 +616,7 @@ def acquire_osm_candidates(
     offline: bool = False,
     offline_raw_dir: Path | None = None,
     cache_first: bool = False,
+    retry_failed_errors: bool = False,
     cog_version: Any = None,
 ) -> Path:
     """Acquire and normalize all OSM candidates for active missing contours."""
@@ -602,13 +648,13 @@ def acquire_osm_candidates(
             session=session,
             config=config,
             query=query,
-            targets=group,
             target_identities=identities,
             cog_version=cog_version,
             raw_dir=raw_dir,
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_insee_{prefix}.json",
             request_kind="ref:insee",
         )
@@ -652,13 +698,13 @@ def acquire_osm_candidates(
             session=session,
             config=config,
             query=query,
-            targets=group,
             target_identities=identities,
             cog_version=cog_version,
             raw_dir=raw_dir,
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_name_{registry_key}.json",
             request_kind="name",
         )
@@ -695,13 +741,13 @@ def acquire_osm_candidates(
             session=session,
             config=config,
             query=query,
-            targets=[target],
             target_identities=identities,
             cog_version=cog_version,
             raw_dir=raw_dir,
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_element_{element_type}_{element_id}.json",
             request_kind="element",
         )

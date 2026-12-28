@@ -32,6 +32,11 @@ overpass:
   connect_timeout: 20
   read_timeout: 600
   query_timeout: 300
+  # Negative caching of failed acquisitions: an Overpass error manifest is
+  # reused instead of re-queried for this many seconds (86400 = 24 h). Set to
+  # 0 to re-query every failed request on each run; the CLI flag
+  # --overpass-retry-failed forces a retry regardless of this delay.
+  error_retry_after_seconds: 86400
   name_match_threshold: 85
   # Curated INSEE code -> OSM element mappings ("way/<id>" or "relation/<id>")
   # for entities OSM does not map as administrative boundaries.
