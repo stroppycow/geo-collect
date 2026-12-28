@@ -4,6 +4,9 @@ curl -LsSf https://mistral.ai/vibe/install.sh | bash
 echo 'export PATH="/home/onyxia/.local/bin:$PATH"' >> ~/.bashrc
 echo 'export MISTRAL_API_KEY=$OPENAI_API_KEY' >> ~/.bashrc
 
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://github.com/lexmount/moli/releases/latest/download/moli-installer.sh | sh
+
 cd  $HOME/work/geo-collect/
 python -m venv .venv
 source .venv/bin/activate

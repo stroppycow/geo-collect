@@ -44,7 +44,13 @@ where = ["src"]
 include = ["rnipp_geo_data_collector*"]
 
 [tool.setuptools.package-data]
-"rnipp_geo_data_collector.annotation" = ["static/*.html", "static/*.js", "static/*.css"]
+"rnipp_geo_data_collector.annotation" = [
+    "static/*.html",
+    "static/*.js",
+    "static/*.css",
+    "static/vendor/*.js",
+    "static/vendor/*.md",
+]
 
 [project.scripts]
 geo_data_collector = "rnipp_geo_data_collector.cli:app"
@@ -52,7 +58,10 @@ geo_data_collector = "rnipp_geo_data_collector.cli:app"
 dev = [
     "ipykernel (>=7.2.0,<8.0.0)",
     "ruff (>=0.17.0,<0.18.0)",
-    "pyright (>=1.1.414,<2.0.0)"
+    "pyright (>=1.1.414,<2.0.0)",
+    "matplotlib (>=3.11.2,<4.0.0)",
+    "iplotx (>=1.9.0,<2.0.0)",
+    "folium (>=1.0,<2.0)"
 ]
 docs = [
     "mkdocs-material (>=9.7.7,<10.0.0)",

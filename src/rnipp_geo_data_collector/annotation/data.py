@@ -15,6 +15,8 @@ from ..contours.model import DEFAULT_RULES_VERSION, stable_hash
 from ..contours.resolution import period_compatible
 from ..contours.store import fetch_dictionary_rows
 from ..utils.duckdb import init_duckdb_connection
+from .categories import classify_entity, enrich_graph_categories
+from .graph import load_annotation_graph
 
 logger = logging.getLogger(__name__)
 
@@ -87,9 +89,21 @@ def _date_text(value: Any) -> str | None:
 
 
 def _load_cog_metadata(working_directory: Path) -> dict[str, dict[str, Any]]:
-    """Read the small COG CSV snapshots, not the large final GeoParquet files."""
+    """Read small COG snapshots and the step-04 commune typology."""
 
     result: dict[str, dict[str, Any]] = {}
+    location_typologies: dict[str, str] = {}
+    for processing in ("04_processing", "05_processing"):
+        path = working_directory / processing / "communes.csv"
+        if not path.is_file():
+            continue
+        for row in _read_csv(path):
+            uri = _text(row.get("uri"))
+            if uri:
+                location_typologies[uri] = _text(row.get("location_typology"))
+        if location_typologies:
+            break
+
     cleaned = working_directory / "01_processing" / "cleaned"
     for registry_key, filename in REGISTRY_CSV.items():
         path = cleaned / filename
@@ -106,6 +120,8 @@ def _load_cog_metadata(working_directory: Path) -> dict[str, dict[str, Any]]:
                 "start_date": _date_text(row.get("start_date")),
                 "end_date": _date_text(row.get("end_date")),
                 "entity_type": registry_key,
+                "parent_uri": _text(row.get("parent_uri")) or None,
+                "location_typology": location_typologies.get(uri) or None,
                 "iso3": _text(
                     row.get("iso3166alpha3_code")
                     or row.get("iso3166alpha2_code")
@@ -313,12 +329,13 @@ def _build_items(
 ) -> dict[str, dict[str, Any]]:
     """Build one review item per exact candidate binding.
 
-    Proposal ``candidate_ids`` refer to source candidates, which can belong to
-    a different COG row.  Graph proposals also create new ``cog_graph``
+    Proposal ``candidate_ids`` may refer to direct source candidates attached
+    to the target row (for example a validated partition), or to successors of
+    an event-only proposal.  Graph proposals also create new ``cog_graph``
     candidates whose ``source_id`` is ``graph:<proposal_id>:<source_id>`` and
     whose entity/hash fields are those of the target row.  Only candidates
     with an exact target binding are exposed as arbitrable; source candidates
-    are never substituted for those graph candidates.
+    belonging to another entity are ignored.
     """
 
     graph_by_proposal: dict[str, list[dict[str, Any]]] = {}
@@ -349,9 +366,9 @@ def _build_items(
         proposal = proposals.get(row.get("review_key", ""))
         candidate_ids: list[str] = []
         if proposal is not None:
-            # Keep direct, exactly bound candidates for older/standalone
-            # proposal exports, and add the graph candidates created by step
-            # 17.  A source candidate for another entity is ignored.
+            # Keep direct source candidates (including validated partitions)
+            # and add graph candidates created by step 17.  A source candidate
+            # for another entity is ignored.
             direct_ids = {
                 candidate_id
                 for candidate_id in proposal.get("candidate_ids", [])
@@ -381,10 +398,25 @@ def _build_items(
     return items
 
 
-def _candidate_query(candidate_path: Path) -> str:
+def _candidate_query(
+    candidate_path: Path, *, geometry_mode: str = "simplified"
+) -> str:
+    if geometry_mode not in {"none", "simplified", "full"}:
+        raise ValueError(f"Mode de géométrie inconnu : {geometry_mode}")
     geometry = "CAST(c.geometry AS GEOMETRY('OGC:CRS84'))"
     valid = f"({geometry} IS NOT NULL AND ST_IsValid({geometry}) AND NOT ST_IsEmpty({geometry}))"
     columns = ", ".join(f"c.{name}" for name in CANDIDATE_COLUMNS)
+    if geometry_mode == "none":
+        geojson = "NULL"
+        area = "NULL"
+    elif geometry_mode == "simplified":
+        geojson = f"CASE WHEN {valid} THEN ST_AsGeoJSON(ST_Simplify({geometry}, 0.01)) ELSE NULL END"
+        area = f"CASE WHEN {valid} THEN ST_Area_Spheroid({geometry}) / 1000000.0 ELSE NULL END"
+    else:
+        # Detail views intentionally use the complete geometry.  Simplification
+        # is only for the legacy all-items payload, never for a selected case.
+        geojson = f"CASE WHEN {valid} THEN ST_AsGeoJSON({geometry}) ELSE NULL END"
+        area = f"CASE WHEN {valid} THEN ST_Area_Spheroid({geometry}) / 1000000.0 ELSE NULL END"
     return f"""
         SELECT
             {columns},
@@ -392,10 +424,8 @@ def _candidate_query(candidate_path: Path) -> str:
             ST_CRS({geometry}) AS crs,
             ({geometry} IS NOT NULL) AS geometry_present,
             {valid} AS geometry_valid,
-            CASE WHEN {valid} THEN ST_AsGeoJSON(ST_Simplify({geometry}, 0.01)) ELSE NULL END
-                AS geometry_geojson,
-            CASE WHEN {valid} THEN ST_Area_Spheroid({geometry}) / 1000000.0 ELSE NULL END
-                AS area_km2
+            {geojson} AS geometry_geojson,
+            {area} AS area_km2
         FROM read_parquet('{_sql_path(candidate_path)}') c
         JOIN annotation_candidate_ids i ON i.candidate_id = c.candidate_id
     """
@@ -405,6 +435,8 @@ def _load_candidates(
     connection: duckdb.DuckDBPyConnection,
     candidate_path: Path,
     candidate_ids: Iterable[str],
+    *,
+    geometry_mode: str = "simplified",
 ) -> dict[str, dict[str, Any]]:
     ids = sorted(set(candidate_ids))
     if not ids:
@@ -415,12 +447,16 @@ def _load_candidates(
         "INSERT INTO annotation_candidate_ids VALUES (?)",
         [(candidate_id,) for candidate_id in ids],
     )
-    rows = fetch_dictionary_rows(connection, _candidate_query(candidate_path))
+    rows = fetch_dictionary_rows(
+        connection, _candidate_query(candidate_path, geometry_mode=geometry_mode)
+    )
     result: dict[str, dict[str, Any]] = {}
     for row in rows:
         candidate = dict(row)
         geometry_json = candidate.pop("geometry_geojson", None)
         candidate["geometry"] = json.loads(geometry_json) if geometry_json else None
+        candidate["geometry_loaded"] = geometry_mode != "none"
+        candidate["geometry_simplified"] = geometry_mode == "simplified"
         area = candidate.pop("area_km2", None)
         candidate["area_km2"] = round(float(area), 3) if area is not None else None
         approximation = candidate.get("approximation")
@@ -434,6 +470,37 @@ def _load_candidates(
                 candidate[field] = _text(candidate.get(field)) or None
         result[_text(candidate["candidate_id"])] = candidate
     return result
+
+
+def load_candidate_details(
+    connection: duckdb.DuckDBPyConnection,
+    candidate_path: str | Path,
+    candidate_ids: Iterable[str],
+) -> dict[str, dict[str, Any]]:
+    """Load complete, unsimplified GeoJSON and full-geometry area on demand."""
+
+    return _load_candidates(
+        connection,
+        Path(candidate_path),
+        candidate_ids,
+        geometry_mode="full",
+    )
+
+
+def load_candidate_ids_for_entity(
+    connection: duckdb.DuckDBPyConnection,
+    candidate_path: str | Path,
+    entity_key: str,
+) -> list[str]:
+    """Return candidate IDs attached to one COG entity, in stable order."""
+
+    rows = fetch_dictionary_rows(
+        connection,
+        f"SELECT c.candidate_id FROM read_parquet('{_sql_path(Path(candidate_path))}') c "
+        "WHERE c.entity_key = ? ORDER BY c.candidate_id",
+        [entity_key],
+    )
+    return [_text(row["candidate_id"]) for row in rows if _text(row["candidate_id"])]
 
 
 def _can_accept(item: dict[str, Any], candidate: dict[str, Any] | None) -> bool:
@@ -503,17 +570,23 @@ def prepare_annotation_data(
     *,
     rules_version: str = DEFAULT_RULES_VERSION,
     connection: duckdb.DuckDBPyConnection | None = None,
+    load_geometries: bool = True,
 ) -> dict[str, Any]:
     """Build the in-memory dataset served by the annotation application.
 
-    No source artifact is modified.  Candidate geometries are simplified only
-    for display; areas and validity are computed on the complete geometry.
+    No source artifact is modified.  By default, the legacy payload contains
+    simplified display geometries and full-geometry areas.  The annotation
+    server uses ``load_geometries=False``: it keeps the lightweight spatial
+    checks needed for acceptance, then loads complete GeoJSON only for the
+    selected case or graph node.
     """
 
     root = Path(working_directory).resolve()
     review_path, rows = _review_rows(root)
     candidate_path = _candidate_path(root)
     metadata = _load_cog_metadata(root)
+    graph = load_annotation_graph(root, REGISTRY_CSV)
+    enrich_graph_categories(graph, metadata)
     owns_connection = connection is None
     con = connection or init_duckdb_connection(allow_extension_install=False)
     con.execute("SET geometry_always_xy = true")
@@ -524,7 +597,12 @@ def prepare_annotation_data(
         candidate_ids = {
             item["candidate_id"] for item in items.values() if item["candidate_id"]
         }
-        candidates = _load_candidates(con, candidate_path, candidate_ids)
+        candidates = _load_candidates(
+            con,
+            candidate_path,
+            candidate_ids,
+            geometry_mode="simplified" if load_geometries else "none",
+        )
     finally:
         if owns_connection:
             con.close()
@@ -558,6 +636,15 @@ def prepare_annotation_data(
                     "iso3": "",
                 },
             ),
+        }
+        classification = classify_entity(item["entity"], candidate)
+        item.update(classification)
+        item["entity"] = {
+            **item["entity"],
+            "category": classification["category"],
+            "category_label": classification["category_label"],
+            "historical": classification["historical"],
+            "location_typology": classification["location_typology"],
         }
         if candidate is not None:
             if item["candidate_hash"] and item["candidate_hash"] != candidate["candidate_hash"]:
@@ -602,6 +689,9 @@ def prepare_annotation_data(
             for item in finalized
             if not item["candidate"] or not item["candidate"].get("geometry_present")
         ),
+        "acceptable": sum(item["can_accept"] for item in finalized),
+        "candidate_less": sum(not item["candidate_id"] for item in finalized),
+        "historical": sum(bool(item.get("historical")) for item in finalized),
         "review_file": str(review_path),
         "candidate_file": str(candidate_path),
     }
@@ -613,4 +703,7 @@ def prepare_annotation_data(
         "rules_version": rules_version,
         "items": finalized,
         "counts": counts,
+        "working_directory": str(root),
+        "candidate_file": str(candidate_path),
+        "graph": graph,
     }

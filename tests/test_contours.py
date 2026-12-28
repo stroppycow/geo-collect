@@ -312,6 +312,223 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(proposal["missing_successor_count"], 0)
         self.assertNotEqual(proposal["proposal_id"], incomplete_proposal_id)
 
+    def test_commune_fusion_reuses_former_commune_source_candidates(self) -> None:
+        former_a = entity(
+            "former_a",
+            code="55002",
+            start="1943-01-01",
+            end="1973-01-01",
+            end_event="event/fusion",
+        )
+        former_h = entity(
+            "former_h",
+            code="55240",
+            start="1943-01-01",
+            end="1973-01-01",
+            end_event="event/fusion",
+        )
+        successor = entity(
+            "successor",
+            code="55002",
+            start="1973-01-01",
+            start_event="event/fusion",
+        )
+        catalog = EntityCatalog(rows=(former_a, former_h, successor), metadata={})
+        difference = candidate(
+            former_a,
+            source_id="difference:a",
+            method="adminexpress_difference",
+            status="needs_review",
+        )
+        associated = candidate(
+            former_h,
+            source_id="associated:h",
+            method="adminexpress_associated_exact",
+            status="needs_review",
+        )
+        successor_candidate = candidate(successor, source_id="adminexpress:successor")
+        proposals, _ = make_historical_proposals(
+            catalog, [difference, associated, successor_candidate]
+        )
+        by_entity = {row["entity_key"]: row for row in proposals}
+
+        abaucourt = by_entity["former_a"]
+        hautecourt = by_entity["former_h"]
+        self.assertEqual(abaucourt["operation"], "fusion")
+        self.assertEqual(abaucourt["evidence_level"], "commune_fusion_source")
+        self.assertEqual(json.loads(abaucourt["candidate_ids"]), [difference["candidate_id"]])
+        self.assertNotIn(successor_candidate["candidate_id"], json.loads(abaucourt["candidate_ids"]))
+        self.assertEqual(json.loads(hautecourt["candidate_ids"]), [associated["candidate_id"]])
+        self.assertEqual(abaucourt["status"], "needs_review")
+        self.assertEqual(hautecourt["status"], "needs_review")
+
+    def test_commune_fusion_without_source_candidate_stays_incomplete(self) -> None:
+        former_a = entity(
+            "former_a",
+            code="55002",
+            start="1943-01-01",
+            end="1973-01-01",
+            end_event="event/fusion",
+        )
+        former_h = entity(
+            "former_h",
+            code="55240",
+            start="1943-01-01",
+            end="1973-01-01",
+            end_event="event/fusion",
+        )
+        successor = entity(
+            "successor",
+            code="55002",
+            start="1973-01-01",
+            start_event="event/fusion",
+        )
+        catalog = EntityCatalog(rows=(former_a, former_h, successor), metadata={})
+        successor_candidate = candidate(successor, source_id="adminexpress:successor")
+        proposals, _ = make_historical_proposals(catalog, [successor_candidate])
+
+        for former in (former_a, former_h):
+            proposal = next(row for row in proposals if row["entity_key"] == former["entity_key"])
+            self.assertEqual(proposal["status"], "incomplete")
+            self.assertEqual(json.loads(proposal["candidate_ids"]), [])
+            self.assertEqual(
+                proposal["reason"],
+                "no valid source contour candidate for the former commune",
+            )
+
+    def test_partition_candidate_replaces_country_graph_proposal(self) -> None:
+        former = entity(
+            "former",
+            code="95101",
+            start="1943-01-01",
+            end="1956-01-01",
+            end_event="event/status",
+        )
+        former["location_typology"] = "maroc"
+        country = entity(
+            "country",
+            entity_type="pays",
+            code="MA",
+            start="1956-01-01",
+            start_event="event/status",
+        )
+        catalog = EntityCatalog(rows=(former, country), metadata={})
+        partition = candidate(
+            former,
+            source_id="partition:former",
+            method="partition_candidate",
+            status="proposed",
+        )
+        country_candidate = candidate(country, source_id="country")
+        proposals, _ = make_historical_proposals(
+            catalog, [partition, country_candidate]
+        )
+        proposal = next(row for row in proposals if row["entity_key"] == "former")
+        self.assertEqual(proposal["operation"], "changement_de_statut")
+        self.assertEqual(proposal["evidence_level"], "partition_source")
+        self.assertEqual(json.loads(proposal["candidate_ids"]), [partition["candidate_id"]])
+        self.assertNotIn(country_candidate["candidate_id"], json.loads(proposal["candidate_ids"]))
+
+    def test_former_colony_commune_without_partition_does_not_inherit_country(self) -> None:
+        former = entity(
+            "former",
+            code="96001",
+            start="1943-01-01",
+            end="1956-01-01",
+            end_event="event/status",
+        )
+        former["location_typology"] = "tunisie"
+        country = entity(
+            "country",
+            entity_type="pays",
+            code="TN",
+            start="1956-01-01",
+            start_event="event/status",
+        )
+        catalog = EntityCatalog(rows=(former, country), metadata={})
+        country_candidate = candidate(country, source_id="country")
+        proposals, _ = make_historical_proposals(catalog, [country_candidate])
+        proposal = next(row for row in proposals if row["entity_key"] == "former")
+        self.assertEqual(proposal["evidence_level"], "partition_source")
+        self.assertEqual(proposal["status"], "incomplete")
+        self.assertEqual(json.loads(proposal["candidate_ids"]), [])
+
+    def test_former_colony_renaming_without_partition_keeps_event_only(self) -> None:
+        former = entity(
+            "former",
+            code="95101",
+            start="1943-01-01",
+            end="1956-01-01",
+            end_event="event/rename",
+        )
+        former["location_typology"] = "maroc"
+        successor = entity(
+            "successor",
+            code="95102",
+            start="1956-01-01",
+            start_event="event/rename",
+        )
+        catalog = EntityCatalog(rows=(former, successor), metadata={})
+        successor_candidate = candidate(successor, source_id="successor")
+        proposals, _ = make_historical_proposals(catalog, [successor_candidate])
+        proposal = next(row for row in proposals if row["entity_key"] == "former")
+        self.assertEqual(proposal["operation"], "renaming")
+        self.assertEqual(proposal["evidence_level"], "event_only")
+        self.assertEqual(json.loads(proposal["candidate_ids"]), [successor_candidate["candidate_id"]])
+
+    def test_non_commune_fusion_keeps_event_only_successor_candidates(self) -> None:
+        former_a = entity(
+            "former_a",
+            entity_type="departements",
+            code="01",
+            start="1943-01-01",
+            end="1973-01-01",
+            end_event="event/fusion",
+        )
+        former_h = entity(
+            "former_h",
+            entity_type="departements",
+            code="38",
+            start="1943-01-01",
+            end="1973-01-01",
+            end_event="event/fusion",
+        )
+        successor = entity(
+            "successor",
+            entity_type="departements",
+            code="01",
+            start="1973-01-01",
+            start_event="event/fusion",
+        )
+        catalog = EntityCatalog(rows=(former_a, former_h, successor), metadata={})
+        successor_candidate = candidate(successor, source_id="adminexpress:successor")
+        former_partition = candidate(
+            former_a,
+            source_id="partition:former_departement",
+            method="partition_candidate",
+        )
+        proposals, _ = make_historical_proposals(
+            catalog, [successor_candidate, former_partition]
+        )
+        proposal = next(row for row in proposals if row["entity_key"] == former_a["entity_key"])
+        self.assertEqual(proposal["operation"], "fusion")
+        self.assertEqual(proposal["evidence_level"], "event_only")
+        self.assertEqual(json.loads(proposal["candidate_ids"]), [successor_candidate["candidate_id"]])
+
+    def test_no_successor_partition_keeps_legacy_proposal(self) -> None:
+        former = entity("former", end="2001-01-01")
+        catalog = EntityCatalog(rows=(former,), metadata={})
+        partition = candidate(
+            former,
+            source_id="partition:former",
+            method="partition_validated",
+        )
+        proposals, _ = make_historical_proposals(catalog, [partition])
+        proposal = next(row for row in proposals if row["entity_key"] == "former")
+        self.assertEqual(proposal["operation"], "no_successor")
+        self.assertEqual(proposal["evidence_level"], "none")
+        self.assertEqual(json.loads(proposal["candidate_ids"]), [])
+
     def test_cross_type_and_many_to_many_are_not_proofs(self) -> None:
         source = entity("source", end="2001-01-01", end_event="event")
         target = entity("target", entity_type="departements", start="2001-01-01", start_event="event")

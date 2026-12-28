@@ -1629,9 +1629,8 @@ def _write_apercu(
         from matplotlib.collections import (  # pyright: ignore[reportMissingImports]
             PatchCollection,
         )
-        from matplotlib.patches import (  # pyright: ignore[reportMissingImports]
-            Polygon as MplPolygon,
-        )
+        from matplotlib.patches import Polygon as MplPolygon  # pyright: ignore[reportMissingImports]
+        from matplotlib.patches import Rectangle  # pyright: ignore[reportMissingImports]
     except ImportError:
         logger.info(
             "matplotlib not importable — apercu.png skipped "
@@ -1698,7 +1697,7 @@ def _write_apercu(
         ).fetchall()
     }
     handles = [
-        plt.Rectangle(
+        Rectangle(
             (0, 0),
             1,
             1,

@@ -24,6 +24,7 @@ from ..metadata import (
     InfoCurrentStoredData,
     StringColumnDataType,
 )
+from .deduction import DERIVED_SOURCE
 from .entities import EntityCatalog, load_entity_catalog, validate_catalog
 from .model import CANDIDATE_FIELD_NAMES, DEFAULT_RULES_VERSION, stable_hash
 from .reports import write_csv_atomic
@@ -172,6 +173,47 @@ def _geometry_available(candidate_rows: list[dict[str, Any]]) -> bool:
     return any(_geometry_ok(candidate) for candidate in candidate_rows)
 
 
+def _is_commune_fusion(
+    row: Mapping[str, Any],
+    direct_edges: list[EventEdge],
+    model: EventModel,
+) -> bool:
+    """Whether an event is a qualified fusion inside the French communes.
+
+    A fusion does not make the new commune's geometry a valid contour for
+    each former commune.  The French candidate builder can instead provide
+    an exact associated contour or a difference against the associated
+    contours.  Keep those source candidates attached to the former commune;
+    never turn the successor's complete geometry into a graph proposal.
+    """
+
+    return bool(
+        direct_edges
+        and row.get("registry_key") == "insee_communes"
+        and direct_edges[0].operation == "fusion"
+        and all(
+            model.rows[edge.target_key].get("registry_key") == "insee_communes"
+            for edge in direct_edges
+        )
+    )
+
+
+def _is_partition_candidate(candidate: Mapping[str, Any]) -> bool:
+    return candidate.get("match_method") in {
+        "partition_validated",
+        "partition_candidate",
+    }
+
+
+def _is_former_colony_commune(row: Mapping[str, Any]) -> bool:
+    """Identify the COG commune rows covered by the three protectorates."""
+
+    return bool(
+        row.get("registry_key") == "insee_communes"
+        and row.get("location_typology") in {"algerie", "maroc", "tunisie"}
+    )
+
+
 def _frontier_row(row: Mapping[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "entity_key": row["entity_key"],
@@ -223,11 +265,21 @@ def make_historical_proposals(
     *,
     rules_version: str = DEFAULT_RULES_VERSION,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Create proposals with complete direct and terminal successor frontiers."""
+    """Create proposals with complete direct and terminal successor frontiers.
+
+    French commune fusions and source partitions reuse candidates attached to
+    the historical entity itself; event-only proposals retain successor
+    frontiers for human review.
+    """
 
     model = build_event_model(catalog)
     candidates_by_entity: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for candidate in candidate_info:
+        # Graph clones and automatic deductions are not review evidence for
+        # another historical proposal.  They must not make a frontier look
+        # complete or be cloned into a new annotation case.
+        if candidate.get("source") in {"cog_graph", DERIVED_SOURCE}:
+            continue
         if candidate.get("entity_key"):
             candidates_by_entity[candidate["entity_key"]].append(dict(candidate))
     proposals: list[dict[str, Any]] = []
@@ -243,6 +295,49 @@ def make_historical_proposals(
         for event_uri in event_uris:
             direct_edges = [edge for edge in outgoing if edge.event_uri == event_uri]
             direct_keys = sorted({edge.target_key for edge in direct_edges})
+            commune_fusion = _is_commune_fusion(row, direct_edges, model)
+            direct_candidates = [
+                candidate
+                for candidate in candidates_by_entity.get(entity_key, [])
+                if candidate.get("source") != "cog_graph"
+            ]
+            partition_candidates = [
+                candidate
+                for candidate in direct_candidates
+                if row.get("registry_key") == "insee_communes"
+                and _is_partition_candidate(candidate)
+            ]
+            former_colony_commune = bool(
+                _is_former_colony_commune(row)
+                and direct_edges
+                and direct_edges[0].operation not in {"renaming", "continuity"}
+            )
+            source_based = bool(
+                commune_fusion
+                or (
+                    direct_edges
+                    and (partition_candidates or former_colony_commune)
+                )
+            )
+            # Graph-derived candidates are excluded here as well as in
+            # materialize.py: a historical entity must never inherit its own
+            # graph clone as evidence for another proposal.  For a commune
+            # partition, use only that source-specific partition; for a
+            # French fusion, retain all of its direct source alternatives.
+            # Non-commune partitions keep the legacy event-only behavior.
+            if commune_fusion:
+                source_candidates = direct_candidates
+            elif source_based:
+                source_candidates = partition_candidates
+            else:
+                source_candidates = []
+            source_candidate_ids = sorted(
+                {
+                    candidate_id
+                    for candidate in source_candidates
+                    if (candidate_id := candidate.get("candidate_id"))
+                }
+            )
             paths, terminals, cycle = _paths(model, entity_key)
             direct_frontier = [
                 _frontier_row(model.rows[key], candidates_by_entity.get(key, []))
@@ -262,7 +357,17 @@ def make_historical_proposals(
                 reason = "no successor event; no geometry deduction is allowed"
             else:
                 operation = direct_edges[0].operation
-                if any(not edge.qualified for edge in direct_edges):
+                if source_based and not _geometry_available(source_candidates):
+                    # The successor's full contour is not a fallback for an
+                    # unknown historical shape.  Leave the case visible, but
+                    # incomplete until a source-specific candidate exists.
+                    status = "incomplete"
+                    reason = (
+                        "no valid source contour candidate for the former commune"
+                        if row.get("entity_type") == "communes"
+                        else "no valid source contour candidate for the historical entity"
+                    )
+                elif any(not edge.qualified for edge in direct_edges):
                     status = "needs_review"
                     reason = "event is ambiguous or crosses entity types"
                 elif missing:
@@ -276,14 +381,21 @@ def make_historical_proposals(
                     # final contours, even when every geometry is present.
                     status = "needs_review"
                     reason = "historical filiation requires human review"
-            candidate_ids = sorted(
-                {
-                    candidate_id
-                    for key in required_keys
-                    for candidate in candidates_by_entity.get(key, [])
-                    if (candidate_id := candidate.get("candidate_id"))
-                }
-            )
+            if source_based:
+                # These IDs belong to the historical entity itself.  In
+                # particular, adminexpress_difference is the new commune
+                # minus the associated commune(s), and a partition candidate
+                # is the validated Voronoi cell, not the country contour.
+                candidate_ids = source_candidate_ids
+            else:
+                candidate_ids = sorted(
+                    {
+                        candidate_id
+                        for key in required_keys
+                        for candidate in candidates_by_entity.get(key, [])
+                        if (candidate_id := candidate.get("candidate_id"))
+                    }
+                )
             proposal = {
                 # The complete proposal body is hashed below.  In
                 # particular, a changed successor frontier or a newly missing
@@ -299,7 +411,13 @@ def make_historical_proposals(
                 "event_uri": event_uri,
                 "graph_path": json.dumps(paths, ensure_ascii=False, sort_keys=True),
                 "operation": operation,
-                "evidence_level": "event_only" if direct_edges else "none",
+                "evidence_level": (
+                    "commune_fusion_source"
+                    if commune_fusion
+                    else "partition_source"
+                    if source_based
+                    else "event_only" if direct_edges else "none"
+                ),
                 "status": status,
                 "successor_frontier": json.dumps(direct_frontier, ensure_ascii=False, sort_keys=True, default=str),
                 "terminal_frontier": json.dumps(terminal_frontier, ensure_ascii=False, sort_keys=True, default=str),
@@ -339,7 +457,11 @@ def _add_graph_candidates(
     output_dir: Path,
     proposals: list[dict[str, Any]],
 ) -> None:
-    """Attach proposal successors as review-only candidates of the target row."""
+    """Attach event-only proposal successors as review-only target candidates.
+
+    Source-based fusion/partition proposals already have direct candidates and
+    deliberately do not create graph clones.
+    """
 
     # A standalone step-17 invocation may have created a view from Parquet;
     # materialize it before applying the idempotent graph-candidate update.
@@ -349,6 +471,13 @@ def _add_graph_candidates(
         connection.execute("CREATE TEMPORARY TABLE contour_candidates AS SELECT * FROM contour_candidates_source")
         connection.execute("DROP VIEW contour_candidates_source")
     connection.execute("DELETE FROM contour_candidates WHERE source = 'cog_graph'")
+    derived_entities = {
+        row[0]
+        for row in connection.execute(
+            "SELECT DISTINCT entity_key FROM contour_candidates WHERE source = ?",
+            [DERIVED_SOURCE],
+        ).fetchall()
+    }
     connection.execute("DROP TABLE IF EXISTS historical_proposal_candidate_links")
     connection.execute(
         """
@@ -364,6 +493,18 @@ def _add_graph_candidates(
     )
     links: list[tuple[str, ...]] = []
     for proposal in proposals:
+        if proposal.get("entity_key") in derived_entities:
+            # A deduction is already the selected automatic evidence for this
+            # row; a graph clone would only recreate an artificial alternative.
+            continue
+        if proposal.get("evidence_level") in {
+            "commune_fusion_source",
+            "partition_source",
+        }:
+            # The source candidates are already bound to the historical
+            # entity.  Cloning a successor geometry here would create a second,
+            # contradictory alternative (country/successor versus source cell).
+            continue
         for source_candidate_id in json.loads(proposal.get("candidate_ids") or "[]"):
             links.append(
                 (

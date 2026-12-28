@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -23,6 +24,12 @@ from ..metadata import (
     GeoParquetFileMetadata,
     InfoCurrentStoredData,
     StringColumnDataType,
+)
+from .deduction import (
+    DERIVED_MATCH_METHODS,
+    DERIVED_SOURCE,
+    apply_historical_deductions,
+    plan_historical_deductions,
 )
 from .entities import (
     EntityCatalog,
@@ -43,6 +50,7 @@ from .model import (
 )
 from .reports import annual_delta_rows, write_csv_atomic
 from .store import (
+    canonicalize_candidate_table,
     create_candidate_table,
     insert_candidate_rows_sql,
     register_candidate_parquet,
@@ -58,7 +66,7 @@ AUTO_MATCH_METHODS = frozenset(
         "curated_element_exact",
         "partition_validated",
     }
-)
+) | DERIVED_MATCH_METHODS
 ALLOWED_GEOMETRY_TYPES = frozenset({"POINT", "POLYGON", "MULTIPOLYGON"})
 
 
@@ -1106,6 +1114,54 @@ class ResolutionResult:
     output_paths: dict[str, Path]
 
 
+def _derivation_blocked_targets(
+    catalog: EntityCatalog,
+    candidate_info: Iterable[Mapping[str, Any]],
+    computation: AssignmentComputation,
+    decisions: Iterable[Mapping[str, Any]],
+) -> set[str]:
+    """Protect explicit human review and already ambiguous direct evidence."""
+
+    rows = {row["entity_key"]: row for row in catalog.rows}
+    decision_uris = {
+        decision.get("entity_uri")
+        for decision in decisions
+        if decision.get("entity_uri") is not None
+    }
+    blocked = {
+        key for key, row in rows.items() if row.get("entity_uri") in decision_uris
+    }
+    groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for candidate in candidate_info:
+        entity_key = candidate.get("entity_key")
+        if (
+            isinstance(entity_key, str)
+            and entity_key in rows
+            and candidate.get("source") != DERIVED_SOURCE
+        ):
+            groups[entity_key].append(candidate)
+    for entity_key, group in groups.items():
+        if entity_key in computation.resolved:
+            continue
+        usable = [
+            candidate
+            for candidate in group
+            if candidate.get("geometry_present", True) is True
+            and candidate.get("geometry_valid") is not False
+            and candidate.get("status") not in {"incomplete", "invalid"}
+        ]
+        if len(usable) > 1:
+            blocked.add(entity_key)
+        elif usable and (
+            usable[0].get("match_method") not in AUTO_MATCH_METHODS
+            or usable[0].get("status") == "needs_review"
+        ):
+            # Do not use a new graph deduction to bypass a fuzzy, partition
+            # or otherwise explicitly review-requiring direct candidate.
+            blocked.add(entity_key)
+    return blocked
+
+
 def resolve_contour_candidates(
     duckdb_connection: duckdb.DuckDBPyConnection,
     current_stored_data: InfoCurrentStoredData,
@@ -1125,25 +1181,80 @@ def resolve_contour_candidates(
     _ingest_admin_express(duckdb_connection)
     _ingest_normalized_candidates(duckdb_connection, current_stored_data, "contour_candidates_osm")
     _ingest_normalized_candidates(duckdb_connection, current_stored_data, "contour_candidates_ohm")
+    _ingest_normalized_candidates(
+        duckdb_connection, current_stored_data, "contour_candidates_french_communes"
+    )
     _ingest_partitions(duckdb_connection, current_stored_data)
     validate_candidate_geometries(duckdb_connection)
-    candidate_path = write_candidate_parquet(
-        duckdb_connection, output_dir / "contour_candidates.parquet", "contour_candidates"
-    )
-    register_candidate_parquet(current_stored_data, "contour_candidates", candidate_path)
-    candidate_info = load_candidate_info(duckdb_connection)
+    canonicalize_candidate_table(duckdb_connection, "contour_candidates")
     current_decisions = load_review_decisions(
         review_file, rules_version=rules_version
     )
     annual_decisions = previous_review_decisions(
         previous_manifest, rules_version=rules_version
     )
-    decisions = merge_review_decisions(current_decisions, annual_decisions)
+    decisions = list(
+        merge_review_decisions(current_decisions, annual_decisions)
+    )
     previous_candidate_hashes = (
         previous_manifest.get("candidate_hashes", {})
         if previous_manifest is not None
         else None
     )
+    candidate_info = load_candidate_info(duckdb_connection)
+    computation = compute_assignments(
+        catalog,
+        candidate_info,
+        decisions=decisions,
+        rules_version=rules_version,
+        previous_candidate_hashes=previous_candidate_hashes,
+        check_missing_decisions=False,
+    )
+
+    # A deduction can become a known source for a later link in the history
+    # graph.  Re-resolve after each batch so chains propagate to a fixed point,
+    # while attempted specs prevent invalid deductions from being retried.
+    attempted: set[str] = set()
+    while True:
+        blocked_targets = _derivation_blocked_targets(
+            catalog, candidate_info, computation, decisions
+        )
+        specs = plan_historical_deductions(
+            catalog,
+            candidate_info,
+            computation.resolved,
+            blocked_targets=blocked_targets,
+            attempted=attempted,
+        )
+        if not specs:
+            break
+        attempted.update(spec.spec_id for spec in specs)
+        inserted = apply_historical_deductions(duckdb_connection, specs)
+        if not inserted:
+            break
+        canonicalize_candidate_table(duckdb_connection, "contour_candidates")
+        validate_candidate_geometries(duckdb_connection)
+        candidate_info = load_candidate_info(duckdb_connection)
+        updated = compute_assignments(
+            catalog,
+            candidate_info,
+            decisions=decisions,
+            rules_version=rules_version,
+            previous_candidate_hashes=previous_candidate_hashes,
+            check_missing_decisions=False,
+        )
+        if set(updated.resolved) == set(computation.resolved):
+            computation = updated
+            break
+        computation = updated
+
+    candidate_path = write_candidate_parquet(
+        duckdb_connection, output_dir / "contour_candidates.parquet", "contour_candidates"
+    )
+    register_candidate_parquet(current_stored_data, "contour_candidates", candidate_path)
+    # The Parquet canonicalization is idempotent, but reload once more so the
+    # assignments and all hashed decision bindings describe the exported rows.
+    candidate_info = load_candidate_info(duckdb_connection)
     computation = compute_assignments(
         catalog,
         candidate_info,

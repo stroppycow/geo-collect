@@ -1,19 +1,36 @@
-/* global L */
+/* global L, vis */
 (() => {
   'use strict';
 
   const state = {
-    items: [],
+    item: null,
+    navigation: {},
     counts: {},
-    filtered: [],
-    selectedId: null,
-    visibleCount: 250,
+    sources: new Set(),
+    filters: { status: 'all', source: 'all', category: 'all', q: '' },
     map: null,
     overlay: null,
-    sources: new Set(),
-    geometryCache: new Map(),
-    geometryRequests: new Set(),
+    contourLayers: new Map(),
+    network: null,
+    component: null,
+    graphMode: 'qualified',
+    graphLayout: 'hierarchical',
+    graphVisible: true,
+    categories: [],
+    selectedNodeId: null,
+    selectedNodeIds: new Set(),
+    nodeCandidates: new Map(),
+    candidateVisibility: new Map(),
+    nodeRequestSerials: new Map(),
+    requestSerial: 0,
+    componentSerial: 0,
+    nodeSerial: 0,
   };
+
+  const COMPARISON_COLORS = ['#7655b5', '#0072b2', '#008b8b', '#c45a9a', '#8a6d1d', '#4c78a8'];
+  const MAX_COMPARISON_NODES = 6;
+  const MAX_VISIBLE_CONTEXT_CANDIDATES = 12;
+  const DEFAULT_CONTEXT_CANDIDATES = 2;
 
   const byId = (id) => document.getElementById(id);
   const esc = (value) => String(value ?? '')
@@ -26,9 +43,93 @@
     const match = window.location.pathname.match(/^(.*\/proxy\/\d+)(?:\/|$)/);
     return `${match ? match[1] : ''}${path}`;
   };
-  const itemById = (id) => state.items.find((item) => item.item_id === id);
-  const selected = () => itemById(state.selectedId);
   const statusLabel = (decision) => decision === 'accept' ? 'accepté' : decision === 'reject' ? 'rejeté' : 'à arbitrer';
+  const shortIdentifier = (value, length = 12) => {
+    const text = String(value || '');
+    return text.length > length ? `${text.slice(0, length)}…` : text;
+  };
+  const proposalOperationLabels = {
+    fusion: 'Fusion',
+    division: 'Division',
+    renaming: 'Changement de nom',
+    changement_de_statut: 'Changement de statut',
+    no_successor: 'Pas de successeur',
+    replace: 'Remplacement',
+  };
+  const proposalStatusLabels = {
+    needs_review: 'à arbitrer',
+    incomplete: 'incomplet',
+    proposed: 'proposée',
+    accepted: 'acceptée',
+    rejected: 'rejetée',
+  };
+  const proposalReasonLabels = {
+    'historical filiation requires human review': 'Filiation historique à vérifier manuellement',
+    'event is ambiguous or crosses entity types': 'Événement ambigu ou changeant de type d’entité',
+    'required successor geometry is missing': 'Géométrie du successeur manquante',
+    'no successor event; no geometry deduction is allowed': 'Aucun événement successeur ; aucune déduction géométrique autorisée',
+  };
+
+  function candidateIsProposal(candidate) {
+    return Boolean(candidate && (
+      candidate.source === 'cog_graph'
+      || String(candidate.source_id || '').startsWith('graph:')
+      || String(candidate.derivation || '').includes('historical_graph_proposal')
+    ));
+  }
+
+  function proposalIdForCandidate(candidate) {
+    const match = String(candidate?.source_id || '').match(/^graph:([^:]+):/);
+    return match?.[1] || null;
+  }
+
+  function currentCandidateIsProposal(item = state.item) {
+    return Boolean(item?.candidate && (
+      candidateIsProposal(item.candidate) || (item.proposals || []).length > 0
+    ));
+  }
+
+  function candidateHasProposalRole(candidate) {
+    return candidateIsProposal(candidate) || Boolean(
+      candidate
+      && candidate.candidate_id === state.item?.candidate_id
+      && currentCandidateIsProposal(state.item)
+    );
+  }
+
+  function currentRoleLabel(item = state.item) {
+    if (!item?.candidate) return 'Aucun candidat';
+    return currentCandidateIsProposal(item) ? 'Proposition' : 'Candidat de source';
+  }
+
+  function currentContourLabel(item = state.item) {
+    if (!currentCandidateIsProposal(item)) return 'CAS';
+    if (item?.entity_key && state.nodeCandidates.has(item.entity_key) && candidateHasProposalRole(item.candidate)) {
+      return `CAS·P${candidateOrdinal(item.candidate, item.entity_key, true)}`;
+    }
+    const proposals = item?.proposals || [];
+    const proposalId = proposalIdForCandidate(item?.candidate);
+    const index = proposals.findIndex((proposal) => proposal.proposal_id === proposalId);
+    if (index >= 0) return `CAS·P${index + 1}`;
+    return proposals.length === 1 ? 'CAS·P1' : 'CAS·P?';
+  }
+
+  function proposalOperationLabel(operation) {
+    return proposalOperationLabels[operation] || operation || 'Proposition';
+  }
+
+  function proposalStatusLabel(status) {
+    return proposalStatusLabels[status] || status || 'statut inconnu';
+  }
+
+  function proposalReasonLabel(reason) {
+    return proposalReasonLabels[reason] || reason || '';
+  }
+
+  function contourRoleLabel(role) {
+    return role === 'proposal' ? 'Proposition' : 'Contour de contexte';
+  }
+
   const alertLabels = {
     approximation_documentee: 'approximation documentée',
     geom_ponctuelle: 'géométrie ponctuelle',
@@ -47,219 +148,197 @@
     element.classList.toggle('error', error);
     element.classList.remove('hidden');
     window.clearTimeout(toast.timer);
-    toast.timer = window.setTimeout(() => element.classList.add('hidden'), 5000);
+    toast.timer = window.setTimeout(() => element.classList.add('hidden'), 5500);
   }
 
-  async function loadData() {
-    const response = await fetch(apiUrl('/api/entities'), { cache: 'no-store' });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || `Erreur HTTP ${response.status}`);
-    }
-    const payload = await response.json();
-    state.items = (payload.items || []).map((item) => {
-      if (item.candidate && state.geometryCache.has(item.item_id)) {
-        item.candidate.geometry = state.geometryCache.get(item.item_id);
-        item.candidate.geometry_loaded = true;
-      }
-      return item;
+  async function fetchJson(path, options = {}) {
+    const response = await fetch(apiUrl(path), { cache: 'no-store', ...options });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `Erreur HTTP ${response.status}`);
+    return payload;
+  }
+
+  function filterQuery() {
+    const params = new URLSearchParams({
+      status: state.filters.status,
+      source: state.filters.source,
+      category: state.filters.category || 'all',
+      q: state.filters.q,
     });
-    state.counts = payload.counts || {};
-    state.sources = new Set(state.items.map((item) => item.candidate?.source).filter(Boolean));
-    populateSources();
-    applyFilters(false);
-    updateProgress();
-    renderDashboard();
-    await ensureGeometries(state.filtered.slice(0, state.visibleCount), true);
+    return params.toString();
   }
 
-  function applyCachedGeometry(item) {
-    if (!item.candidate || !state.geometryCache.has(item.item_id)) return;
-    item.candidate.geometry = state.geometryCache.get(item.item_id);
-    item.candidate.geometry_loaded = true;
-  }
-
-  async function ensureGeometries(items, fitSelected = false) {
-    const missing = items.filter((item) => {
-      if (!item.candidate || item.candidate.geometry_loaded) return false;
-      if (item.candidate.geometry_present === false || item.candidate.geometry_valid === false) {
-        state.geometryCache.set(item.item_id, null);
-        item.candidate.geometry = null;
-        item.candidate.geometry_loaded = true;
-        return false;
-      }
-      if (state.geometryCache.has(item.item_id)) {
-        applyCachedGeometry(item);
-        return false;
-      }
-      return !state.geometryRequests.has(item.item_id);
-    });
-    if (!missing.length) {
-      if (fitSelected) renderMap(true);
-      return;
-    }
-    missing.forEach((item) => state.geometryRequests.add(item.item_id));
-    const fetchGeometry = async (item) => {
-      const response = await fetch(
-        apiUrl(`/api/geometry/${encodeURIComponent(item.item_id)}`),
-        { cache: 'no-store' },
-      );
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.error || `Erreur HTTP ${response.status}`);
-      }
-      const payload = await response.json();
-      const geometry = payload.geometry || null;
-      state.geometryCache.set(item.item_id, geometry);
-      item.candidate.geometry = geometry;
-      item.candidate.geometry_loaded = true;
-    };
-    try {
-      // Keep the stdlib server responsive: at most 50 geometry requests at
-      // once, rather than opening one thread per visible row.
-      for (let start = 0; start < missing.length; start += 50) {
-        await Promise.all(missing.slice(start, start + 50).map(fetchGeometry));
-      }
-    } catch (error) {
-      toast(error.message || String(error), true);
-    } finally {
-      missing.forEach((item) => state.geometryRequests.delete(item.item_id));
-    }
-    renderMap(false);
-    if (fitSelected) renderMap(true);
-  }
-
-  function filtersChanged() {
-    applyFilters();
-    void ensureGeometries(state.filtered.slice(0, state.visibleCount));
-  }
-
-  function populateSources() {
+  function populateSources(sources) {
+    state.sources = new Set(sources || []);
     const select = byId('source-filter');
-    const current = select.value;
-    select.innerHTML = '<option value="all">Toutes</option>' + [...state.sources].sort()
+    const current = state.filters.source;
+    select.innerHTML = '<option value="all">Toutes les sources</option>' + [...state.sources].sort()
       .map((source) => `<option value="${esc(source)}">${esc(source)}</option>`).join('');
     select.value = state.sources.has(current) ? current : 'all';
+    state.filters.source = select.value;
+  }
+
+  function populateCategories(categories) {
+    state.categories = categories || [];
+    const select = byId('category-filter');
+    const current = state.filters.category || 'all';
+    select.innerHTML = '<option value="all">Toutes les catégories</option>' + state.categories
+      .map((category) => `<option value="${esc(category.id)}">${esc(category.label)} (${category.undecided || 0} à arbitrer)</option>`)
+      .join('');
+    const available = new Set(state.categories.map((category) => category.id));
+    if (current !== 'all' && !available.has(current)) state.filters.category = 'all';
+    select.value = state.filters.category || 'all';
+    renderCategoryNavigation();
+  }
+
+  function renderCategoryNavigation() {
+    const list = byId('category-list');
+    if (!list) return;
+    const all = {
+      id: 'all',
+      label: 'Toutes les catégories',
+      items: state.counts.items || 0,
+      entities: state.counts.entities || 0,
+      undecided: state.counts.undecided || 0,
+      historical: state.counts.historical || 0,
+    };
+    const entries = [all, ...state.categories];
+    list.innerHTML = entries.map((category) => {
+      const active = (state.filters.category || 'all') === category.id;
+      const disabled = category.id !== 'all' && !category.items;
+      return `<button type="button" class="category-card ${active ? 'active' : ''}" data-category="${esc(category.id)}" ${disabled ? 'disabled' : ''}>
+        <span>${esc(category.label)}</span>
+        <strong>${category.undecided || 0} à arbitrer</strong>
+        <small>${category.items || 0} cas · ${category.entities || 0} entités${category.historical ? ` · ${category.historical} anciennes` : ''}</small>
+      </button>`;
+    }).join('');
+    list.querySelectorAll('[data-category]').forEach((button) => {
+      button.addEventListener('click', () => {
+        state.filters.category = button.dataset.category || 'all';
+        byId('category-filter').value = state.filters.category;
+        void loadCase();
+      });
+    });
+    byId('category-summary').textContent = `${state.counts.undecided || 0} cas restants · ${state.categories.length} catégories`;
+  }
+
+  function toggleCategoryNavigation() {
+    const navigation = document.querySelector('.category-navigation');
+    const button = byId('category-toggle');
+    const collapsed = navigation.classList.toggle('collapsed');
+    button.textContent = collapsed ? 'Afficher' : 'Masquer';
+    button.setAttribute('aria-expanded', String(!collapsed));
   }
 
   function updateProgress() {
     const counts = state.counts;
-    const total = counts.items ?? state.items.length;
     const decided = (counts.accepted || 0) + (counts.rejected || 0);
-    byId('global-progress').textContent = `${decided}/${total} arbitrés · ${counts.undecided || 0} restants`;
+    byId('global-progress').textContent = `${decided}/${counts.items || 0} arbitrés · ${counts.undecided || 0} restants`;
+    const navigation = state.navigation || {};
+    byId('case-position').textContent = navigation.outside_filters
+      ? `Cas hors filtre · ${navigation.total || 0} cas correspondants`
+      : navigation.total
+        ? `Cas ${navigation.position || 0}/${navigation.total}`
+        : 'Aucun cas';
+    byId('previous-case').disabled = !navigation.previous_id;
+    byId('next-case').disabled = !navigation.next_id;
   }
 
-  function applyFilters(resetPage = true) {
-    const query = byId('search').value.trim().toLocaleLowerCase('fr');
-    const status = byId('status-filter').value;
-    const source = byId('source-filter').value;
-    state.filtered = state.items.filter((item) => {
-      const candidate = item.candidate || {};
-      const entity = item.entity || {};
-      const haystack = [
-        entity.label, entity.insee_code, entity.iso3, item.entity_uri,
-        item.candidate_id, candidate.source, candidate.source_id,
-        ...(item.reasons || []), ...(item.alertes || []), item.note,
-      ].join(' ').toLocaleLowerCase('fr');
-      if (query && !haystack.includes(query)) return false;
-      if (source !== 'all' && candidate.source !== source) return false;
-      if (status === 'accept' && item.decision !== 'accept') return false;
-      if (status === 'reject' && item.decision !== 'reject') return false;
-      if (status === 'undecided' && item.decision !== null) return false;
-      if (status === 'alerts' && !(item.alertes || []).length) return false;
-      if (status === 'invalid' && item.can_accept) return false;
-      return true;
-    });
-    if (resetPage) state.visibleCount = 250;
-    if (state.selectedId && !state.filtered.some((item) => item.item_id === state.selectedId)) {
-      state.selectedId = state.filtered[0]?.item_id || null;
-    }
-    if (!state.selectedId && state.filtered.length) state.selectedId = state.filtered[0].item_id;
-    renderList();
-    renderMap(false);
-    renderDetail();
-  }
-
-  function renderList() {
-    const visible = state.filtered.slice(0, state.visibleCount);
-    byId('list-count').textContent = `${state.filtered.length} élément${state.filtered.length > 1 ? 's' : ''}`;
-    byId('show-more').classList.toggle('hidden', state.visibleCount >= state.filtered.length);
-    byId('show-more').textContent = `Afficher plus (${state.filtered.length - state.visibleCount} restants)`;
-    const list = byId('entity-list');
-    if (!visible.length) {
-      list.innerHTML = '<div class="empty-detail">Aucun candidat ne correspond aux filtres.</div>';
-      return;
-    }
-    list.innerHTML = visible.map((item) => {
-      const entity = item.entity || {};
-      const candidate = item.candidate || {};
-      const alerts = (item.alertes || []).map((alert) => `<span class="badge alert">${esc(alertLabels[alert] || alert)}</span>`).join('');
-      const decision = `<span class="badge ${esc(item.decision || 'pending')}">${esc(statusLabel(item.decision))}</span>`;
-      return `<button type="button" class="entity-row ${item.item_id === state.selectedId ? 'selected' : ''}" data-item-id="${esc(item.item_id)}">
-        <span class="row-title"><span>${esc(entity.label || item.entity_uri)}</span><span>${esc(entity.insee_code || '')}</span></span>
-        <span class="row-meta">${esc(entity.start_date || 'période inconnue')} → ${esc(entity.end_date || 'présent')}<br>${esc(candidate.source || 'source inconnue')} · ${esc(candidate.source_period || 'période source absente')}</span>
-        <span class="row-badges">${decision}${alerts}</span>
-      </button>`;
-    }).join('');
-    list.querySelectorAll('[data-item-id]').forEach((row) => {
-      row.addEventListener('click', () => selectItem(row.dataset.itemId, false));
-    });
-  }
-
-  function geometryColor(item) {
-    if (item.decision === 'accept') return '#21874a';
-    if (item.decision === 'reject') return '#c43245';
-    return item.can_accept ? '#3478c9' : '#7b8492';
-  }
-
-  function renderMap(fit = false) {
-    if (!state.map || !window.L) return;
-    if (state.overlay) state.overlay.remove();
-    state.overlay = L.featureGroup().addTo(state.map);
-    const visible = state.filtered.slice(0, state.visibleCount);
-    const selectedItem = selected();
-    const items = selectedItem && !visible.some((item) => item.item_id === selectedItem.item_id)
-      ? [...visible, selectedItem] : visible;
-    let selectedLayer = null;
-    items.forEach((item) => {
-      if (item.candidate?.geometry_loaded === false) return;
-      const geometry = item.candidate?.geometry;
-      if (!geometry) return;
-      const color = geometryColor(item);
-      const layer = L.geoJSON(geometry, {
-        style: { color, weight: item.item_id === state.selectedId ? 3 : 1.5, fillColor: color, fillOpacity: 0.18 },
-        pointToLayer: (_feature, latlng) => L.circleMarker(latlng, { radius: 5, color, fillColor: color, fillOpacity: 0.65 }),
-      });
-      layer.annotationItemId = item.item_id;
-      layer.bindTooltip(`${esc(item.entity?.label || item.entity_uri)} — ${esc(statusLabel(item.decision))}`);
-      layer.on('click', () => selectItem(item.item_id, false));
-      state.overlay.addLayer(layer);
-      if (item.item_id === state.selectedId) selectedLayer = layer;
-    });
-    if (fit) fitMap(selectedLayer);
-  }
-
-  function fitMap(layer = null) {
-    if (!state.map || !window.L) return;
-    const target = layer || state.overlay;
-    if (!target) return;
+  async function loadCase(itemId = null) {
+    const serial = ++state.requestSerial;
+    const path = itemId ? `/api/case/${encodeURIComponent(itemId)}` : '/api/case/next';
     try {
-      const bounds = target.getBounds();
-      if (bounds.isValid()) state.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 12 });
-    } catch (_error) {
-      // A point or an empty geometry has no usable bounds; keep the map still.
+      const payload = await fetchJson(`${path}?${filterQuery()}`);
+      if (serial !== state.requestSerial) return;
+      state.item = payload.item;
+      state.navigation = payload.navigation || {};
+      state.counts = payload.counts || {};
+      state.component = null;
+      state.selectedNodeId = null;
+      state.selectedNodeIds.clear();
+      state.candidateVisibility.clear();
+      populateSources(payload.sources || []);
+      populateCategories(payload.categories || []);
+      renderAll();
+      if (state.item && state.graphVisible) await loadComponent();
+    } catch (error) {
+      if (serial === state.requestSerial) toast(error.message || String(error), true);
     }
+  }
+
+  async function loadComponent() {
+    const item = state.item;
+    if (!item || !state.graphVisible) return;
+    const serial = ++state.componentSerial;
+    try {
+      const payload = await fetchJson(
+        `/api/cases/${encodeURIComponent(item.item_id)}/component?mode=${encodeURIComponent(state.graphMode)}`,
+      );
+      if (serial !== state.componentSerial || state.item?.item_id !== item.item_id) return;
+      state.component = payload;
+      renderGraph();
+      renderGraphWarning();
+      renderTimeline();
+    } catch (error) {
+      toast(error.message || String(error), true);
+    }
+  }
+
+  function renderAll() {
+    updateProgress();
+    renderCategoryNavigation();
+    renderDetail();
+    renderMap(true);
+    renderGraphVisibility();
+    renderGraph();
+    renderGraphWarning();
+    renderTimeline();
+    renderNodeDetail();
+  }
+
+  function proposalListHtml(item) {
+    const proposals = item.proposals || [];
+    if (!proposals.length) return '<p class="muted">Aucune proposition historique liée à ce cas.</p>';
+    const currentProposalId = proposalIdForCandidate(item.candidate);
+    return `<ol class="proposal-list">${proposals.map((proposal, index) => {
+      const isCurrent = Boolean(item.candidate_id && item.candidate) && (currentProposalId
+        ? proposal.proposal_id === currentProposalId
+        : proposals.length === 1);
+      return `<li class="proposal-item ${isCurrent ? 'current' : ''}">
+        <span class="proposal-index">P${index + 1}</span>
+        <div class="proposal-copy">
+          <div class="proposal-title"><strong>${esc(proposalOperationLabel(proposal.operation))}</strong>
+            <span class="status-badge">${esc(proposalStatusLabel(proposal.status))}</span>
+            ${isCurrent ? '<span class="current-marker">candidat courant</span>' : ''}</div>
+          ${proposal.reason ? `<p>${esc(proposalReasonLabel(proposal.reason))}</p>` : ''}
+          <code title="${esc(proposal.proposal_id || '')}">${esc(shortIdentifier(proposal.proposal_id, 16))}</code>
+        </div>
+      </li>`;
+    }).join('')}</ol>`;
   }
 
   function renderDetail() {
     const panel = byId('detail');
-    const item = selected();
+    const item = state.item;
     if (!item) {
-      panel.innerHTML = '<div class="empty-detail">Sélectionne un candidat dans la liste ou sur la carte.</div>';
+      panel.innerHTML = '<div class="empty-detail">Aucun cas ne correspond aux filtres.</div>';
       return;
     }
     const entity = item.entity || {};
     const candidate = item.candidate;
+    const proposals = item.proposals || [];
+    const currentProposal = currentCandidateIsProposal(item);
+    const proposalCountLabel = proposals.length
+      ? `${proposals.length} proposition${proposals.length > 1 ? 's' : ''} liée${proposals.length > 1 ? 's' : ''}`
+      : currentProposal ? 'Proposition graphique identifiée' : 'Aucune proposition historique';
+    const caseSummaryHelp = candidate?.geometry
+      ? `Le contour <strong>${esc(currentContourLabel(item))}</strong> est en trait épais. Les propositions de contexte sont en pointillés ; les autres contours de contexte sont en trait fin.`
+      : 'Aucun contour complet n’est disponible pour ce cas.';
+    const caseSummary = `<div class="case-role-summary ${currentProposal ? 'proposal' : 'source'}">
+      <div class="case-role-summary-heading"><span class="role-badge ${currentProposal ? 'proposal' : 'source'}">${esc(currentRoleLabel(item))}</span><strong>${esc(proposalCountLabel)}</strong></div>
+      <p>${caseSummaryHelp}</p>
+    </div>`;
+    const categoryLabel = item.category_label || entity.category_label || item.entity_type || 'Catégorie à qualifier';
     const alerts = (item.alertes || []).map((alert) => `<li>${esc(alertLabels[alert] || alert)} <code>${esc(alert)}</code></li>`).join('');
     const bindingComplete = Boolean(item.entity_uri && item.cog_row_hash && item.candidate_id && item.candidate_hash);
     const stale = Boolean(item.stale_binding || item.conflicting_hashes?.length);
@@ -270,40 +349,45 @@
       : !candidate ? 'Le candidat n’a pas été retrouvé dans la table des candidats.'
         : stale ? 'La liaison entity/COG/candidat est obsolète ou en conflit : accepter ou rejeter est bloqué.' : '';
     const candidateDetails = candidate ? `
-      <dl>
+      <details class="technical-details"><summary>Détails techniques et provenance</summary><dl>
         <dt>Source</dt><dd>${esc(candidate.source || '—')} <code>${esc(candidate.source_id || '')}</code></dd>
         <dt>Période</dt><dd>${esc(candidate.source_period || 'absente')}</dd>
         <dt>Temporalité</dt><dd>${item.period_compatible ? 'compatible avec la ligne COG' : 'override humain possible, à justifier dans la note'}</dd>
         <dt>Dates</dt><dd>${esc(candidate.source_start_date || '—')} → ${esc(candidate.source_end_date || 'ouvert')}</dd>
-        <dt>Aire</dt><dd>${candidate.area_km2 == null ? '—' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`}</dd>
+        <dt>Aire</dt><dd>${candidate.area_km2 == null ? 'calcul à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`}</dd>
         <dt>Type</dt><dd>${esc(candidate.geometry_type || '—')} · CRS ${esc(candidate.crs || '—')}</dd>
         <dt>Statut</dt><dd>${esc(candidate.status || '—')} ${candidate.approximation ? '· approximation documentée' : ''}</dd>
         <dt>Méthode</dt><dd>${esc(candidate.derivation || candidate.match_method || '—')}</dd>
         <dt>Hash géométrie</dt><dd><code>${esc(candidate.geometry_hash || '—')}</code></dd>
-        <dt>Snapshot source</dt><dd><code>${esc(candidate.source_snapshot || '—')}</code></dd>
+        <dt>Snapshot</dt><dd><code>${esc(candidate.source_snapshot || '—')}</code></dd>
         <dt>Hash source</dt><dd><code>${esc(candidate.source_hash || '—')}</code></dd>
-      </dl>` : '<p>Aucune géométrie ou aucun candidat associé.</p>';
+        <dt>Géométrie</dt><dd>${candidate.geometry ? 'complète, non simplifiée' : 'non disponible pour affichage'}</dd>
+      </dl></details>` : '<p>Aucun candidat associé.</p>';
     panel.innerHTML = `
       <h2 class="detail-title">${esc(entity.label || item.entity_uri)}</h2>
       <div class="detail-subtitle">${esc(entity.insee_code || item.entity_uri)} · ${esc(entity.start_date || '—')} → ${esc(entity.end_date || 'présent')}<br>
+        <span class="category-badge">${esc(categoryLabel)}</span>${item.historical ? '<span class="badge historical">ancienne entité</span>' : ''}${state.navigation?.outside_filters ? '<span class="badge alert">cas ouvert hors des filtres</span>' : ''}<br>
         <a href="${esc(item.entity_uri)}" target="_blank" rel="noreferrer">${esc(item.entity_uri)}</a></div>
-      <div class="row-badges"><span class="badge ${esc(item.decision || 'pending')}">${esc(statusLabel(item.decision))}</span>
+      ${caseSummary}
+      <div><span class="badge ${esc(item.decision || 'current')}">${esc(statusLabel(item.decision))}</span>
         ${item.can_accept ? '<span class="badge accept">acceptation possible</span>' : '<span class="badge alert">acceptation bloquée</span>'}</div>
       ${alerts ? `<div class="detail-section"><h3>Alertes</h3><ul class="alert-list">${alerts}</ul></div>` : ''}
-      <div class="detail-section"><h3>Candidat arbitrable</h3>${candidateDetails}
+      <div class="detail-section candidate-section"><h3>Candidat à arbitrer</h3>
+        <p class="candidate-role-note"><span class="role-badge ${currentProposal ? 'proposal' : 'source'}">${esc(currentRoleLabel(item))}</span> ${esc(candidate?.source || 'aucune source')}</p>
+        ${candidateDetails}
         <details><summary>Identifiants de liaison</summary><dl>
           <dt>Candidat</dt><dd><code>${esc(item.candidate_id || '—')}</code></dd>
           <dt>Hash candidat</dt><dd><code>${esc(item.candidate_hash || '—')}</code></dd>
           <dt>Hash ligne COG</dt><dd><code>${esc(item.cog_row_hash || '—')}</code></dd>
         </dl></details>
       </div>
-      ${item.proposals?.length ? `<div class="detail-section"><h3>Propositions historiques</h3><dl>${item.proposals.map((proposal) => `<dt>${esc(proposal.operation || proposal.proposal_id)}</dt><dd>${esc(proposal.status || '')} ${esc(proposal.reason || '')}</dd>`).join('')}</dl></div>` : ''}
+      ${proposals.length ? `<details class="detail-section proposal-details" open><summary>Propositions liées <span>${proposals.length}</span></summary>${proposalListHtml(item)}</details>` : ''}
       ${reason ? `<div class="detail-section"><p class="badge alert">${esc(reason)}</p></div>` : ''}
       <div class="detail-section">
         <label class="note-label" for="decision-note">Note de revue</label>
         <textarea id="decision-note" placeholder="Justifie la décision (recommandé pour un rejet)">${esc(item.note || '')}</textarea>
         <div class="decision-actions">
-          <button id="accept-decision" type="button" ${!canDecide || !item.can_accept ? 'disabled' : ''} title="${!item.can_accept ? 'Géométrie, provenance ou liaison invalide' : 'Accepter ce candidat'}">Accepter (v)</button>
+          <button id="accept-decision" type="button" ${!canDecide || !item.can_accept ? 'disabled' : ''}>Accepter (v)</button>
           <button id="reject-decision" class="danger" type="button" ${!canDecide ? 'disabled' : ''}>Rejeter (r)</button>
           <button id="clear-decision" class="clear" type="button" ${!canClear ? 'disabled' : ''}>Effacer (e)</button>
         </div>
@@ -314,21 +398,8 @@
     byId('clear-decision').addEventListener('click', () => saveDecision(null));
   }
 
-  function selectItem(id, scroll = true) {
-    if (!itemById(id)) return;
-    state.selectedId = id;
-    renderList();
-    renderMap(false);
-    renderDetail();
-    void ensureGeometries([itemById(id)], true);
-    if (scroll) {
-      const row = document.querySelector(`[data-item-id="${CSS.escape(id)}"]`);
-      row?.scrollIntoView({ block: 'nearest' });
-    }
-  }
-
   async function saveDecision(decision) {
-    const item = selected();
+    const item = state.item;
     if (!item) return;
     const note = byId('decision-note')?.value || '';
     const bindingComplete = Boolean(item.entity_uri && item.cog_row_hash && item.candidate_id && item.candidate_hash);
@@ -342,53 +413,17 @@
       return;
     }
     try {
-      const response = await fetch(apiUrl('/api/decision'), {
+      await fetchJson('/api/decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item_id: item.item_id, decision, note }),
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || `Erreur HTTP ${response.status}`);
-      await loadData();
+      const nextId = state.navigation.next_id;
+      await loadCase(nextId || null);
       toast(decision === null ? 'Décision effacée.' : `Décision ${decision === 'accept' ? 'acceptée' : 'rejetée'} enregistrée.`);
     } catch (error) {
       toast(error.message || String(error), true);
     }
-  }
-
-  function move(offset) {
-    if (!state.filtered.length) return;
-    let index = state.filtered.findIndex((item) => item.item_id === state.selectedId);
-    index = index < 0 ? 0 : (index + offset + state.filtered.length) % state.filtered.length;
-    if (index >= state.visibleCount) state.visibleCount = index + 1;
-    selectItem(state.filtered[index].item_id);
-  }
-
-  function nextUndecided() {
-    if (!state.filtered.length) return;
-    const start = Math.max(0, state.filtered.findIndex((item) => item.item_id === state.selectedId));
-    for (let offset = 1; offset <= state.filtered.length; offset += 1) {
-      const index = (start + offset) % state.filtered.length;
-      if (state.filtered[index].decision === null) {
-        if (index >= state.visibleCount) state.visibleCount = index + 1;
-        selectItem(state.filtered[index].item_id);
-        return;
-      }
-    }
-    toast('Tous les éléments filtrés ont une décision.');
-  }
-
-  function renderDashboard() {
-    const counts = state.counts;
-    const rejected = state.items.filter((item) => item.decision === 'reject');
-    byId('dashboard-content').innerHTML = `<h2>Tableau de bord</h2><div class="dashboard-grid">
-      <div class="dashboard-card"><strong>${counts.items || 0}</strong><small>candidats à arbitrer</small></div>
-      <div class="dashboard-card"><strong>${counts.accepted || 0}</strong><small>acceptés</small></div>
-      <div class="dashboard-card"><strong>${counts.rejected || 0}</strong><small>rejetés</small></div>
-      <div class="dashboard-card"><strong>${counts.undecided || 0}</strong><small>sans décision</small></div>
-      <div class="dashboard-card"><strong>${counts.with_geometry || 0}</strong><small>avec géométrie</small></div>
-      <div class="dashboard-card"><strong>${counts.without_geometry || 0}</strong><small>sans géométrie</small></div>
-    </div>${rejected.length ? `<ul class="dashboard-rejects">${rejected.slice(0, 30).map((item) => `<li>${esc(item.entity?.label || item.entity_uri)} : ${esc(item.note || 'note absente')}</li>`).join('')}</ul>` : ''}`;
   }
 
   function initialiseMap() {
@@ -396,7 +431,7 @@
       byId('map').innerHTML = '<div class="empty-detail">Leaflet n’a pas pu être chargé.</div>';
       return;
     }
-    state.map = L.map('map').setView([46.6, 2.4], 6);
+    state.map = L.map('map', { preferCanvas: true }).setView([46.6, 2.4], 6);
     const plan = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -408,17 +443,561 @@
     L.control.layers({ Plan: plan, Satellite: satellite }).addTo(state.map);
   }
 
-  function bindEvents() {
-    ['search', 'status-filter', 'source-filter'].forEach((id) => {
-      byId(id).addEventListener(id === 'search' ? 'input' : 'change', filtersChanged);
+  function addGeometry(geometry, color, weight = 2, dashArray = null, options = {}) {
+    if (!geometry || !state.overlay) return null;
+    const role = options.role || 'context';
+    const style = {
+      color,
+      weight,
+      fillColor: color,
+      fillOpacity: role === 'current' ? 0.22 : role === 'proposal' ? 0.10 : 0.035,
+      opacity: role === 'context' ? 0.72 : 1,
+    };
+    if (dashArray) style.dashArray = dashArray;
+    const label = options.label || '';
+    const layer = L.geoJSON(geometry, {
+      style,
+      pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
+        radius: role === 'current' ? 7 : 5,
+        color,
+        fillColor: color,
+        fillOpacity: role === 'context' ? 0.35 : 0.75,
+      }),
+      onEachFeature: (_feature, featureLayer) => {
+        if (!label) return;
+        featureLayer.bindTooltip(
+          `<span class="contour-tooltip-label">${esc(label)}</span>`,
+          {
+            permanent: true,
+            direction: 'center',
+            className: `contour-tooltip ${role}`,
+            opacity: 1,
+          },
+        );
+      },
     });
-    byId('show-more').addEventListener('click', () => {
-      state.visibleCount += 250;
-      renderList();
+    if (options.candidateId) state.contourLayers.set(options.candidateId, layer);
+    state.overlay.addLayer(layer);
+    return layer;
+  }
+
+  function comparisonColor(entityKey) {
+    const index = [...state.selectedNodeIds].indexOf(entityKey);
+    return COMPARISON_COLORS[Math.max(0, index) % COMPARISON_COLORS.length];
+  }
+
+  function candidateIsVisible(candidate, index) {
+    const visible = state.candidateVisibility.get(candidate.candidate_id);
+    return visible === true || (visible === undefined && index < DEFAULT_CONTEXT_CANDIDATES);
+  }
+
+  function candidateOrdinal(candidate, entityKey, proposal) {
+    const candidates = (state.nodeCandidates.get(entityKey) || [])
+      .filter((entry) => candidateHasProposalRole(entry) === proposal)
+      .sort((left, right) => String(left.candidate_id || '').localeCompare(String(right.candidate_id || '')));
+    const index = candidates.findIndex((entry) => entry.candidate_id === candidate.candidate_id);
+    return index < 0 ? 1 : index + 1;
+  }
+
+  function contourLabel(candidate, entityKey, fallbackIndex = 0) {
+    if (candidate.candidate_id === state.item?.candidate_id) return currentContourLabel();
+    const nodeIndex = Math.max(0, [...state.selectedNodeIds].indexOf(entityKey)) + 1;
+    const proposal = candidateHasProposalRole(candidate);
+    const ordinal = candidateOrdinal(candidate, entityKey, proposal) || fallbackIndex + 1;
+    return `N${nodeIndex}·${proposal ? 'P' : 'C'}${ordinal}`;
+  }
+
+  function visibleContextCandidates() {
+    const currentCandidateId = state.item?.candidate_id;
+    const result = [];
+    [...state.selectedNodeIds].forEach((entityKey, nodeIndex) => {
+      const candidates = state.nodeCandidates.get(entityKey) || [];
+      const node = state.component?.nodes?.find((entry) => entry.id === entityKey);
+      candidates.forEach((candidate, index) => {
+        if (candidate.candidate_id === currentCandidateId || !candidate.geometry) return;
+        if (!candidateIsVisible(candidate, index)) return;
+        if (result.length >= MAX_VISIBLE_CONTEXT_CANDIDATES) return;
+        const role = candidateHasProposalRole(candidate) ? 'proposal' : 'context';
+        result.push({
+          entityKey,
+          candidate,
+          color: comparisonColor(entityKey),
+          index,
+          nodeIndex: nodeIndex + 1,
+          role,
+          label: contourLabel(candidate, entityKey, index),
+          entityLabel: node?.label || entityKey,
+        });
+      });
+    });
+    return result;
+  }
+
+  function renderMapLegend(contextCandidates) {
+    const legend = byId('map-legend');
+    const item = state.item;
+    const currentColor = item?.decision === 'accept' ? '#21874a' : item?.decision === 'reject' ? '#c43245' : '#e07a1f';
+    const currentCandidate = item?.candidate;
+    const entries = [
+      {
+        label: currentContourLabel(item),
+        role: 'current',
+        title: item?.entity?.label || item?.entity_uri || 'Cas courant',
+        subtitle: `${currentRoleLabel(item)} · ${currentCandidate?.source || 'source inconnue'}`,
+        color: currentColor,
+        candidateId: item?.candidate_id,
+        geometry: currentCandidate?.geometry,
+      },
+      ...contextCandidates.map((entry) => ({
+        label: entry.label,
+        role: entry.role,
+        title: entry.entityLabel,
+        subtitle: `${contourRoleLabel(entry.role)} · ${entry.candidate.source || 'source inconnue'}`,
+        color: entry.color,
+        candidateId: entry.candidate.candidate_id,
+        geometry: entry.candidate.geometry,
+      })),
+    ];
+    const roleKey = `<div class="legend-role-key" aria-label="Légende des styles de contours">
+      <span><i class="legend-line current"></i>Cas</span>
+      <span><i class="legend-line proposal"></i>Proposition · pointillés</span>
+      <span><i class="legend-line context"></i>Contexte · trait fin</span>
+    </div>`;
+    const rows = entries.map((entry) => {
+      const disabled = !entry.geometry || !entry.candidateId;
+      return `<button type="button" class="legend-contour ${entry.role}" data-focus-contour="${esc(entry.candidateId || '')}" ${disabled ? 'disabled' : ''} title="Recentrer sur ce contour">
+        <span class="legend-contour-label">${esc(entry.label)}</span>
+        <i class="legend-line ${entry.role}" style="--legend-color:${esc(entry.color)}"></i>
+        <span class="legend-contour-copy"><strong>${esc(entry.title)}</strong><small>${esc(entry.subtitle)}</small></span>
+      </button>`;
+    }).join('');
+    legend.innerHTML = `<details class="legend-details" open><summary>Contours affichés <span>${entries.length}</span></summary>${roleKey}<div class="legend-contour-list">${rows}</div></details>`;
+    legend.querySelectorAll('[data-focus-contour]').forEach((button) => {
+      button.addEventListener('click', () => focusContour(button.dataset.focusContour));
+    });
+  }
+
+  function renderMap(fit = false) {
+    if (!state.map || !window.L) return;
+    if (state.overlay) state.overlay.remove();
+    state.contourLayers.clear();
+    state.overlay = L.featureGroup().addTo(state.map);
+    const item = state.item;
+    const currentGeometry = item?.candidate?.geometry;
+    const currentColor = item?.decision === 'accept' ? '#21874a' : item?.decision === 'reject' ? '#c43245' : '#e07a1f';
+    if (currentGeometry) {
+      addGeometry(currentGeometry, currentColor, 4, null, {
+        role: 'current',
+        label: currentContourLabel(item),
+        candidateId: item.candidate_id,
+      });
+    }
+    const contextCandidates = visibleContextCandidates();
+    contextCandidates.forEach((entry) => {
+      const proposal = entry.role === 'proposal';
+      addGeometry(entry.candidate.geometry, entry.color, proposal ? 2.5 : 1.5, proposal ? '8 5' : null, {
+        role: entry.role,
+        label: entry.label,
+        candidateId: entry.candidate.candidate_id,
+      });
+    });
+    const currentProposal = Boolean(currentGeometry && currentCandidateIsProposal(item));
+    const proposalCount = contextCandidates.filter((entry) => entry.role === 'proposal').length + (currentProposal ? 1 : 0);
+    const contextCount = contextCandidates.filter((entry) => entry.role === 'context').length;
+    const statusParts = [
+      `Cas : ${currentRoleLabel(item)}`,
+      `${proposalCount} proposition${proposalCount > 1 ? 's' : ''} visible${proposalCount > 1 ? 's' : ''}`,
+      `${contextCount} contour${contextCount > 1 ? 's' : ''} de contexte`,
+    ];
+    if (!state.selectedNodeIds.size) statusParts.push('aucune comparaison');
+    byId('geometry-status').textContent = statusParts.join(' · ');
+    renderMapLegend(contextCandidates);
+    if (fit) fitMap();
+  }
+
+  function focusContour(candidateId) {
+    const layer = state.contourLayers.get(candidateId);
+    if (!layer || !state.map) return;
+    try {
+      const bounds = layer.getBounds();
+      if (bounds.isValid()) state.map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+    } catch (_error) {
+      // Point-only and incomplete layers have no useful bounds.
+    }
+  }
+
+  function clearComparison() {
+    state.selectedNodeIds.clear();
+    state.selectedNodeId = null;
+    state.candidateVisibility.clear();
+    renderGraph();
+    renderNodeDetail();
+    renderMap(true);
+  }
+
+  function fitMap() {
+    if (!state.map || !state.overlay) return;
+    try {
+      const bounds = state.overlay.getBounds();
+      if (bounds.isValid()) state.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+    } catch (_error) {
+      // Empty and point-only selections have no useful polygon bounds.
+    }
+  }
+
+  function initialiseGraph() {
+    if (!window.vis) {
+      byId('graph').innerHTML = '<div class="empty-detail">La bibliothèque de graphe n’a pas pu être chargée.</div>';
+      return;
+    }
+    state.network = new vis.Network(
+      byId('graph'),
+      { nodes: new vis.DataSet([]), edges: new vis.DataSet([]) },
+      graphOptions(),
+    );
+    state.network.on('click', (params) => {
+      const nodeId = params.nodes?.[0];
+      if (nodeId) void selectGraphNode(nodeId);
+    });
+    state.network.on('zoom', updateGraphScale);
+    state.network.on('fit', updateGraphScale);
+  }
+
+  function updateGraphScale() {
+    const scale = state.network?.getScale?.() || 1;
+    byId('graph-scale').textContent = `échelle ${Math.round(scale * 100)} %`;
+  }
+
+  function zoomGraph(factor) {
+    if (!state.network || !state.graphVisible) return;
+    const scale = state.network.getScale();
+    state.network.moveTo({ scale: Math.max(0.1, Math.min(5, scale * factor)), animation: false });
+    updateGraphScale();
+  }
+
+  function renderGraphVisibility(load = false) {
+    const panel = byId('graph-panel');
+    const button = byId('graph-toggle');
+    panel.classList.toggle('graph-collapsed', !state.graphVisible);
+    button.textContent = state.graphVisible ? 'Masquer' : 'Afficher';
+    button.setAttribute('aria-expanded', String(state.graphVisible));
+    button.title = state.graphVisible ? 'Masquer le graphe (g)' : 'Afficher le graphe (g)';
+    if (load && state.graphVisible && state.item && !state.component) void loadComponent();
+  }
+
+  function toggleGraphVisibility() {
+    state.graphVisible = !state.graphVisible;
+    renderGraphVisibility(true);
+    if (state.graphVisible) {
+      renderGraph();
+      renderNodeDetail();
       renderMap(false);
-      void ensureGeometries(state.filtered.slice(0, state.visibleCount));
+    }
+  }
+
+  function graphOptions() {
+    const common = {
+      physics: { enabled: false },
+      interaction: { hover: true, zoomView: true, dragView: true, tooltipDelay: 100, multiselect: false },
+      nodes: {
+        shape: 'box',
+        margin: 12,
+        font: { size: 13, face: 'Inter, system-ui, sans-serif', color: '#172033' },
+        color: { background: '#ffffff', border: '#94a3b8' },
+      },
+      edges: { smooth: false, arrows: { to: { enabled: true, scaleFactor: 0.5 } } },
+    };
+    if (state.graphLayout === 'hierarchical') {
+      return {
+        ...common,
+        layout: { hierarchical: { enabled: true, direction: 'LR', sortMethod: 'directed', levelSeparation: 180, nodeSpacing: 85, treeSpacing: 100 } },
+        edges: { ...common.edges, smooth: { enabled: true, type: 'cubicBezier' } },
+      };
+    }
+    return { ...common, layout: { hierarchical: { enabled: false }, randomSeed: 1 } };
+  }
+
+  function chronologicalPositions(nodes) {
+    const dated = nodes.map((node) => ({ node, time: Date.parse(node.start_date || '') })).filter((entry) => Number.isFinite(entry.time));
+    const times = dated.map((entry) => entry.time);
+    const min = times.length ? Math.min(...times) : 0;
+    const max = times.length ? Math.max(...times) : 1;
+    const types = [...new Set(nodes.map((node) => node.entity_type || 'autre'))].sort();
+    const positions = new Map();
+    types.forEach((type, typeIndex) => {
+      const group = nodes.filter((node) => (node.entity_type || 'autre') === type)
+        .sort((left, right) => (left.start_date || '').localeCompare(right.start_date || '') || left.id.localeCompare(right.id));
+      const dateLanes = new Map();
+      group.forEach((node) => {
+        const date = node.start_date || 'undated';
+        if (!dateLanes.has(date)) dateLanes.set(date, dateLanes.size % 4);
+        const time = Date.parse(node.start_date || '');
+        const ratio = Number.isFinite(time) && max > min ? (time - min) / (max - min) : 0.5;
+        positions.set(node.id, {
+          x: 100 + ratio * 1000,
+          y: 70 + typeIndex * 100 + dateLanes.get(date) * 44,
+        });
+      });
     });
-    byId('dashboard-toggle').addEventListener('click', () => byId('dashboard').classList.toggle('hidden'));
+    return positions;
+  }
+
+  function renderGraph() {
+    if (!state.network || !window.vis || !state.graphVisible) return;
+    const component = state.component;
+    const nodes = (component?.nodes || []).map((node) => {
+      const selected = state.selectedNodeIds.has(node.id);
+      const current = node.id === state.item?.entity_key;
+      const hasReview = (node.review_item_ids || []).length > 0;
+      const category = node.category_label || node.category || node.entity_type || '';
+      return {
+        id: node.id,
+        label: `${node.label || node.id}\n${node.insee_code || ''} · ${node.start_date || '—'} → ${node.end_date || 'présent'}`,
+        title: `<strong>${esc(node.label || node.id)}</strong><br>${esc(node.entity_type || '')} · ${esc(category)}<br>INSEE : ${esc(node.insee_code || '—')}<br>${esc(node.start_date || 'date inconnue')} → ${esc(node.end_date || 'présent')}<br><code>${esc(node.entity_uri || node.id)}</code><br>${(node.review_item_ids || []).length} cas de revue`,
+        shape: 'box',
+        color: {
+          background: selected ? '#ede9fe' : current ? '#fff0d9' : '#ffffff',
+          border: selected ? comparisonColor(node.id) : current ? '#e07a1f' : hasReview ? '#2457a6' : '#94a3b8',
+          highlight: { background: '#ede9fe', border: comparisonColor(node.id) },
+        },
+      };
+    });
+    const edges = (component?.edges || []).map((edge) => ({
+      id: edge.id,
+      from: edge.source,
+      to: edge.target,
+      color: { color: edge.qualified ? '#94a3b8' : '#dc2626' },
+      dashes: !edge.qualified,
+      arrows: 'to',
+      label: edge.qualified ? '' : `${edge.operation || 'ambigu'} · ${edge.date || ''}`,
+      font: { size: 10, color: edge.qualified ? '#68778c' : '#9d2030' },
+      title: `<strong>${esc(edge.operation || 'événement')}</strong><br>${esc(edge.date || 'date inconnue')}<br><code>${esc(edge.event_uri || '')}</code><br>${edge.qualified ? 'qualifiée' : 'ambiguë / non probante'}`,
+    }));
+    state.network.setOptions(graphOptions());
+    state.network.setData({ nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) });
+    if (state.graphLayout === 'chronological') {
+      const positions = chronologicalPositions(component?.nodes || []);
+      positions.forEach((position, id) => state.network.moveNode(id, position.x, position.y));
+    }
+    state.network.fit({ animation: false });
+    updateGraphScale();
+  }
+
+  function renderGraphWarning() {
+    const warning = byId('graph-warning');
+    const component = state.component;
+    if (!component || !state.graphVisible) {
+      warning.classList.add('hidden');
+      return;
+    }
+    const messages = [];
+    if (component.truncated) messages.push(`Affichage partiel : ${component.returned_nodes}/${component.total_nodes} nœuds et ${component.returned_edges}/${component.total_edges} arêtes.`);
+    if ((component.nodes || []).length > 30) messages.push('Graphe dense : utilise le zoom, le mode hiérarchique ou masque le graphe pour libérer de la place.');
+    if (state.graphMode === 'all') messages.push('Les arêtes ambiguës sont des indices visuels, jamais des déductions automatiques.');
+    warning.textContent = messages.join(' ');
+    warning.classList.toggle('hidden', messages.length === 0);
+  }
+
+  function renderTimeline() {
+    const nodes = state.component?.nodes || [];
+    const dates = nodes.map((node) => node.start_date).filter(Boolean).sort();
+    byId('graph-timeline').textContent = dates.length
+      ? `Chronologie des nœuds : ${dates[0]} → ${dates[dates.length - 1]} · clic pour ajouter/retirer un nœud de comparaison.`
+      : 'Clique sur un nœud pour voir ses propositions et ses contours de contexte ; clique sur plusieurs nœuds pour les comparer.';
+  }
+
+  function initialiseCandidateVisibility(entityKey) {
+    const candidates = state.nodeCandidates.get(entityKey) || [];
+    const currentCandidateId = state.item?.candidate_id;
+    let visibleCount = 0;
+    candidates.forEach((candidate) => {
+      if (state.candidateVisibility.has(candidate.candidate_id)) return;
+      const eligible = Boolean(candidate.geometry) && candidate.candidate_id !== currentCandidateId;
+      const visible = eligible && visibleCount < DEFAULT_CONTEXT_CANDIDATES;
+      state.candidateVisibility.set(candidate.candidate_id, visible);
+      if (visible) visibleCount += 1;
+    });
+  }
+
+  async function selectGraphNode(entityKey) {
+    const adding = !state.selectedNodeIds.has(entityKey);
+    if (adding && state.selectedNodeIds.size >= MAX_COMPARISON_NODES) {
+      toast(`Comparaison limitée à ${MAX_COMPARISON_NODES} nœuds ; retire-en un avant d’en ajouter un autre.`, true);
+      return;
+    }
+    if (adding) state.selectedNodeIds.add(entityKey);
+    else state.selectedNodeIds.delete(entityKey);
+    state.selectedNodeId = adding ? entityKey : ([...state.selectedNodeIds].at(-1) || null);
+    if (adding) initialiseCandidateVisibility(entityKey);
+    renderGraph();
+    renderNodeDetail();
+    renderMap(false);
+    if (!adding || state.nodeCandidates.has(entityKey)) {
+      renderMap(true);
+      return;
+    }
+
+    const serial = (state.nodeRequestSerials.get(entityKey) || 0) + 1;
+    state.nodeRequestSerials.set(entityKey, serial);
+    try {
+      const payload = await fetchJson(`/api/entities/${encodeURIComponent(entityKey)}/geometries`);
+      if (state.nodeRequestSerials.get(entityKey) !== serial || !state.selectedNodeIds.has(entityKey)) return;
+      state.nodeCandidates.set(entityKey, payload.candidates || []);
+      initialiseCandidateVisibility(entityKey);
+    } catch (error) {
+      if (state.selectedNodeIds.has(entityKey)) toast(error.message || String(error), true);
+      return;
+    }
+    if (state.selectedNodeIds.has(entityKey)) {
+      renderNodeDetail();
+      renderMap(true);
+    }
+  }
+
+  function candidateChoiceHtml(candidate, index, node) {
+    const currentCandidateId = state.item?.candidate_id;
+    const current = candidate.candidate_id === currentCandidateId;
+    const disabled = !candidate.geometry || !candidate.candidate_id || current;
+    const visible = candidateIsVisible(candidate, index) && !disabled;
+    const role = candidateHasProposalRole(candidate) ? 'proposal' : 'context';
+    const label = current ? currentContourLabel(state.item) : contourLabel(candidate, node.id, index);
+    const roleText = current ? currentRoleLabel(state.item) : contourRoleLabel(role);
+    const area = candidate.area_km2 == null ? 'aire à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`;
+    const method = candidate.derivation || candidate.match_method || 'méthode inconnue';
+    return `<label class="candidate-choice ${visible ? 'selected' : ''} role-${role}">
+      <input type="checkbox" data-candidate-id="${esc(candidate.candidate_id || '')}" ${visible ? 'checked' : ''} ${disabled ? 'disabled' : ''} aria-label="${esc(`${label} — ${node.label || node.id} — ${roleText}`)}">
+      <span class="candidate-choice-content">
+        <span class="candidate-choice-title"><strong>${esc(label)}</strong><span class="role-badge ${role}">${esc(roleText)}</span>${current ? '<span class="current-marker">cas courant</span>' : ''}</span>
+        <span class="candidate-choice-meta">${esc(node.label || node.id)} · ${esc(candidate.source || 'source')} · ${esc(method)}</span>
+        <span class="candidate-choice-meta">${esc(candidate.geometry_type || 'géométrie')} · ${esc(area)}</span>
+        <code title="${esc(candidate.candidate_id || '')}">${esc(shortIdentifier(candidate.candidate_id, 16))}</code>
+      </span>
+    </label>`;
+  }
+
+  function candidateGroupHtml(title, entries, node, role) {
+    return `<div class="candidate-group ${role}"><h4>${esc(title)} <span>${entries.length}</span></h4>${entries.length
+      ? entries.map(({ candidate, index }) => candidateChoiceHtml(candidate, index, node)).join('')
+      : '<p class="muted">Aucun contour dans ce groupe.</p>'}</div>`;
+  }
+
+  function comparisonNodeHtml(node) {
+    const candidates = state.nodeCandidates.get(node.id);
+    const indexedCandidates = candidates === undefined ? [] : candidates.map((candidate, index) => ({ candidate, index }));
+    const proposalCandidates = indexedCandidates.filter(({ candidate }) => candidateHasProposalRole(candidate));
+    const contextCandidates = indexedCandidates.filter(({ candidate }) => !candidateHasProposalRole(candidate));
+    const candidateHtml = candidates === undefined
+      ? '<p>Chargement des géométries complètes…</p>'
+      : candidates.length
+        ? `<div class="candidate-group-summary"><strong>${proposalCandidates.length} proposition${proposalCandidates.length > 1 ? 's' : ''}</strong><span>${contextCandidates.length} contour${contextCandidates.length > 1 ? 's' : ''} de contexte / source</span></div>
+          ${candidateGroupHtml('Propositions', proposalCandidates, node, 'proposal')}
+          ${candidateGroupHtml('Contours de contexte / source', contextCandidates, node, 'context')}`
+        : '<p>Aucun candidat avec géométrie pour cette unité.</p>';
+    const category = node.category_label || node.category || node.entity_type || '—';
+    return `<section class="comparison-node" style="border-left-color:${esc(comparisonColor(node.id))}">
+      <div class="comparison-node-heading"><h3>${esc(node.label || node.id)}</h3><button type="button" class="clear" data-remove-node="${esc(node.id)}">Retirer</button></div>
+      <dl>
+        <dt>Unité</dt><dd>${esc(node.insee_code || '')} · ${esc(category)}</dd>
+        <dt>Période</dt><dd>${esc(node.start_date || '—')} → ${esc(node.end_date || 'présent')}</dd>
+        <dt>URI</dt><dd>${node.entity_uri ? `<a href="${esc(node.entity_uri)}" target="_blank" rel="noreferrer">${esc(node.entity_uri)}</a>` : esc(node.id)}</dd>
+      </dl>
+      <div class="node-actions">
+        ${(node.review_item_ids || []).map((itemId, index) => `<button type="button" class="secondary" data-case-id="${esc(itemId)}">Ouvrir le cas ${index + 1}</button>`).join('')}
+        <button type="button" class="secondary" data-fit-map>Recentrer la carte</button>
+      </div>
+      <div class="detail-section candidate-browser"><h3>Propositions et contours du nœud</h3><p class="muted">Les étiquettes <strong>N…·P…</strong> identifient les propositions et <strong>N…·C…</strong> les contours de contexte. Deux candidats sont cochés par défaut.</p>${candidateHtml}</div>
+    </section>`;
+  }
+
+  function renderNodeDetail() {
+    const panel = byId('node-detail');
+    const selectedNodes = [...state.selectedNodeIds]
+      .map((entityKey) => state.component?.nodes?.find((candidate) => candidate.id === entityKey))
+      .filter(Boolean);
+    if (!selectedNodes.length) {
+      panel.innerHTML = '<div class="empty-detail">Clique sur un nœud pour voir ses propositions et ses contours de contexte, puis sur plusieurs nœuds pour les comparer.</div>';
+      return;
+    }
+    const visibleCandidates = visibleContextCandidates();
+    const currentProposalVisible = Boolean(state.item?.candidate?.geometry && currentCandidateIsProposal(state.item));
+    const visibleProposals = visibleCandidates.filter((entry) => entry.role === 'proposal').length + (currentProposalVisible ? 1 : 0);
+    const visibleContexts = visibleCandidates.filter((entry) => entry.role === 'context').length;
+    panel.innerHTML = `<p class="muted">${selectedNodes.length}/${MAX_COMPARISON_NODES} nœuds · ${visibleProposals} proposition${visibleProposals > 1 ? 's' : ''} et ${visibleContexts} contour${visibleContexts > 1 ? 's' : ''} de contexte affichés · géométries complètes.</p>` + selectedNodes.map(comparisonNodeHtml).join('');
+    panel.querySelectorAll('[data-remove-node]').forEach((button) => {
+      button.addEventListener('click', () => void selectGraphNode(button.dataset.removeNode));
+    });
+    panel.querySelectorAll('[data-case-id]').forEach((button) => {
+      button.addEventListener('click', () => void loadCase(button.dataset.caseId));
+    });
+    panel.querySelectorAll('[data-fit-map]').forEach((button) => {
+      button.addEventListener('click', () => renderMap(true));
+    });
+    panel.querySelectorAll('[data-candidate-id]').forEach((input) => {
+      input.addEventListener('change', () => {
+        if (input.checked && visibleContextCandidates().length >= MAX_VISIBLE_CONTEXT_CANDIDATES) {
+          input.checked = false;
+          state.candidateVisibility.set(input.dataset.candidateId, false);
+          toast(`Comparaison limitée à ${MAX_VISIBLE_CONTEXT_CANDIDATES} contours ; décoche-en un pour en ajouter un autre.`, true);
+          return;
+        }
+        state.candidateVisibility.set(input.dataset.candidateId, input.checked);
+        renderMap(true);
+      });
+    });
+  }
+
+  function navigate(id) {
+    if (id) void loadCase(id);
+  }
+
+  function bindEvents() {
+    let searchTimer;
+    byId('search').addEventListener('input', (event) => {
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => {
+        state.filters.q = event.target.value;
+        void loadCase();
+      }, 250);
+    });
+    byId('status-filter').addEventListener('change', (event) => {
+      state.filters.status = event.target.value;
+      void loadCase();
+    });
+    byId('source-filter').addEventListener('change', (event) => {
+      state.filters.source = event.target.value;
+      void loadCase();
+    });
+    byId('category-filter').addEventListener('change', (event) => {
+      state.filters.category = event.target.value;
+      void loadCase();
+    });
+    byId('category-toggle').addEventListener('click', toggleCategoryNavigation);
+    byId('fit-map').addEventListener('click', () => renderMap(true));
+    byId('clear-comparison').addEventListener('click', clearComparison);
+    byId('previous-case').addEventListener('click', () => navigate(state.navigation.previous_id));
+    byId('next-case').addEventListener('click', () => navigate(state.navigation.next_id));
+    byId('graph-mode').addEventListener('change', (event) => {
+      state.graphMode = event.target.value;
+      state.component = null;
+      state.selectedNodeId = null;
+      state.selectedNodeIds.clear();
+      state.candidateVisibility.clear();
+      renderGraph();
+      renderNodeDetail();
+      renderMap(false);
+      if (state.graphVisible) void loadComponent();
+    });
+    byId('graph-layout').addEventListener('change', (event) => {
+      state.graphLayout = event.target.value;
+      renderGraph();
+    });
+    byId('graph-fit').addEventListener('click', () => {
+      state.network?.fit({ animation: false });
+      updateGraphScale();
+    });
+    byId('graph-zoom-in').addEventListener('click', () => zoomGraph(1.25));
+    byId('graph-zoom-out').addEventListener('click', () => zoomGraph(0.8));
+    byId('graph-toggle').addEventListener('click', toggleGraphVisibility);
     const help = byId('help-dialog');
     byId('help-button').addEventListener('click', () => help.showModal());
     byId('close-help').addEventListener('click', () => help.close());
@@ -431,19 +1010,19 @@
       }
       if (event.key === '?') { event.preventDefault(); help.showModal(); return; }
       if (event.key === '/') { event.preventDefault(); byId('search').focus(); return; }
-      if (event.key === 'j' || event.key === 'ArrowDown') { event.preventDefault(); move(1); return; }
-      if (event.key === 'k' || event.key === 'ArrowUp') { event.preventDefault(); move(-1); return; }
-      if (event.key === 'n') { event.preventDefault(); nextUndecided(); return; }
-      if (event.key === 'v') { event.preventDefault(); saveDecision('accept'); return; }
-      if (event.key === 'r') { event.preventDefault(); saveDecision('reject'); return; }
-      if (event.key === 'e' || event.key === 'Backspace') { event.preventDefault(); saveDecision(null); }
+      if (event.key === 'g') { event.preventDefault(); toggleGraphVisibility(); return; }
+      if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomGraph(1.25); return; }
+      if (event.key === '-') { event.preventDefault(); zoomGraph(0.8); return; }
+      if (event.key === 'j' || event.key === 'ArrowDown') { event.preventDefault(); navigate(state.navigation.next_id); return; }
+      if (event.key === 'k' || event.key === 'ArrowUp') { event.preventDefault(); navigate(state.navigation.previous_id); return; }
+      if (event.key === 'v') { event.preventDefault(); void saveDecision('accept'); return; }
+      if (event.key === 'r') { event.preventDefault(); void saveDecision('reject'); return; }
+      if (event.key === 'e' || event.key === 'Backspace') { event.preventDefault(); void saveDecision(null); }
     });
   }
 
   initialiseMap();
+  initialiseGraph();
   bindEvents();
-  loadData().catch((error) => {
-    byId('entity-list').innerHTML = `<div class="empty-detail">${esc(error.message || error)}</div>`;
-    toast(error.message || String(error), true);
-  });
+  void loadCase();
 })();

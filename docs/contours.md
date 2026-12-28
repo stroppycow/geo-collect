@@ -9,20 +9,32 @@ resolution, historical proposals, human review and validated materialisation.
 | Step | Responsibility | Main outputs |
 |---|---|---|
 | 01–07 | Existing COG, LaPoste, typology, postal and Admin Express acquisition/fusion | Enriched COG inputs and step-07 geometry snapshots |
-| 08 | OSM acquisition for active rows without a step-07 contour | Raw Overpass responses + manifests + `contour_candidates_osm.parquet` |
-| 09 | OpenHistoricalMap acquisition by stable IDs and bounded COG-derived searches | Raw OHM responses + manifests + `contour_candidates_ohm.parquet` |
+| 08 | OSM acquisition for active rows without a step-07 contour, plus place nodes for the French-commune Voronoi fallback | Raw Overpass responses + manifests + `contour_candidates_osm.parquet` |
+| 09 | OHM for historical foreign/non-commune entities; Admin Express exact/difference candidates and OSM-seeded Voronoi fallback for French communes | Raw OHM/Overpass responses + manifests + `contour_candidates_ohm.parquet` and `contour_candidates_french_communes.parquet` |
 | 10 | Shared geoBoundaries acquisition | Hashed raw releases, manifests and boundary GeoParquet tables |
 | 11–14 | Morocco, Tunisia, Algeria and former-colonies approximate partitions | Candidate partitions and quality reports |
 | 15 | Pays/territoires candidate normalization from CShapes, geoBoundaries, OHM/OSM and curated inputs | `foreign_territories_1943_current` candidate partition |
-| 16 | Network-free assembly and automatic resolution of every candidate | `contour_candidates`, `contour_assignments`, `contour_provenance`, initial review/quality/delta reports |
-| 17 | Global COG event graph and historical proposals | `historical_contour_proposals.parquet`, proposal candidates and review findings |
+| 16 | Network-free candidate assembly, qualified historical deductions and automatic resolution | `contour_candidates`, `contour_assignments`, `contour_provenance`, initial review/quality/delta reports |
+| 17 | Global COG event graph and proposals for the remaining unresolved frontiers | `historical_contour_proposals.parquet`, proposal candidates and review findings |
 | External | Human review of ambiguous, incomplete, fuzzy, multiple, cross-type or historical cases | Versioned JSON decision sidecar |
 | 18 | Apply valid automatic assignments and exact human decisions; export and validate | Final per-type GeoParquet, reports and `manifest.json` |
 
 Steps 16–18 do not perform network requests. Steps 08–10 use strict offline
 mode, cache-first mode, or online acquisition according to the CLI flags.
-A missing cached response is recorded as an acquisition error; it never becomes
-a valid contour.
+The Voronoi place-seed responses use the same Overpass cache as step 08
+(`08_processing/raw/` or `raw-data/overpass/`). A missing cached response is
+recorded as an acquisition error; it never becomes a valid contour.
+
+The postal enrichment canonicalises history-graph vertex order before computing
+connected components. This makes `cluster_id`, CSV row order and the resulting
+COG file hashes reproducible when the logical inputs are unchanged. Cache
+manifests still require the exact request, target and COG hashes: a manifest
+written for an older, non-deterministic COG snapshot is not silently reused.
+For such an old snapshot, run once with `--overpass-cache-first` to refresh the
+missing or stale Overpass responses. Cache-first fills the current run's step
+cache; it does not modify the supplied offline directory. Pass that refreshed
+working directory as `--offline-data-directory` on the next strict-offline run
+(or export its raw files to a new cache destination) to reuse the new manifests.
 
 ## Candidate and decision contracts
 
@@ -47,6 +59,9 @@ hash and rules version. Unchanged decisions from `--previous-manifest-file`
 are applied automatically; a current sidecar replaces only the same complete
 binding and cannot hide a stale record. Only decisions that actually produce
 a human accept/reject assignment are written as applied manifest bindings.
+Changing a proposal's `candidate_ids` changes its stable proposal ID; decisions
+bound to a removed `cog_graph` clone therefore remain stale and must be replaced
+by a decision for the direct source candidate, never reused silently.
 The sidecar is written atomically. Legacy IHM `entites` files do not contain
 these bindings and are intentionally not treated as valid decisions.
 
@@ -73,6 +88,39 @@ these bindings and are intentionally not treated as valid decisions.
 `accept`/`validate`/`validee` and `reject`/`rejetee` are accepted as input
 vocabulary; the stored normalized values are `accept` and `reject`.
 
+## Historical French commune candidates
+
+OHM acquisition does not target `insee_communes`: former French communes are
+handled by Admin Express first, while OHM remains available for former pays,
+territoires and other non-commune historical entities. For each qualified
+one-to-many commune fusion, the step-09 French-commune candidate builder:
+
+1. uses a unique, valid Admin Express associated/delegated contour when its
+   INSEE code, parent code, normalized label and temporal binding match;
+2. when exactly one old contour is missing, derives it as the new Admin Express
+   commune minus the union of the other associated contours, provided the
+   result is valid and covered by the new contour;
+3. only when those exact methods cannot determine every old contour, acquires
+   or reuses cached OSM `place=city|town|village|hamlet` nodes as Voronoi
+   seeds. Cells are computed in a metric UTM CRS and clipped again to the new
+   commune in CRS84. Non-polygonal boundary artifacts are removed with
+   `ST_CollectionExtract(..., 3)` without simplifying the polygon vertices.
+   Four bounding-box corners are assigned to the nearest natural seed as
+   computational coverage anchors, then merged back into that seed's cell so
+   the diagram covers the whole commune; these anchors are not historical
+   entities or provenance seeds. Coverage and pairwise overlap are validated
+   on the final CRS84 geometries before export, allowing at most 1 m² or one
+   part per million of the target area for projection/topology artifacts. A
+   complete, unambiguous seed set is required; otherwise the case remains
+   unresolved rather than receiving an invented contour.
+
+The outputs are `contour_candidates_french_communes.parquet` and
+`french_commune_candidates_report.csv`. Direct associated contours, set
+differences and Voronoi cells remain review candidates: their source periods
+are `current`, their provenance is hashed, and differences/Voronoi cells are
+marked as approximations. They do not bypass the period-override and human
+review rules below.
+
 ## Acceptance and review rules
 
 Automatic acceptance is limited to one active, valid, CRS84 candidate with a
@@ -88,8 +136,9 @@ The following always require review unless a valid human decision is present:
 
 - name or fuzzy matching, multiple candidates, or an incomplete geometry;
 - simple INSEE-code equality for a historical entity or code reuse;
-- union/division, cross-type links, ambiguous events and cycles;
-- an incomplete successor frontier or a partial/anachronistic source period;
+- cross-type links, ambiguous or many-to-many events and cycles;
+- an incomplete successor frontier or a partial/anachronistic source period
+  when no qualified automatic deduction applies;
 - invalid, empty, non-CRS84 geometry or incomplete provenance.
 
 An unresolved entity remains in `review_queue.csv` with a null final geometry
@@ -97,10 +146,59 @@ and a reason. It does not block other entities. Invalid final geometry or
 missing final provenance is a BLOQUANT error and prevents the final registry
 from being repointed.
 
-The historical graph records direct and terminal successor frontiers. It does
-not turn `finants × commençants` products into proof or automatically union
-reachable contours. Proposal candidates remain review-only and can be selected
-by a human through the same hashed decision contract.
+### Automatic historical deductions
+
+Before the final assignment, step 16 can derive a new candidate from contours
+that are already resolved. It uses only qualified, same-type events and never
+uses an ambiguous candidate as a source:
+
+- **Continuity or renaming (`Old → New`)**: copy `Old` to `New` when only
+  `New` is unknown, and copy `New` back to `Old` when only `Old` is unknown.
+- **Fusion (`Old1 + … + OldN → New`)**: union all old contours when every old
+  contour is known and `New` is unknown; when `New` and every old contour but
+  one are known, derive the single missing old contour as
+  `New − union(known old contours)`.
+- **Division (`Old → New1 + … + NewN`)**: union all new contours when every new
+  contour is known and `Old` is unknown; when `Old` and every new contour but
+  one are known, derive the single missing new contour as
+  `Old − union(known new contours)`.
+
+The deduction is iterated so a contour derived in one pass can be used in the
+next link of a chain. A difference is inserted only when the known parent
+contour covers the union of its known siblings. Invalid, empty, non-CRS84 or
+non-polygonal union/difference results are not accepted. Cycles, code reuse,
+cross-type events, ambiguous alternatives and explicit human review decisions
+remain blocking conditions.
+
+A derived candidate carries the **target COG row's period**, because the rule
+is an assertion about that row. Its derivation and source snapshot preserve the
+original source candidate IDs, geometry hashes and periods. Continuity copies
+are not marked as approximations; union and difference results are marked as
+approximations. The normal geometry, provenance, period, alternative-candidate
+and human-decision checks still run before automatic acceptance.
+
+The historical graph also records direct and terminal successor frontiers for
+the cases that remain unresolved. It never turns `finants × commençants`
+products into proof. Proposal candidates for unresolved events remain
+review-only and can be selected by a human through the same hashed decision
+contract. Once every entity in a qualified event is resolved, its proposal is
+removed from the final review queue instead of reappearing in the IHM.
+
+For a qualified French commune fusion, step 17 reuses the former commune's own
+Admin Express associated/difference or Voronoi candidates instead of cloning
+the new commune's complete geometry. The same source-specific rule applies to
+French commune partitions (including the Morocco, Tunisia and Algeria commune
+partitions): a `partition_validated` candidate remains attached to its historical
+entity, and no `cog_graph` country/successor clone is created for that proposal.
+Non-commune partitions keep the legacy event-only behavior.
+A `partition_candidate` awaiting validation follows the same binding rule but
+still requires human review. A former-colony commune without a usable partition
+on a fusion, division or status-change event remains incomplete rather than
+inheriting the country contour; renaming and continuity without a partition keep
+the legacy event-only behavior. Other event-only proposals keep their existing
+successor-frontier behavior. When a direct candidate is resolved,
+automatically or by an exact human decision, the generic proposal row is removed
+from the final review queue so the validated case does not reappear.
 
 ## Final deliverables
 
@@ -145,7 +243,8 @@ final export checks that hash against the exported geometry.
 `geo_data_collector annotate` starts a local, standard-library HTTP server and
 a vendored Leaflet frontend for the current contour review queue. It is intended
 for entity-by-entity arbitration of the candidates that the resolver can still
-consume, including `cog_graph` alternatives linked to historical proposals.
+consume, including direct source/partition candidates and `cog_graph`
+alternatives linked to historical proposals.
 
 ```bash
 geo_data_collector annotate \
@@ -169,10 +268,55 @@ target are exposed, using the `graph:<proposal_id>:<source_id>` link when needed
 Proposals without an exact candidate binding remain visible but are not
 arbitrable.
 
-The UI provides search/filtering, a map, source/period/provenance details,
-notes, accept/reject/clear actions and keyboard shortcuts. Large JSON responses
-are gzip-compressed and simplified geometries are fetched on demand through
-`/api/geometry/<item_id>`, so the initial map does not download every contour.
+The UI presents one review case at a time, with previous/next navigation,
+search/filtering, source/period/provenance details, notes, accept/reject/clear
+actions and keyboard shortcuts. Category cards and the category selector show
+live volumes (cases, entities and decisions still to arbitrate) for metropolitan,
+DOM and COM communes, historical Maghreb communes, historical COM/colonies and
+the other COG entity types. The category is derived from the step-04
+`location_typology` and the COG row; `historical` remains a separate badge for
+old French communes. Preparation is metadata-only: full GeoJSON is loaded when
+a case or graph node is selected, not for the whole queue.
+
+The map supports comparison of the current case with up to six graph nodes.
+Clicking nodes adds/removes them from the comparison; each node has its own
+color and up to two candidates are checked by default, with checkboxes for the
+other complete, non-simplified candidates (12 comparison contours maximum).
+Colors identify entities, while text and line styles identify roles: `CAS`
+marks the current case (`CAS·P1` when it is a proposal), `N…·P…` marks a
+proposal and `N…·C…` marks a context contour. The map legend lists each visible
+contour and can recenter it. The case panel shows the number of linked proposals
+and their operations; the candidate browser groups proposals and context/source
+contours, including explicit zero counts. Technical provenance is collapsible.
+The graph defaults to the readable
+hierarchical layout, offers chronological layout, zoom in/out, fit and a
+collapse button (also `g`). Its labels/tooltips expose dates, entity names,
+categories and URIs, and the collapsed panel keeps its show button available.
+
+The HTTP API separates navigation, graph metadata and detail geometries:
+
+- `/api/categories` returns live category summaries (cases, entities, candidates,
+  undecided/accepted/rejected and historical counts). `/api/case/next` and
+  `/api/case/<item_id>` also include these summaries and accept a `category`
+  query parameter (`all` or a category ID). They return one `item` plus
+  navigation and filters; the current candidate's complete, non-simplified
+  geometry is included when available. A direct link to a case excluded by the
+  active filters keeps those filters, disables previous/next navigation and
+  marks the case as outside the filter instead of switching to the whole queue.
+- `/api/cases/<item_id>/component?mode=qualified|all` returns graph metadata
+  only. `qualified` is the default deduction context and uses rule-qualified
+  edges. `all` additionally exposes ambiguous/cross-type edges, marked
+  non-probative in the UI and never used for automatic deductions. Responses
+  are bounded (100 nodes/500 edges by default) and use a connected subgraph
+  around the current case when truncated; no component geometries are loaded.
+- `/api/entities/<entity_key>/geometries` returns complete, non-simplified
+  GeoJSON for at most 25 candidates of one selected graph node. The frontend
+  calls it for each selected comparison node and displays the current case plus
+  the checked candidates of all selected nodes. The legacy
+  `/api/geometry/<item_id>` route remains available for compatibility.
+
+Large JSON responses are gzip-compressed. The legacy `/api/entities` listing
+is retained for API compatibility but is not the frontend's primary path.
 The only state it writes is the selected sidecar, atomically and under a server
 lock. It uses the
 same five-field binding as the pipeline (`entity_uri`, `cog_row_hash`,

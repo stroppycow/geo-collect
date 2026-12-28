@@ -1,5 +1,17 @@
 # Step 09 — Deduce the historical contours
 
+> **Current pipeline note:** this card describes the legacy geometry-merge
+> implementation. The current candidate-based pipeline builds French historical
+> commune candidates in `processings/french_commune_candidates.py`; see
+> [the contour guide](../../contours.md#historical-french-commune-candidates)
+> for the OHM exclusion, Admin Express exact/difference chain and OSM-seeded
+> Voronoi fallback used by steps 16–18. Validated Morocco, Tunisia, Algeria and
+> former-colony partitions are likewise reused directly by step 17; the graph
+> does not replace them with a country or successor contour. Qualified
+> continuity, fusion and division deductions are computed separately in
+> `contours/deduction.py` before final assignment; see the contour guide for their
+> safety and provenance rules.
+
 !!! abstract "Summary"
     Deduces the contours of the **historical COG entities** — the rows with a
     non-null `end_date`: merged communes, split départements, dissolved

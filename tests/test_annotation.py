@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import duckdb
 from typer.testing import CliRunner
@@ -17,7 +18,13 @@ from typer.testing import CliRunner
 from rnipp_geo_data_collector.annotation.data import (
     CANDIDATE_COLUMNS,
     _build_items,
+    load_candidate_details,
     prepare_annotation_data,
+)
+from rnipp_geo_data_collector.annotation.graph import (
+    _component_index,
+    _edge_payload,
+    build_component_payload,
 )
 from rnipp_geo_data_collector.annotation.server import (
     AnnotationApplication,
@@ -30,6 +37,7 @@ from rnipp_geo_data_collector.annotation.sidecar import (
     update_sidecar,
 )
 from rnipp_geo_data_collector.cli import app
+from rnipp_geo_data_collector.contours.history import EventEdge
 from rnipp_geo_data_collector.contours.model import (
     DEFAULT_RULES_VERSION,
     load_review_decisions,
@@ -207,10 +215,16 @@ class AnnotationHTTPTests(unittest.TestCase):
         status, body, content_type = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        self.assertIn(b"Arbitrage des contours COG", body)
+        self.assertIn("Arbitrage d’un cas de contour COG".encode(), body)
         self.assertEqual(self.get("/static/app.js")[0], 200)
         self.assertTrue(self.get("/ping")[1].startswith(b"pong"))
         self.assertEqual(self.get("/proxy/5004/api/entities")[0], 200)
+        status, body, _ = self.get("/api/categories")
+        self.assertEqual(status, 200)
+        self.assertIn("categories", json.loads(body))
+        status, body, _ = self.get("/api/case/next?category=autres")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["filters"]["category"], "autres")
         request = urllib.request.Request(
             self.base + "/api/entities", headers={"Accept-Encoding": "gzip"}
         )
@@ -244,6 +258,122 @@ class AnnotationHTTPTests(unittest.TestCase):
         self.assertIn("Acceptation impossible", payload["error"])
         status, _ = self.post("/does-not-exist", {})
         self.assertEqual(status, 404)
+
+
+class GraphComponentTests(unittest.TestCase):
+    def test_qualified_component_excludes_ambiguous_edges_but_all_includes_them(self) -> None:
+        rows = {
+            "a": {"start_date": "2000-01-01"},
+            "b": {"start_date": "2001-01-01"},
+            "c": {"start_date": "2002-01-01"},
+        }
+        qualified = EventEdge("event-q", "a", "b", "continuity", True)
+        ambiguous = EventEdge("event-a", "b", "c", "unknown", False)
+        keys = ["a", "b", "c"]
+        graph = {
+            "nodes": {
+                key: {
+                    "id": key,
+                    "label": key.upper(),
+                    "start_date": rows[key]["start_date"],
+                    "entity_type": "communes",
+                }
+                for key in keys
+            },
+            "edges": [
+                _edge_payload(qualified, 0, rows),
+                _edge_payload(ambiguous, 1, rows),
+            ],
+            "qualified": _component_index(keys, [qualified]),
+            "all": _component_index(keys, [qualified, ambiguous]),
+        }
+        qualified_payload = build_component_payload(
+            graph, mode="qualified", entity_key="a"
+        )
+        self.assertEqual([node["id"] for node in qualified_payload["nodes"]], ["a", "b"])
+        self.assertEqual(len(qualified_payload["edges"]), 1)
+        self.assertEqual(qualified_payload["ambiguous_edge_count"], 0)
+
+        all_payload = build_component_payload(graph, mode="all", entity_key="a")
+        self.assertEqual([node["id"] for node in all_payload["nodes"]], ["a", "b", "c"])
+        self.assertEqual(len(all_payload["edges"]), 2)
+        self.assertEqual(all_payload["ambiguous_edge_count"], 1)
+        self.assertNotIn("geometry", all_payload["nodes"][0])
+        self.assertEqual(
+            all_payload["component_id"],
+            build_component_payload(graph, mode="all", entity_key="a")["component_id"],
+        )
+
+    def test_component_payload_is_bounded(self) -> None:
+        edge = EventEdge("event", "a", "b", "continuity", True)
+        rows = {"a": {"start_date": "2000-01-01"}, "b": {"start_date": "2001-01-01"}}
+        graph = {
+            "nodes": {
+                key: {"id": key, "label": key, "start_date": rows[key]["start_date"], "entity_type": "communes"}
+                for key in rows
+            },
+            "edges": [_edge_payload(edge, 0, rows)],
+            "qualified": _component_index(list(rows), [edge]),
+            "all": _component_index(list(rows), [edge]),
+        }
+        payload = build_component_payload(
+            graph, mode="qualified", entity_key="a", max_nodes=1, max_edges=1
+        )
+        self.assertTrue(payload["truncated"])
+        self.assertEqual(payload["total_nodes"], 2)
+        self.assertEqual(payload["returned_nodes"], 1)
+        self.assertEqual(payload["returned_edges"], 0)
+
+    def test_truncated_component_retains_connected_ambiguous_context(self) -> None:
+        rows = {
+            "a": {"start_date": "2000-01-01"},
+            "b": {"start_date": "2001-01-01"},
+            "c": {"start_date": "2002-01-01"},
+            "z": {"start_date": "2003-01-01"},
+        }
+        ambiguous = EventEdge("event-ambiguous", "a", "z", "unknown", False)
+        qualified_zb = EventEdge("event-zb", "z", "b", "continuity", True)
+        qualified_bc = EventEdge("event-bc", "b", "c", "continuity", True)
+        keys = list(rows)
+        graph = {
+            "nodes": {
+                key: {
+                    "id": key,
+                    "label": key,
+                    "start_date": rows[key]["start_date"],
+                    "entity_type": "communes",
+                }
+                for key in keys
+            },
+            "edges": [
+                _edge_payload(ambiguous, 0, rows),
+                _edge_payload(qualified_zb, 1, rows),
+                _edge_payload(qualified_bc, 2, rows),
+            ],
+            "qualified": _component_index(
+                keys, [qualified_zb, qualified_bc]
+            ),
+            "all": _component_index(
+                keys, [ambiguous, qualified_zb, qualified_bc]
+            ),
+        }
+
+        payload = build_component_payload(
+            graph,
+            mode="all",
+            entity_key="a",
+            max_nodes=2,
+            max_edges=10,
+        )
+
+        self.assertTrue(payload["truncated"])
+        self.assertEqual(payload["total_nodes"], 4)
+        self.assertEqual(payload["returned_nodes"], 2)
+        self.assertEqual(payload["returned_edges"], 1)
+        self.assertFalse(payload["edges"][0]["qualified"])
+        self.assertEqual(
+            {node["id"] for node in payload["nodes"]}, {"a", "z"}
+        )
 
 
 class ProposalLinkTests(unittest.TestCase):
@@ -337,6 +467,19 @@ class AnnotationDataTests(unittest.TestCase):
                     }
                 )
 
+        processing04 = self.root / "04_processing"
+        processing04.mkdir(parents=True)
+        with (processing04 / "communes.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=["uri", "location_typology"])
+            writer.writeheader()
+            writer.writerows(
+                [
+                    {"uri": "uri/a", "location_typology": "france_metropolitaine"},
+                    {"uri": "uri/b", "location_typology": "maroc"},
+                    {"uri": "uri/c", "location_typology": "france_metropolitaine"},
+                ]
+            )
+
         queue_fields = [
             "entity_key", "entity_uri", "cog_row_hash", "candidate_id",
             "candidate_hash", "review_key", "reason",
@@ -426,6 +569,13 @@ class AnnotationDataTests(unittest.TestCase):
         self.assertEqual(data["counts"]["candidates"], 2)
         self.assertEqual(data["counts"]["with_geometry"], 2)
         items = {item["entity_uri"]: item for item in data["items"]}
+        self.assertEqual(items["uri/a"]["category"], "communes_metro")
+        self.assertEqual(items["uri/b"]["category"], "anciennes_communes_maghreb")
+        self.assertTrue(items["uri/b"]["historical"])
+        self.assertEqual(
+            data["graph"]["nodes"]["insee_communes|uri/b"]["category"],
+            "anciennes_communes_maghreb",
+        )
         self.assertTrue(items["uri/a"]["can_accept"])
         self.assertEqual(items["uri/a"]["candidate"]["geometry"]["type"], "Polygon")
         self.assertIsNotNone(items["uri/a"]["candidate"]["area_km2"])
@@ -435,6 +585,81 @@ class AnnotationDataTests(unittest.TestCase):
         self.assertTrue(items["uri/b"]["can_accept"])
         self.assertFalse(items["uri/c"]["can_accept"])
         self.assertIn("proposition_sans_candidat", items["uri/c"]["alertes"])
+
+    def test_metadata_mode_defers_full_geometry_until_detail_request(self) -> None:
+        data = prepare_annotation_data(
+            self.root, connection=self.connection, load_geometries=False
+        )
+        item = next(item for item in data["items"] if item["entity_uri"] == "uri/a")
+        self.assertTrue(item["can_accept"])
+        self.assertIsNone(item["candidate"]["geometry"])
+        self.assertIsNone(item["candidate"]["area_km2"])
+        self.assertFalse(item["candidate"]["geometry_loaded"])
+        self.assertIn("graph", data)
+
+        details = load_candidate_details(
+            self.connection,
+            self.root / "17_processing" / "contour_candidates.parquet",
+            [item["candidate_id"]],
+        )
+        detail = details[item["candidate_id"]]
+        self.assertEqual(detail["geometry"]["type"], "Polygon")
+        self.assertIsNotNone(detail["area_km2"])
+        self.assertTrue(detail["geometry_loaded"])
+        self.assertFalse(detail["geometry_simplified"])
+
+    def test_case_component_and_entity_geometry_routes(self) -> None:
+        data = prepare_annotation_data(
+            self.root, connection=self.connection, load_geometries=False
+        )
+        server = create_annotation_server(
+            data,
+            review_file=self.root / "case-review.json",
+            host="127.0.0.1",
+            port=0,
+            reviewer="alice",
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            with urllib.request.urlopen(base + "/api/case/next", timeout=30) as response:
+                payload = json.loads(response.read())
+            self.assertIsInstance(payload["item"], dict)
+            self.assertNotIn("items", payload)
+            self.assertEqual(payload["navigation"]["total"], 3)
+            item = payload["item"]
+            self.assertEqual(item["candidate"]["geometry"]["type"], "Polygon")
+            self.assertFalse(item["candidate"]["geometry_simplified"])
+
+            component_url = (
+                base
+                + "/api/cases/"
+                + quote(item["item_id"], safe="")
+                + "/component?mode=qualified"
+            )
+            with urllib.request.urlopen(component_url, timeout=30) as response:
+                component = json.loads(response.read())
+            self.assertEqual(component["mode"], "qualified")
+            self.assertEqual(component["total_nodes"], 1)
+            self.assertEqual(component["nodes"][0]["id"], item["entity_key"])
+
+            geometry_url = (
+                base
+                + "/api/entities/"
+                + quote(item["entity_key"], safe="")
+                + "/geometries"
+            )
+            with urllib.request.urlopen(geometry_url, timeout=30) as response:
+                geometries = json.loads(response.read())
+            self.assertFalse(geometries["geometry_simplified"])
+            self.assertEqual(
+                geometries["candidates"][0]["geometry"]["type"], "Polygon"
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
     def test_conflicting_hashes_remain_blocking_after_finalization(self) -> None:
         path = self.root / "18_processing" / "review_queue.csv"

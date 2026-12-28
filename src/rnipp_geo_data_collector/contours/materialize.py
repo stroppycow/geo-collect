@@ -18,6 +18,7 @@ from ..metadata import (
     InfoCurrentStoredData,
     StringColumnDataType,
 )
+from .deduction import DERIVED_SOURCE, completed_event_uris
 from .entities import (
     CHAIN_REGISTRY_KEYS,
     ENTITY_TYPES,
@@ -72,14 +73,47 @@ def _merge_reports(
     history_issues: list[dict[str, str]],
     reviewed_proposal_ids: set[str],
     reviewed_proposal_reasons: set[tuple[str, str]],
+    completed_events: set[str] | None = None,
 ) -> dict[str, Path]:
     """Build final reports from current findings, never from stale unions."""
 
     review_rows = list(computation.review_queue)
+    resolved_proposal_ids: set[str] = set()
+    resolved_proposal_reasons: set[tuple[str, str]] = set()
+    completed_events = completed_events or set()
+    for proposal in proposals:
+        if proposal.get("event_uri") in completed_events:
+            # Every entity in this qualified event now has a validated contour;
+            # there is no unresolved geometric question left to annotate.
+            resolved_proposal_ids.add(proposal["proposal_id"])
+            resolved_proposal_reasons.add(
+                (
+                    str(proposal.get("entity_uri") or ""),
+                    str(proposal.get("reason") or ""),
+                )
+            )
+            continue
+        resolved_candidate_id = computation.resolved.get(
+            proposal.get("entity_key", "")
+        )
+        if resolved_candidate_id and resolved_candidate_id in json.loads(
+            proposal.get("candidate_ids") or "[]"
+        ):
+            # A source-based proposal is resolved when one of its direct
+            # candidates was selected, either automatically or by an exact
+            # human decision.  Do not reintroduce it as a pending review row.
+            resolved_proposal_ids.add(proposal["proposal_id"])
+            resolved_proposal_reasons.add(
+                (
+                    str(proposal.get("entity_uri") or ""),
+                    str(proposal.get("reason") or ""),
+                )
+            )
     for proposal in proposals:
         if proposal.get("status") not in {"incomplete", "needs_review"}:
             continue
-        if proposal.get("proposal_id") in reviewed_proposal_ids:
+        proposal_id = proposal.get("proposal_id")
+        if proposal_id in reviewed_proposal_ids or proposal_id in resolved_proposal_ids:
             continue
         review_rows.append(
             {
@@ -108,13 +142,16 @@ def _merge_reports(
         "incomplete_historical_proposal",
     }
     quality_rows = list(computation.quality_issues)
+    suppressed_proposal_reasons = (
+        reviewed_proposal_reasons | resolved_proposal_reasons
+    )
     quality_rows.extend(
         issue
         for issue in history_issues
         if not (
             issue.get("code") in proposal_issue_codes
             and (issue.get("entity_uri"), issue.get("message"))
-            in reviewed_proposal_reasons
+            in suppressed_proposal_reasons
         )
     )
     quality_fields = ["severity", "code", "entity_uri", "candidate_id", "message"]
@@ -430,10 +467,12 @@ def materialize_validated_contours(
         rules_version=rules_version,
         previous_candidate_hashes=previous_candidate_hashes,
     )
-    # Recompute the current graph findings without graph-derived candidates:
-    # otherwise a proposal could make its own successor frontier look complete.
+    # Recompute current graph findings without review clones or automatic
+    # deductions: neither may make its own successor frontier look complete.
     source_candidate_info = [
-        row for row in candidate_info if row.get("source") != "cog_graph"
+        row
+        for row in candidate_info
+        if row.get("source") not in {"cog_graph", DERIVED_SOURCE}
     ]
     current_proposals, history_issues = make_historical_proposals(
         catalog, source_candidate_info, rules_version=rules_version
@@ -443,6 +482,7 @@ def materialize_validated_contours(
         for row in candidate_info
         if row.get("candidate_id") is not None
     }
+    completed_events = completed_event_uris(catalog, computation.resolved)
     reviewed_proposal_ids: set[str] = set()
     reviewed_proposal_reasons: set[tuple[str, str]] = set()
     for decision in computation.applied_decisions:
@@ -497,6 +537,7 @@ def materialize_validated_contours(
         history_issues=history_issues,
         reviewed_proposal_ids=reviewed_proposal_ids,
         reviewed_proposal_reasons=reviewed_proposal_reasons,
+        completed_events=completed_events,
     )
     previous_decision_data = (previous_manifest or {}).get("decisions", {}) or {}
     previous_decisions = previous_decision_data.get("bindings", previous_decision_data)
@@ -530,6 +571,7 @@ def materialize_validated_contours(
         in {
             "contour_candidates_osm",
             "contour_candidates_ohm",
+            "contour_candidates_french_communes",
             "morocco_protectorate_1943_1956",
             "tunisia_protectorate_1943_1956",
             "algeria_departments_1943_1962",

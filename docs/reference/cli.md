@@ -23,10 +23,11 @@ geo_data_collector annotate [OPTIONS]  # launch the local contour-review map app
 | `--exceptions-handler-config-file PATH` | `None` | Exceptions file (ignored/corrected). |
 | `--working-directory PATH` | `./output` | Output and temporary working directory. |
 | `--overwrite-working-directory / --no-overwrite-working-directory` | `False` | Allow deleting the directory if it already exists. |
-| `--offline / --no-offline` | `False` | Do not download anything: all acquisition sources (insee, laposte, adminexpress, overpass, geoboundaries) read the raw files provided in `--offline-data-directory`. |
-| `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, in either layout: one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/`, `<dir>/geoboundaries/` — the format exported by `cache`) or a working directory (`<dir>/01_processing/raw/`, …). Required with `--offline` or `--offline-sources`; rejected without them. |
-| `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`, `geoboundaries`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
-| `--overpass-cache-first / --no-overpass-cache-first` | `False` | Overpass-only mixed mode: the step 08 responses are read from `<--offline-data-directory>/overpass/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `overpass` listed in `--offline-sources`. |
+| `--offline / --no-offline` | `False` | Do not download anything: all acquisition sources (insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries) read the raw files provided in `--offline-data-directory`. |
+| `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, in either layout: one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/`, `<dir>/openhistoricalmap/`, `<dir>/geoboundaries/` — the format exported by `cache`) or a working directory (`<dir>/01_processing/raw/`, …). Required with `--offline` or `--offline-sources`; rejected without them. |
+| `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`, `openhistoricalmap`, `geoboundaries`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
+| `--overpass-cache-first / --no-overpass-cache-first` | `False` | Overpass-only mixed mode: the step 08 boundary and French-commune place-seed responses are read from `<--offline-data-directory>/overpass/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `overpass` listed in `--offline-sources`. |
+| `--ohm-cache-first / --no-ohm-cache-first` | `False` | OHM-only mixed mode: hashed OHM responses and manifests are read from `<--offline-data-directory>/openhistoricalmap/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `openhistoricalmap` listed in `--offline-sources`. |
 | `--geoboundaries-cache-first / --no-geoboundaries-cache-first` | `False` | geoBoundaries-only mixed mode: the step 10 raw files are read from `<--offline-data-directory>/geoboundaries/` when present (then from the step cache) and downloaded when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `geoboundaries` listed in `--offline-sources`. |
 | `--threads INT` | `1` | DuckDB threads. |
 | `--duckdb-extension-directory PATH` | `None` | DuckDB extensions directory. |
@@ -57,9 +58,16 @@ geo_data_collector annotate \
 | `--loglevel`, `--log-stdout`, `--log-file` | usual defaults | Logging controls. |
 
 The application reads the review queue, candidate tables, historical proposals
-and COG metadata. It writes only the selected sidecar, using the hashed decision
-contract described in [the contour guide](../contours.md#human-annotation-application).
-It does not modify source artifacts or final GeoParquet files.
+and COG metadata. Preparation is metadata-only; the one-case UI loads complete,
+non-simplified geometries only for the current case and selected graph nodes.
+It provides category navigation with live arbitration volumes, multi-node and
+multi-candidate map comparison, and a zoomable/collapsible event graph. Its
+qualified graph view is the default, while the optional all-edge view marks
+ambiguous/cross-type edges as non-probative. Component and entity responses are
+bounded; see [the contour guide](../contours.md#human-annotation-application)
+for the routes and limits. The application writes only the selected sidecar,
+using the hashed decision contract, and does not modify source artifacts or
+final GeoParquet files.
 
 ## Orchestration
 
@@ -99,7 +107,8 @@ are unaffected.
 | `insee` | 01 — INSEE COG | `<dir>/insee/` (8 CSV) |
 | `laposte` | 02 — LaPoste Hexasmal | `<dir>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<dir>/adminexpress/` (5 GeoParquet) |
-| `overpass` | 08 — OSM completion | `<dir>/overpass/` (`overpass_ref_insee_<prefix>.json`, `overpass_ref_name_<entity>.json`, `overpass_element_<type>_<id>.json`) |
+| `overpass` | 08 — OSM completion and French-commune place seeds | `<dir>/overpass/` (hashed JSON responses and `.manifest.json` files) |
+| `openhistoricalmap` | 09 — OHM candidates | `<dir>/openhistoricalmap/` (hashed JSON responses and `.manifest.json` files) |
 | `geoboundaries` | 10 — geoBoundaries download | `<dir>/geoboundaries/` (4 GeoJSON: MAR ADM0 + ADM2, TUN ADM0, DZA ADM0) |
 
 Two layouts are accepted for `--offline-data-directory`, and the canonical
@@ -113,8 +122,10 @@ sources (not after the processing order):
 ├── insee/         # communes.csv, departements.csv, ... (8 CSV)
 ├── laposte/       # laposte_hexasmal.csv
 ├── adminexpress/  # commune.parquet, departement.parquet, ... (5 files)
-├── overpass/      # overpass_ref_insee_<prefix>.json, overpass_ref_name_<entity>.json,
-│                  # overpass_element_<type>_<id>.json
+├── overpass/      # <request-hash>.json + <request-hash>.manifest.json
+│                  # (including French-commune place_seed requests)
+├── openhistoricalmap/
+│                  # <request-hash>.json + <request-hash>.manifest.json
 └── geoboundaries/ # geoBoundaries-<ISO3>-<LEVEL>.geojson (MAR ADM0 + ADM2, TUN ADM0, DZA ADM0)
 ```
 
@@ -128,12 +139,22 @@ with the [`cache` command](#cache-command), which produces layout 1):
 ├── 01_processing/raw/   # read for the insee source
 ├── 02_processing/raw/   # read for the laposte source
 ├── 06_processing/raw/   # read for the adminexpress source
-└── 08_processing/raw/   # read for the overpass source
+├── 08_processing/raw/   # read for the overpass source and place_seed requests
+├── 09_processing/raw/   # read for the openhistoricalmap source
+└── 10_processing/raw/   # read for the geoboundaries source
 ```
 
-In both layouts the raw files are looked up **by name** inside the resolved
-per-source directory; the run logs which layout it picked when the pipeline
-one is used.
+In both layouts the raw files are resolved by their source-specific names or
+request hashes inside the resolved per-source directory. OSM/OHM cache hits
+also require a current manifest and matching request, target and COG hashes;
+the run logs which layout it picked when the pipeline one is used. Postal
+enrichment canonicalises graph vertex order so repeated runs with the same
+logical COG inputs produce stable file hashes. If an older run produced a
+different enriched COG snapshot, use `--overpass-cache-first` once to refresh
+its Overpass manifests instead of bypassing the hash check. Cache-first writes
+new responses to the current run's step cache, not back to the supplied offline
+directory; use that refreshed working directory as the next offline data
+directory, or export its raw files to a new cache destination.
 
 ### Fully offline
 
@@ -171,23 +192,29 @@ geo_data_collector collect ... --offline-sources insee,laposte \
 A missing raw file for an offline source stops the run with an explicit
 message naming the file and the directory; the download is never attempted
 as a fallback for that source. The `overpass` source is the exception: a
-missing cached Overpass response only logs a warning — the concerned entities
-keep a NULL geometry (they are listed in `08_processing/geometry_coverage.csv`).
+missing cached Overpass response only logs an error manifest — the concerned
+boundary entities keep a NULL geometry (listed in
+`08_processing/geometry_coverage.csv`), and a missing French-commune
+`place_seed` response leaves that Voronoi case unresolved. OHM behaves the
+same way for its missing hashed responses.
 
 ### Cache-first (mixed mode)
 
-`--overpass-cache-first` and `--geoboundaries-cache-first` each relax the
-offline guarantee for a single source: every file is looked up in the offline
-directory of that source (`<dir>/overpass/` or `<dir>/geoboundaries/`, or
-`<dir>/08_processing/raw/` / `<dir>/10_processing/raw/` for a previous
-working directory), **then** in the step cache
-(`<working-directory>/08_processing/raw/` or `.../10_processing/raw/`), and
-finally **downloaded** when missing (the fresh file is cached back into the
-step cache):
+`--overpass-cache-first`, `--ohm-cache-first` and
+`--geoboundaries-cache-first` each relax the offline guarantee for a single
+source: every file is looked up in the offline directory of that source
+(`<dir>/overpass/`, `<dir>/openhistoricalmap/` or `<dir>/geoboundaries/`, or
+`<dir>/08_processing/raw/`, `<dir>/09_processing/raw/` / `<dir>/10_processing/raw/`
+for a previous working directory), **then** in the step cache
+(`<working-directory>/08_processing/raw/`, `.../09_processing/raw/` or
+`.../10_processing/raw/`), and finally **downloaded** when missing (the fresh
+file is cached back into the step cache):
 
 ```bash
 # Partial snapshot, gaps filled online, other sources offline:
 geo_data_collector collect ... --offline --overpass-cache-first \
+    --offline-data-directory ./raw-data
+geo_data_collector collect ... --offline --ohm-cache-first \
     --offline-data-directory ./raw-data
 geo_data_collector collect ... --offline --geoboundaries-cache-first \
     --offline-data-directory ./raw-data
@@ -198,17 +225,19 @@ source listed in `--offline-sources` (a source cannot be strictly offline and
 cache-first at the same time). With `--offline`, the other sources stay
 strictly offline; without `--offline`, only that source is cache-first and
 everything else is downloaded as usual. A failed download only logs an error:
-for Overpass the concerned entities keep a NULL geometry, for geoBoundaries
-the step 10 add-on error is logged and the run completes.
+for Overpass the concerned entities keep a NULL geometry (or a French-commune
+Voronoi case remains unresolved), for OHM the affected historical candidates
+remain unresolved, and for geoBoundaries the step 10 add-on error is logged
+and the run completes.
 
 ## `cache` command
 
 `geo_data_collector cache` exports the **raw data** downloaded by the last
 computation — the `raw/` directory of each acquisition source (steps 01
-INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 10 geoBoundaries) — to a
+INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 09 OHM, 10 geoBoundaries) — to a
 **local folder** or an **S3 bucket/prefix**, in the canonical offline layout
 (`<dest>/insee/`, `<dest>/laposte/`, `<dest>/adminexpress/`,
-`<dest>/overpass/`, `<dest>/geoboundaries/`). Intermediate
+`<dest>/overpass/`, `<dest>/openhistoricalmap/`, `<dest>/geoboundaries/`). Intermediate
 computation artefacts are **not** stored: the cache is small and feeds the
 [offline mode](#offline-mode) directly. The backend is chosen by the
 `--destination` scheme: a plain path is local, `s3://bucket/prefix` targets

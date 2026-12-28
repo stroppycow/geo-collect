@@ -21,6 +21,21 @@ from ..metadata import (
 logger = logging.getLogger(__name__)
 
 
+def _canonicalise_history_graph(graph: igraph.Graph) -> igraph.Graph:
+    """Return a graph whose vertex order does not depend on DuckDB rows.
+
+    Connected-component membership and the CSV row order are both derived
+    from vertex indices.  Sorting by the public URI makes those derived COG
+    fields reproducible, and therefore keeps acquisition cache identities
+    stable across runs with the same logical input.
+    """
+
+    permutation = sorted(
+        range(graph.vcount()), key=lambda index: str(graph.vs[index]["uri"])
+    )
+    return graph.permute_vertices(permutation)
+
+
 def get_geo_entity_type(vertex, uri_attr: str = "uri") -> str:
     uri = vertex.attributes().get(uri_attr)
     if not (isinstance(uri, str)):
@@ -397,6 +412,10 @@ def merge_postal_codes(
         current_stored_data=current_stored_data,
         tables=["insee_communes", "insee_arrondissements_municipaux"],
     )
+    # Vertex indices determine both connected-component IDs and output row
+    # order.  Canonicalise them before any postal-code or component computation
+    # so identical logical COG inputs produce identical enriched files.
+    graph = _canonicalise_history_graph(graph)
 
     table_name_laposte_hexasmal = "laposte_hexasmal"
     sql_query = f"""

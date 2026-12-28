@@ -27,6 +27,7 @@ from .processings.foreign_territories_geometries import (
 from .processings.former_colonies_geometries import (
     former_colonies_geometries,
 )
+from .processings.french_commune_candidates import build_french_commune_candidates
 from .processings.metropolitan_france_dummy_correction import (
     correct_metropolitan_france_dummy,
 )
@@ -480,6 +481,21 @@ def collect_geo_data(
         logger.error(f"Failed to acquire OHM contour candidates: {e}")
         raise RuntimeError(f"Failed to acquire OHM contour candidates: {e}") from e
 
+    try:
+        build_french_commune_candidates(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "09_processing",
+            acquisition_config=acquisition_config,
+            offline=overpass_strict_offline and not overpass_cache_first,
+            offline_raw_dir=overpass_offline_raw_dir,
+            cache_first=overpass_cache_first,
+        )
+    except Exception as e:
+        _close_duckdb_connection(duckdb_connection)
+        logger.error(f"Failed to build French commune candidates: {e}")
+        raise RuntimeError(f"Failed to build French commune candidates: {e}") from e
+
     # Steps 10–15 are migration inputs and approximate candidate partitions.
     # They remain add-ons: a failure in one does not hide the other candidates.
     geoboundaries_strict_offline = "geoboundaries" in active_offline_sources
@@ -563,8 +579,9 @@ def collect_geo_data(
         logger.error(f"Failed to resolve contour candidates: {e}")
         raise RuntimeError(f"Failed to resolve contour candidates: {e}") from e
 
-    # Step 17 builds proposals, never automatic historical contours.  The
-    # human review is an external workflow between steps 17 and 18.
+    # Step 17 builds proposals for the remaining unresolved historical
+    # frontiers. Qualified continuity/union/difference deductions have already
+    # been resolved in step 16; human review is external between steps 17 and 18.
     try:
         build_historical_contour_proposals(
             duckdb_connection=duckdb_connection,

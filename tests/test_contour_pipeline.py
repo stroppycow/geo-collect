@@ -68,6 +68,8 @@ def make_registry(
     connection: duckdb.DuckDBPyConnection,
     *,
     commune_rows: list[dict[str, str | None]] | None = None,
+    department_rows: list[dict[str, str | None]] | None = None,
+    pays_rows: list[dict[str, str | None]] | None = None,
     missing_uris: set[str] | None = None,
 ) -> InfoCurrentStoredData:
     registry = InfoCurrentStoredData()
@@ -76,6 +78,10 @@ def make_registry(
         path = root / f"{key}.csv"
         if key == "insee_communes" and commune_rows is not None:
             rows = commune_rows
+        elif key == "insee_departements" and department_rows is not None:
+            rows = department_rows
+        elif key == "insee_pays" and pays_rows is not None:
+            rows = pays_rows
         else:
             rows = [row(f"uri/{index}", f"{index:03d}", "2020-01-01")]
         with path.open("w", encoding="utf-8", newline="") as stream:
@@ -257,11 +263,18 @@ class SpatialPipelineTests(unittest.TestCase):
         self.assertNotIn(entity_key, failed.computation.resolved)
 
     def test_historical_proposal_can_be_reviewed(self) -> None:
-        rows = [
-            row("uri/a", "01001", "2000-01-01", "2001-01-01", end_event="event/a"),
-            row("uri/b", "01002", "2001-01-01", start_event="event/a"),
+        commune_rows = [
+            row("uri/a", "01001", "2000-01-01", "2001-01-01", end_event="event/a")
         ]
-        registry = make_registry(self.root, self.connection, commune_rows=rows)
+        department_rows = [
+            row("uri/b", "01", "2001-01-01", start_event="event/a")
+        ]
+        registry = make_registry(
+            self.root,
+            self.connection,
+            commune_rows=commune_rows,
+            department_rows=department_rows,
+        )
         resolve_contour_candidates(self.connection, registry, self.root / "16_processing")
         build_historical_contour_proposals(self.connection, registry, self.root / "17_processing")
         graph_candidates = [item for item in load_candidate_info(self.connection) if item["source"] == "cog_graph"]
@@ -274,7 +287,7 @@ class SpatialPipelineTests(unittest.TestCase):
             "candidate_hash": item["candidate_hash"],
             "rules_version": DEFAULT_RULES_VERSION,
             "decision": "accept",
-            "note": "reviewed continuity",
+            "note": "reviewed cross-type event",
             "reviewer": "test",
             "decided_at": "2026-01-01T00:00:00Z",
         }
@@ -283,9 +296,13 @@ class SpatialPipelineTests(unittest.TestCase):
         final = materialize_validated_contours(
             self.connection, registry, self.root / "18_processing", review_file=sidecar
         )
-        statuses = self.connection.execute(
+        commune_statuses = self.connection.execute(
             f"SELECT uri, geometry IS NOT NULL, review_status FROM read_parquet('{final['insee_communes']}') ORDER BY uri"
         ).fetchall()
+        pays_statuses = self.connection.execute(
+            f"SELECT uri, geometry IS NOT NULL, review_status FROM read_parquet('{final['insee_departements']}') ORDER BY uri"
+        ).fetchall()
+        statuses = commune_statuses + pays_statuses
         self.assertEqual(statuses, [("uri/a", True, "validated"), ("uri/b", True, "validated")])
         with (self.root / "18_processing" / "quality_report.csv").open(
             encoding="utf-8", newline=""
@@ -311,9 +328,13 @@ class SpatialPipelineTests(unittest.TestCase):
             self.root / "18_replay",
             previous_manifest=previous_manifest,
         )
-        replay_statuses = self.connection.execute(
+        replay_commune_statuses = self.connection.execute(
             f"SELECT uri, geometry IS NOT NULL, review_status FROM read_parquet('{replay['insee_communes']}') ORDER BY uri"
         ).fetchall()
+        replay_pays_statuses = self.connection.execute(
+            f"SELECT uri, geometry IS NOT NULL, review_status FROM read_parquet('{replay['insee_departements']}') ORDER BY uri"
+        ).fetchall()
+        replay_statuses = replay_commune_statuses + replay_pays_statuses
         self.assertEqual(replay_statuses, statuses)
         with (self.root / "18_replay" / "annual_delta.csv").open(
             encoding="utf-8", newline=""
@@ -324,6 +345,179 @@ class SpatialPipelineTests(unittest.TestCase):
                 item["change_type"] == "decision"
                 and item["decision_status"] == "reused"
                 for item in delta
+            )
+        )
+
+    def test_validated_partition_is_not_replaced_by_country_graph_candidate(self) -> None:
+        commune_rows = [
+            row(
+                "uri/a",
+                "95101",
+                "1943-01-01",
+                "1956-01-01",
+                end_event="event/status",
+            )
+        ]
+        pays_rows = [
+            row(
+                "uri/country",
+                "MA",
+                "1956-01-01",
+                start_event="event/status",
+            )
+        ]
+        registry = make_registry(
+            self.root,
+            self.connection,
+            commune_rows=commune_rows,
+            pays_rows=pays_rows,
+        )
+        partition_dir = self.root / "11_processing"
+        partition_dir.mkdir()
+        partition_path = partition_dir / "maroc_cog_1943_1956.parquet"
+        self.connection.execute(
+            f"""
+            COPY (
+                SELECT
+                    '95101' AS insee_code,
+                    'Commune test' AS label,
+                    DATE '1943-01-01' AS start_date,
+                    DATE '1956-01-01' AS end_date,
+                    '95' AS region_code,
+                    'Maroc' AS region_nom,
+                    'Commune' AS statut_1942,
+                    'commune' AS niveau,
+                    NULL AS parent_code,
+                    NULL AS parent_nom,
+                    'high' AS seed_confiance,
+                    'validated' AS statut_confiance,
+                    true AS needs_review,
+                    'validated test partition' AS notes,
+                    'external_approx_test' AS geometry_source,
+                    ST_SetCRS(
+                        ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))'),
+                        'OGC:CRS84'
+                    ) AS geometry
+            ) TO '{partition_path}' (FORMAT PARQUET)
+            """
+        )
+        (partition_dir / "rapport_qualite.csv").write_text(
+            "insee_code,a_valider\n95101,False\n", encoding="utf-8"
+        )
+        (partition_dir / "gates.json").write_text(
+            json.dumps(
+                {
+                    "checks": {"union_egale_emprise": True},
+                    "inputs": {"entites.csv": "input-hash"},
+                    "spec": {"registry": "morocco_protectorate_1943_1956"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        registry.add_data(
+            "morocco_protectorate_1943_1956",
+            GeoParquetFileMetadata(
+                partition_path,
+                [
+                    StringColumnDataType("insee_code"),
+                    StringColumnDataType("label"),
+                    DateColumnDataType("start_date", "%Y-%m-%d"),
+                    DateColumnDataType("end_date", "%Y-%m-%d"),
+                    StringColumnDataType("region_code"),
+                    StringColumnDataType("region_nom"),
+                    StringColumnDataType("statut_1942"),
+                    StringColumnDataType("niveau"),
+                    StringColumnDataType("parent_code"),
+                    StringColumnDataType("parent_nom"),
+                    StringColumnDataType("seed_confiance"),
+                    StringColumnDataType("statut_confiance"),
+                    BooleanColumnDataType("needs_review"),
+                    StringColumnDataType("notes"),
+                    StringColumnDataType("geometry_source"),
+                    GeometryColumnDataType("geometry"),
+                ],
+            ),
+        )
+
+        resolve_contour_candidates(
+            self.connection, registry, self.root / "16_processing"
+        )
+        build_historical_contour_proposals(
+            self.connection, registry, self.root / "17_processing"
+        )
+        candidates = load_candidate_info(self.connection)
+        partition = [
+            item
+            for item in candidates
+            if item["entity_uri"] == "uri/a"
+            and item["match_method"] == "partition_validated"
+        ]
+        self.assertEqual(len(partition), 1)
+        self.assertEqual(
+            [item for item in candidates if item["source"] == "cog_graph"], []
+        )
+        proposal = self.connection.execute(
+            f"""SELECT evidence_level, candidate_ids, status
+                FROM read_parquet('{self.root / '17_processing' / 'historical_contour_proposals.parquet'}')
+                WHERE entity_uri = 'uri/a'"""
+        ).fetchone()
+        self.assertIsNotNone(proposal)
+        assert proposal is not None
+        self.assertEqual(proposal[0], "partition_source")
+        self.assertEqual(json.loads(proposal[1]), [partition[0]["candidate_id"]])
+        self.assertEqual(proposal[2], "needs_review")
+
+        sidecar = self.root / "review.json"
+        write_review_decisions(
+            sidecar,
+            [
+                {
+                    "entity_uri": "uri/a",
+                    "cog_row_hash": partition[0]["cog_row_hash"],
+                    "candidate_id": partition[0]["candidate_id"],
+                    "candidate_hash": partition[0]["candidate_hash"],
+                    "rules_version": DEFAULT_RULES_VERSION,
+                    "decision": "accept",
+                    "note": "validated Voronoi partition",
+                    "reviewer": "test",
+                    "decided_at": "2026-01-01T00:00:00Z",
+                }
+            ],
+        )
+        final = materialize_validated_contours(
+            self.connection,
+            registry,
+            self.root / "18_processing",
+            review_file=sidecar,
+        )
+        status = self.connection.execute(
+            f"""SELECT geometry_source, review_status, geometry_method
+                FROM read_parquet('{final['insee_communes']}') WHERE uri = 'uri/a'"""
+        ).fetchone()
+        self.assertEqual(
+            status,
+            ("external_approx_test", "validated", "external_approx_test:partition"),
+        )
+        with (self.root / "18_processing" / "review_queue.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            review = list(csv.DictReader(stream))
+        self.assertFalse(any(item["entity_uri"] == "uri/a" for item in review))
+        with (self.root / "18_processing" / "quality_report.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            quality = list(csv.DictReader(stream))
+        self.assertFalse(
+            any(
+                item["code"] == "stale_decision" and item["entity_uri"] == "uri/a"
+                for item in quality
+            )
+        )
+        self.assertFalse(
+            any(
+                item["code"] == "historical_proposal_review"
+                and item["entity_uri"] == "uri/a"
+                for item in quality
             )
         )
 

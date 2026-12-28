@@ -11,11 +11,7 @@ import duckdb
 from rapidfuzz import fuzz
 
 from ..acquisition.config import AcquisitionConfig
-from ..contours.entities import (
-    CHAIN_REGISTRY_KEYS,
-    load_entity_catalog,
-    source_file_hashes,
-)
+from ..contours.entities import load_entity_catalog, source_file_hashes
 from ..contours.model import make_candidate, stable_hash
 from ..contours.reports import write_csv_atomic
 from ..contours.store import (
@@ -82,11 +78,22 @@ def _historical_targets() -> list[dict[str, Any]]:
     return []
 
 
+OHM_EXCLUDED_REGISTRY_KEYS = frozenset({"insee_communes"})
+
+
 def _targets(catalog: Any) -> list[dict[str, Any]]:
+    """Select historical OHM targets without French commune searches.
+
+    OHM is most useful for former foreign countries and territories.  French
+    communes are handled by the Admin Express exact/difference chain and, only
+    when that chain is incomplete, by the OSM-seeded Voronoi fallback.
+    """
+
     return [
         dict(row)
         for row in catalog.rows
-        if row["registry_key"] in CHAIN_REGISTRY_KEYS and row["end_date"] is not None
+        if row["end_date"] is not None
+        and row["registry_key"] not in OHM_EXCLUDED_REGISTRY_KEYS
     ]
 
 
@@ -231,7 +238,7 @@ def acquire_ohm_candidates(
     output_dir.mkdir(parents=True, exist_ok=True)
     raw_dir = output_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    catalog = load_entity_catalog(duckdb_connection, current_stored_data, include_identities=False)
+    catalog = load_entity_catalog(duckdb_connection, current_stored_data, include_identities=True)
     targets = _targets(catalog)
     if cog_version is None:
         cog_version = stable_hash(source_file_hashes(catalog))

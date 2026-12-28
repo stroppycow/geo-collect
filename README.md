@@ -36,8 +36,8 @@ writes an inspectable numbered sub-directory (`01_processing` … `18_processing
 | Step | Name | Role |
 |---|---|---|
 | 01–07 | Existing COG and Admin Express chain | COG enrichment and step-07 geometry snapshots; these are inputs, not final validated contours |
-| 08 | OSM candidates | Raw Overpass responses, request/target manifests and normalized candidates; no final geometry merge |
-| 09 | OHM candidates | Stable-ID and bounded COG-derived historical searches, cached responses and source periods |
+| 08 | OSM candidates | Raw Overpass responses, request/target manifests and normalized candidates, including place nodes for the French-commune Voronoi fallback; no final geometry merge |
+| 09 | Historical candidates | OHM for foreign/non-commune history; Admin Express exact/difference and OSM-seeded Voronoi candidates for French communes, cached and review-only |
 | 10 | Shared geoBoundaries acquisition | Hashed raw releases, manifests and boundary GeoParquet tables |
 | 11–14 | Historical approximate partitions | Morocco, Tunisia, Algeria and former-colonies candidate partitions with quality reports |
 | 15 | Pays/territoires candidates | CShapes, geoBoundaries, OHM/OSM and curated candidate normalization |
@@ -161,6 +161,7 @@ Full reference: [docs/reference/cli.md](docs/reference/cli.md).
 | `--offline-data-directory PATH` | — | Directory of pre-downloaded raw files |
 | `--offline-sources LIST` | — | Subset of sources read locally (mutually exclusive with `--offline`) |
 | `--overpass-cache-first` | `false` | Overpass-only mixed mode: provided responses first, network fills the gaps (see below) |
+| `--ohm-cache-first` | `false` | OHM-only mixed mode: provided hashed responses first, network fills the gaps (see below) |
 | `--geoboundaries-cache-first` | `false` | geoBoundaries-only mixed mode: provided files first, network fills the gaps (see below) |
 | `--threads N` | `1` | DuckDB threads |
 | `--duckdb-memory-limit` | `10GB` | DuckDB memory limit |
@@ -184,8 +185,12 @@ poetry run geo_data_collector annotate \
 The default URL is <http://127.0.0.1:5004/>. The application reads the review
 queue, candidate Parquet tables, historical proposals and COG metadata; it
 does not modify candidate tables, final GeoParquet files, `entites.csv` or any
-other source artifact. Its only write is the selected versioned JSON sidecar,
-updated atomically. Decisions use the same entity/COG-row/candidate/rules
+other source artifact. It presents one case at a time, with a qualified
+connected-component graph by default and an optional all-edge view whose
+ambiguous edges are explicitly non-probative. Complete, non-simplified GeoJSON
+is loaded only for the current case and a selected graph node; component
+metadata responses are bounded. Its only write is the selected versioned JSON
+sidecar, updated atomically. Decisions use the same entity/COG-row/candidate/rules
 binding as `collect --contour-review-file`; legacy `entites` sidecars are
 rejected rather than silently misread. Candidates without an exact binding,
 invalid geometries and incomplete provenance remain visible but cannot be
@@ -206,14 +211,14 @@ files — offline mode relaxes no verification.
 
 ### Principle
 
-Offline mode works **per source**. Five sources are concerned:
+Offline mode works **per source**. Six sources are concerned:
 
 | Source | Step concerned | Files read from |
 |---|---|---|
 | `insee` | 01 — INSEE COG | `<directory>/insee/` (8 CSV files) |
 | `laposte` | 02 — LaPoste Hexasmal | `<directory>/laposte/laposte_hexasmal.csv` |
 | `adminexpress` | 06 — Admin Express COG | `<directory>/adminexpress/` (5 GeoParquet files) |
-| `overpass` | 08 — OSM candidates | `<directory>/overpass/` (JSON responses and manifests) |
+| `overpass` | 08 — OSM candidates and French-commune place seeds | `<directory>/overpass/` (hashed JSON responses and manifests) |
 | `openhistoricalmap` | 09 — OHM candidates | `<directory>/openhistoricalmap/` (JSON responses and manifests) |
 | `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (the GeoJSON files of the configured countries — today 200+ releases) |
 
@@ -263,11 +268,10 @@ raw-data/
 │   ├── commune.parquet
 │   ├── commune_associee_ou_deleguee.parquet
 │   └── departement.parquet
-├── overpass/                           # Overpass responses (optional)
-│   ├── overpass_ref_insee_977.json     # one file per 3-digit INSEE prefix
-│   ├── overpass_ref_insee_984.json     # (977 Saint-Martin, 984 TAAF, 987 POL…)
-│   ├── overpass_ref_name_insee_communes.json  # name fallback pass (per entity)
-│   └── overpass_element_way_177945817.json    # curated element match (981)
+├── overpass/                           # hashed Overpass responses (optional)
+│   ├── <request-hash>.json
+│   ├── <request-hash>.manifest.json
+│   └── ...                             # includes French-commune place_seed requests
 ├── openhistoricalmap/                  # OHM responses and manifests (optional)
 │   └── <request-hash>.json
 │   └── <request-hash>.manifest.json
@@ -276,6 +280,11 @@ raw-data/
     ├── geoBoundaries-MAR-ADM2.geojson
     └── geoBoundaries-TUN-ADM0.geojson
 ```
+
+French-commune `place_seed` responses also use `08_processing/raw/` in the
+pipeline layout. A `raw-data` directory is reusable only when the request,
+target and COG hashes match a valid manifest; otherwise strict offline mode
+records an acquisition error instead of inventing a contour.
 
 **2. Pipeline layout** — the working-directory shape produced by `collect`:
 `01_processing/raw/` feeds `insee`, `02_processing/raw/` feeds `laposte`,
@@ -601,7 +610,7 @@ Code structure:
 src/rnipp_geo_data_collector/
 ├── cli.py            # Typer interface
 ├── main.py           # Pipeline orchestration
-├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, geoboundaries)
+├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries)
 │   └── suppliers/    #   Requests + quality checks per source
 ├── processings/      # The 14 pipeline steps
 ├── graph/            # Event graph (igraph)

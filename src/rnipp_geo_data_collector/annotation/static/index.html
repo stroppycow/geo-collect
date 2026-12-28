@@ -3,90 +3,124 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Arbitrage des contours COG</title>
+  <title>Arbitrage d’un cas de contour COG</title>
   <link rel="stylesheet" href="static/leaflet.css">
   <link rel="stylesheet" href="static/app.css">
 </head>
 <body>
   <header class="topbar">
     <div>
-      <h1>Arbitrage des contours COG</h1>
-      <p class="subtitle">Candidats actuels et propositions historiques — décisions locales</p>
+      <h1>Arbitrage d’un cas de contour COG</h1>
+      <p class="subtitle">Un cas à la fois · comparaison multi-contours · navigation par type et graphe repliable</p>
     </div>
     <div class="header-actions">
       <span id="global-progress" class="progress">Chargement…</span>
-      <button id="dashboard-toggle" class="secondary" type="button">Tableau de bord</button>
       <button id="help-button" class="secondary" type="button" title="Raccourcis clavier (?)">Aide</button>
     </div>
   </header>
 
-  <section id="dashboard" class="dashboard hidden" aria-label="Tableau de bord">
-    <div id="dashboard-content"></div>
+  <section class="case-toolbar" aria-label="Navigation et filtres du cas">
+    <div class="case-navigation">
+      <button id="previous-case" class="secondary" type="button" title="Cas précédent (k)">← Précédent</button>
+      <strong id="case-position">—</strong>
+      <button id="next-case" class="secondary" type="button" title="Cas suivant (j)">Suivant →</button>
+    </div>
+    <div class="case-filters">
+      <input id="search" type="search" placeholder="Rechercher un cas…" autocomplete="off" aria-label="Rechercher un cas">
+      <select id="status-filter" aria-label="Filtrer par décision">
+        <option value="all">Toutes les décisions</option>
+        <option value="undecided">Sans décision</option>
+        <option value="accept">Acceptées</option>
+        <option value="reject">Rejetées</option>
+        <option value="alerts">Avec alerte</option>
+        <option value="invalid">Non acceptables</option>
+      </select>
+      <select id="source-filter" aria-label="Filtrer par source">
+        <option value="all">Toutes les sources</option>
+      </select>
+      <select id="category-filter" aria-label="Filtrer par catégorie">
+        <option value="all">Toutes les catégories</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="category-navigation" aria-label="Navigation par type d’entité">
+    <div class="category-navigation-heading">
+      <strong>Navigation par type</strong>
+      <span id="category-summary" class="muted">volumes à arbitrer</span>
+      <button id="category-toggle" class="secondary" type="button" aria-expanded="true">Masquer</button>
+    </div>
+    <div id="category-list" class="category-list"></div>
   </section>
 
   <main class="workspace">
-    <aside class="sidebar">
-      <div class="filters">
-        <label for="search">Rechercher</label>
-        <input id="search" type="search" placeholder="Code, libellé, URI, candidat, source…" autocomplete="off">
-        <div class="filter-row">
-          <label for="status-filter">Décision</label>
-          <select id="status-filter">
-            <option value="all">Toutes</option>
-            <option value="undecided">Sans décision</option>
-            <option value="accept">Acceptées</option>
-            <option value="reject">Rejetées</option>
-            <option value="alerts">Avec alerte</option>
-            <option value="invalid">Non acceptables</option>
-          </select>
-        </div>
-        <div class="filter-row">
-          <label for="source-filter">Source</label>
-          <select id="source-filter"><option value="all">Toutes</option></select>
-        </div>
-      </div>
-      <div class="list-heading">
-        <strong id="list-count">0 élément</strong>
-        <span id="filter-hint">j/k pour naviguer</span>
-      </div>
-      <div id="entity-list" class="entity-list" aria-live="polite"></div>
-      <button id="show-more" class="secondary show-more hidden" type="button">Afficher plus</button>
+    <aside id="detail" class="detail-panel" aria-label="Détail du cas">
+      <div class="empty-detail">Chargement du premier cas…</div>
     </aside>
 
-    <section class="map-panel" aria-label="Carte des candidats">
-      <div id="map"></div>
-      <div class="map-legend">
-        <span><i class="dot accept"></i>accepté</span>
-        <span><i class="dot reject"></i>rejeté</span>
-        <span><i class="dot pending"></i>à arbitrer</span>
-        <span><i class="dot invalid"></i>invalide</span>
+    <section class="map-panel" aria-label="Carte du cas et du nœud sélectionné">
+      <div class="panel-heading map-heading">
+        <strong>Carte des contours</strong>
+        <span id="geometry-status" class="muted">géométrie complète à la demande</span>
+        <div class="map-actions">
+          <button id="fit-map" class="secondary" type="button">Recentrer</button>
+          <button id="clear-comparison" class="secondary" type="button">Effacer la comparaison</button>
+        </div>
       </div>
+      <div id="map"></div>
+      <div class="map-help muted"><strong>CAS</strong> = cas courant · <strong>N…·P…</strong> = proposition · <strong>N…·C…</strong> = contexte. Clique sur les nœuds pour comparer ; coche les candidats (12 contours maximum).</div>
+      <div id="map-legend" class="map-legend"></div>
     </section>
 
-    <aside id="detail" class="detail-panel">
-      <div class="empty-detail">Sélectionne un candidat dans la liste ou sur la carte.</div>
+    <aside id="graph-panel" class="graph-panel" aria-label="Composante connexe du cas">
+      <div class="panel-heading graph-heading">
+        <strong>Composante connexe</strong>
+        <div class="graph-actions">
+          <select id="graph-mode" aria-label="Type de graphe">
+            <option value="qualified">Arêtes qualifiées</option>
+            <option value="all">Toutes les arêtes (ambiguës incluses)</option>
+          </select>
+          <select id="graph-layout" aria-label="Layout du graphe">
+            <option value="hierarchical">Hiérarchique (recommandé)</option>
+            <option value="chronological">Chronologique</option>
+          </select>
+          <button id="graph-zoom-out" class="secondary" type="button" title="Zoom arrière (-)">−</button>
+          <button id="graph-zoom-in" class="secondary" type="button" title="Zoom avant (+)">+</button>
+          <button id="graph-fit" class="secondary" type="button" title="Recentrer le graphe">Recentrer</button>
+          <button id="graph-toggle" class="secondary" type="button" aria-expanded="true" title="Masquer le graphe (g)">Masquer</button>
+        </div>
+        <div class="graph-subheading muted"><span id="graph-scale">échelle 100 %</span><span>clic : ajouter/retirer un nœud de comparaison</span></div>
+      </div>
+      <div id="graph-warning" class="graph-warning hidden"></div>
+      <div id="graph"></div>
+      <div id="graph-timeline" class="graph-timeline muted"></div>
+      <div id="node-detail" class="node-detail">
+        <div class="empty-detail">Clique sur un nœud pour voir ses propositions et ses contours de contexte, puis sur plusieurs nœuds pour les comparer.</div>
+      </div>
     </aside>
   </main>
 
   <dialog id="help-dialog">
     <h2>Raccourcis clavier</h2>
     <table>
-      <tr><td><kbd>j</kbd> / <kbd>↓</kbd></td><td>élément suivant</td></tr>
-      <tr><td><kbd>k</kbd> / <kbd>↑</kbd></td><td>élément précédent</td></tr>
-      <tr><td><kbd>v</kbd></td><td>accepter le candidat</td></tr>
-      <tr><td><kbd>r</kbd></td><td>rejeter le candidat</td></tr>
+      <tr><td><kbd>j</kbd> / <kbd>↓</kbd></td><td>cas suivant</td></tr>
+      <tr><td><kbd>k</kbd> / <kbd>↑</kbd></td><td>cas précédent</td></tr>
+      <tr><td><kbd>v</kbd></td><td>accepter le cas</td></tr>
+      <tr><td><kbd>r</kbd></td><td>rejeter le cas</td></tr>
       <tr><td><kbd>e</kbd> / <kbd>Retour arrière</kbd></td><td>effacer la décision</td></tr>
-      <tr><td><kbd>n</kbd></td><td>prochain élément sans décision</td></tr>
       <tr><td><kbd>/</kbd></td><td>recherche</td></tr>
       <tr><td><kbd>?</kbd></td><td>afficher cette aide</td></tr>
+      <tr><td><kbd>g</kbd></td><td>masquer/afficher le graphe</td></tr>
+      <tr><td><kbd>+</kbd> / <kbd>−</kbd></td><td>zoomer dans le graphe</td></tr>
       <tr><td><kbd>Échap</kbd></td><td>fermer la recherche ou cette aide</td></tr>
     </table>
-    <p>Les raccourcis sont désactivés dans les champs de saisie. Un rejet sans note reste possible mais signale <code>rejet_sans_note</code>.</p>
+    <p>Le graphe utilise les arêtes qualifiées par défaut. Les arêtes ambiguës du mode « toutes » sont des indices visuels, pas des déductions automatiques. Sur la carte, <strong>CAS</strong> identifie le cas courant, <strong>N…·P…</strong> une proposition et <strong>N…·C…</strong> un contour de contexte ; la couleur identifie l’entité. Les compteurs indiquent le nombre de propositions, y compris lorsqu’il n’y en a qu’une ou aucune.</p>
     <button id="close-help" type="button">Fermer</button>
   </dialog>
 
   <div id="toast" class="toast hidden" role="status"></div>
   <script src="static/leaflet.js"></script>
+  <script src="static/vendor/vis-network.min.js"></script>
   <script src="static/app.js"></script>
 </body>
 </html>
