@@ -3,7 +3,11 @@ from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ValidationError
-from pydantic_settings import SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from .suppliers.adminexpress.config import (
     AdminExpressExceptionsToIgnoreOrCorrect,
@@ -57,7 +61,7 @@ def _from_file[ModelT: BaseModel](cls: type[ModelT], file_path: str | Path) -> M
         raise ValueError(f"Error parsing config file: {file_path}") from e
 
 
-class AcquisitionConfig(BaseModel):
+class AcquisitionConfig(BaseSettings):
     insee: InseeSupplierConfig = InseeSupplierConfig()
     laposte: LaPosteSupplierConfig = LaPosteSupplierConfig()
     adminexpress: AdminExpressSupplierConfig = AdminExpressSupplierConfig()
@@ -69,8 +73,38 @@ class AcquisitionConfig(BaseModel):
     geoboundaries: GeoBoundariesSupplierConfig = GeoBoundariesSupplierConfig()
 
     model_config = SettingsConfigDict(
-        env_prefix="GEOCOLLECT_", env_nested_delimiter="__"
+        env_prefix="GEOCOLLECT_",
+        env_nested_delimiter="__",
+        # BaseSettings forbids extra inputs by default; the previous
+        # BaseModel behaviour ignored unknown YAML sections (e.g. a
+        # supplier not wired into the model yet).
+        extra="ignore",
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Documented precedence: code defaults < YAML file < env vars.
+
+        ``from_file`` passes the YAML mapping as init kwargs, and pydantic's
+        default source order lets init kwargs win over the environment; the
+        sources are therefore reordered so the environment overrides the
+        file.  Nested sections are deep-merged per key: a single env var
+        (e.g. ``GEOCOLLECT_OVERPASS__MAX_RETRIES``) does not wipe the rest
+        of its YAML section.
+        """
+        return (
+            env_settings,
+            init_settings,
+            dotenv_settings,
+            file_secret_settings,
+        )
 
     @classmethod
     def from_file(cls, file_path: str | Path) -> "AcquisitionConfig":
