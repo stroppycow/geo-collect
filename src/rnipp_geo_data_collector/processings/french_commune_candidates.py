@@ -586,6 +586,7 @@ def _acquire_place_candidates(
     offline: bool,
     cache_first: bool,
     qlever_cache_first: bool = False,
+    qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
 ) -> dict[str, str]:
     """Acquire and index OSM place nodes for the fallback groups.
@@ -683,6 +684,7 @@ def _acquire_place_candidates(
                 offline=offline,
                 cache_first=cache_first,
                 qlever_cache_first=qlever_cache_first,
+                qlever_offline_raw_dir=qlever_offline_raw_dir,
                 retry_failed_errors=retry_failed_errors,
                 request_kind="place_seed",
                 source="osm",
@@ -1318,6 +1320,7 @@ def build_french_commune_candidates(
     offline_raw_dir: Path | None = None,
     cache_first: bool = False,
     qlever_cache_first: bool = False,
+    qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
 ) -> Path:
     """Build historical French-commune candidates without using OHM.
@@ -1369,6 +1372,7 @@ def build_french_commune_candidates(
             offline=offline,
             cache_first=cache_first,
             qlever_cache_first=qlever_cache_first,
+            qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=retry_failed_errors,
         )
         ready, seed_report = _prepare_voronoi_seeds(

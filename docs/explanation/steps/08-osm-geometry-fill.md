@@ -79,10 +79,10 @@ Two failure classes drive the resilience of the candidate acquisitions
 `--qlever-cache-first` inverts the read order for the OSM acquisitions
 (steps 08 and 09): each request consults the Overpass caches first (the
 supplied offline cache, then the step cache), then the **cached QLever
-responses** — the `cache` command exports them under `<dir>/overpass/`
-together with the Overpass ones, and they live in the step cache under their
-QLever endpoint identity — and finally follows the usual pipeline (Overpass
-online, QLever fallback on endpoint failure). A cached QLever response served
+responses** — the `cache` command exports them under `<dir>/qlever/` (older
+caches keep them under `<dir>/overpass/`), and they live in the step cache
+under their QLever endpoint identity — and finally follows the usual
+pipeline (Overpass online, QLever fallback on endpoint failure). A cached QLever response served
 this way is a chosen read source, not a fallback: it does **not** mark the
 run as degraded. Requires `qlever.enabled: true`.
 
@@ -222,7 +222,7 @@ flowchart LR
 | Negative caching | A failed Overpass acquisition writes an error manifest stamped with `attempted_at`; while it is younger than `error_retry_after_seconds` (default 24 h, 0 disables) the same request is reused instead of re-queried on the next run, and `--overpass-retry-failed` forces a retry. The error never becomes a geometry; strict offline mode is unaffected. Only request-level failures are negatively cached | `cached_error_is_fresh`, `_load_or_fetch_response` |
 | Circuit breaker | An endpoint-level failure (Overpass unavailable and fallback unavailable/failing) stops the batch: untried requests get no manifest and are retried on the next run; the run continues with placeholders/reports | `acquire_osm_candidates`, `_acquire_place_candidates` |
 | QLever fallback | On Overpass endpoint failures only, the SPARQL equivalent (ref:INSEE, name, element id, place seeds) is sent to the QLever osm2rdf endpoint and converted to Overpass-style payloads; weekly dump (~2 weeks stale), relations without `osm2rdf:hasCompleteGeometry` stay in review; `qlever.enabled: false` disables it | `run_qlever_query`, `convert_qlever_response` |
-| Offline | `overpass` is a known offline source: raw JSON responses are read from the offline directory (`<dir>/overpass/`, or `<dir>/08_processing/raw/` when it holds a previous working directory) or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped; `--qlever-cache-first` additionally consults the cached QLever responses (same directories, QLever endpoint identity) after the Overpass caches and before the network | `merge_osm_geometry`, `main.py`, `_load_cached_qlever_response` |
+| Offline | `overpass` is a known offline source: raw JSON responses are read from the offline directory (`<dir>/overpass/`, or `<dir>/08_processing/raw/` when it holds a previous working directory) or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped; `--qlever-cache-first` additionally consults the cached QLever responses (`<dir>/qlever/` — older caches keep them under `<dir>/overpass/` — then the step cache, QLever endpoint identity) after the Overpass caches and before the network | `merge_osm_geometry`, `main.py`, `_load_cached_qlever_response` |
 | Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`, read from the `geometry_source` column of the exported files; never fails the run | `write_geometry_coverage_report` |
 | Registry | The six `insee_*` entries are replaced by the 08 outputs | `current_stored_data.replace_data` |
 

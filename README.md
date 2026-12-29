@@ -250,9 +250,9 @@ sources stay strictly offline. `--qlever-cache-first` is a variant of
 `--overpass-cache-first` for the OSM acquisitions (steps 08 and 09): each
 request first consults the Overpass caches (provided offline cache, then step
 cache), then the cached QLever responses the `cache` command exports under
-`<dir>/overpass/` alongside the Overpass ones, and follows the usual
-acquisition pipeline (Overpass online, QLever fallback) when missing. A
-QLever cache hit never degrades the run.
+`<dir>/qlever/` (older caches keep them under `<dir>/overpass/`), and follows
+the usual acquisition pipeline (Overpass online, QLever fallback) when
+missing. A QLever cache hit never degrades the run.
 
 ### Expected layout
 
@@ -285,6 +285,10 @@ raw-data/
 │   ├── <request-hash>.json
 │   ├── <request-hash>.manifest.json
 │   └── ...                             # includes French-commune place_seed requests
+├── qlever/                             # cached QLever fallback responses (optional)
+│   ├── <request-hash>.json
+│   ├── <request-hash>.manifest.json
+│   └── ...                             # read by --qlever-cache-first (older caches keep them under overpass/)
 ├── openhistoricalmap/                  # OHM responses and manifests (optional)
 │   └── <request-hash>.json
 │   └── <request-hash>.manifest.json
@@ -422,7 +426,8 @@ geo_data_collector collect \
 ```
 
 The lookup order becomes: Overpass cache (provided, then step cache) →
-**cached QLever responses** (`raw-data/overpass/`, then step cache) →
+**cached QLever responses** (`raw-data/qlever/` — older caches keep them in
+`raw-data/overpass/` — then step cache) →
 Overpass cache negative entries → legacy migration → Overpass online →
 QLever fallback on endpoint failure. The run still requires
 `qlever.enabled: true` in the acquisition config, and a cached QLever
@@ -544,7 +549,9 @@ INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 09 OHM, 10 geoBoundaries,
 including response manifests) — to a
 **local folder** or an **S3 bucket/prefix**, in the canonical offline layout
 (`<dest>/insee/`, `<dest>/laposte/`, `<dest>/adminexpress/`,
-`<dest>/overpass/`, `<dest>/openhistoricalmap/`, `<dest>/geoboundaries/`). Intermediate
+`<dest>/overpass/`, `<dest>/qlever/`, `<dest>/openhistoricalmap/`,
+`<dest>/geoboundaries/`). The QLever fallback responses of step 08 are
+exported under `<dest>/qlever/`, apart from the Overpass ones. Intermediate
 computation artefacts are **not** stored: the cache is small and feeds the
 [offline mode](#offline-mode) directly:
 

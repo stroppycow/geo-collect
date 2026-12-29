@@ -405,6 +405,7 @@ def _fetch_qlever_response(
         cog_version=cog_version,
         raw_path=raw_path,
         retrieved_at=retrieved_at,
+        provider="qlever",
     )
     return convert_qlever_response(qlever_request, raw_sparql), manifest["response_hash"]
 
@@ -418,22 +419,24 @@ def _load_cached_qlever_response(
     qlever_manifest_path: Path,
     target_identities: list[dict[str, Any]],
     cog_version: Any,
-    offline_raw_dir: Path | None,
+    qlever_offline_raw_dir: Path | None,
     request_kind: str,
 ) -> tuple[dict[str, Any], str | None] | None:
     """Serve a *current* QLever cache entry when one exists (cache-first).
 
     Only reached with ``qlever_cache_first`` (``--qlever-cache-first``).  The
-    supplied offline cache is consulted first, then the step cache: the
-    ``cache`` command exports the QLever responses of step 08 together with
-    the Overpass ones (``<dest>/overpass/``), so both share the same raw
-    directory.  A provided hit is copied into the step cache with a rebuilt
-    manifest (supplied identity, original retrieval time), exactly like a
-    provided Overpass response.  Returns ``(payload, response_hash)`` with
-    the Overpass-style conversion, or ``None`` when no current entry exists.
+    supplied QLever offline cache is consulted first, then the step cache.
+    The ``cache`` command exports the QLever responses of step 08 under
+    ``<dest>/qlever/`` (older caches keep them under ``<dest>/overpass/``);
+    a previous working directory holds both in ``08_processing/raw/``.  A
+    provided hit is copied into the step cache with a rebuilt manifest
+    (supplied identity, original retrieval time, ``provider="qlever"``),
+    exactly like a provided Overpass response.  Returns ``(payload,
+    response_hash)`` with the Overpass-style conversion, or ``None`` when no
+    current entry exists.
     """
     candidates: list[tuple[Path, Path, bool]] = []
-    if offline_raw_dir is not None:
+    if qlever_offline_raw_dir is not None:
         qlever_identities = request_identity(
             source="osm",
             endpoint=qlever_config.endpoint_url,
@@ -442,7 +445,7 @@ def _load_cached_qlever_response(
             cog_version=cog_version,
         )
         provided_raw, provided_manifest = cache_paths(
-            offline_raw_dir, qlever_identities["request_hash"]
+            qlever_offline_raw_dir, qlever_identities["request_hash"]
         )
         candidates.append((provided_raw, provided_manifest, True))
     candidates.append((qlever_raw_path, qlever_manifest_path, False))
@@ -478,6 +481,7 @@ def _load_cached_qlever_response(
                 response_schema_version=manifest.get("schema_version") or 1,
                 retrieved_at=manifest.get("retrieved_at"),
                 snapshot=manifest.get("snapshot"),
+                provider="qlever",
             )
             logger.debug(
                 "Reusing cached QLever %s response (cache-first)", request_kind
@@ -508,6 +512,7 @@ def _load_or_fetch_response(
     offline: bool,
     cache_first: bool,
     qlever_cache_first: bool = False,
+    qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
     legacy_name: str | None = None,
     request_kind: str,
@@ -528,11 +533,12 @@ def _load_or_fetch_response(
 
     1. Overpass cache (the supplied offline cache first, then the step cache);
     2. QLever cache — with ``qlever_cache_first`` (``--qlever-cache-first``)
-       only: the supplied offline cache first, then the step cache.  A
-       current cached QLever response is served as-is (converted to the
-       Overpass style) without any network access, and without degrading the
-       run: a cache hit says nothing about the health of the Overpass
-       endpoint;
+       only: the supplied QLever cache (``qlever_offline_raw_dir``, resolved
+       to ``<dir>/qlever/`` or — older caches — the Overpass directory)
+       first, then the step cache.  A current cached QLever response is
+       served as-is (converted to the Overpass style) without any network
+       access, and without degrading the run: a cache hit says nothing about
+       the health of the Overpass endpoint;
     3. Overpass negative cache — request-level errors only;
     4. fresh Overpass query, unless ``overpass_degraded``: once the endpoint
        has proven unavailable in this run and the fallback took over, the run
@@ -663,7 +669,15 @@ def _load_or_fetch_response(
             qlever_manifest_path=qlever_manifest_path,
             target_identities=target_identities,
             cog_version=cog_version,
-            offline_raw_dir=offline_raw_dir,
+            # The dedicated QLever directory when the caller resolved one;
+            # otherwise the supplied Overpass offline directory, which older
+            # caches (and previous working directories) hold the QLever
+            # responses in.
+            qlever_offline_raw_dir=(
+                qlever_offline_raw_dir
+                if qlever_offline_raw_dir is not None
+                else offline_raw_dir
+            ),
             request_kind=request_kind,
         )
         if cached_qlever is not None:
@@ -1011,6 +1025,7 @@ def acquire_osm_candidates(
     offline_raw_dir: Path | None = None,
     cache_first: bool = False,
     qlever_cache_first: bool = False,
+    qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
     cog_version: Any = None,
 ) -> Path:
@@ -1082,6 +1097,7 @@ def acquire_osm_candidates(
             offline=offline,
             cache_first=cache_first,
             qlever_cache_first=qlever_cache_first,
+            qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_insee_{prefix}.json",
             request_kind="ref:insee",
@@ -1152,6 +1168,7 @@ def acquire_osm_candidates(
             offline=offline,
             cache_first=cache_first,
             qlever_cache_first=qlever_cache_first,
+            qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_name_{registry_key}.json",
             request_kind="name",
@@ -1212,6 +1229,7 @@ def acquire_osm_candidates(
             offline=offline,
             cache_first=cache_first,
             qlever_cache_first=qlever_cache_first,
+            qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_element_{element_type}_{element_id}.json",
             request_kind="element",

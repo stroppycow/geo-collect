@@ -93,6 +93,34 @@ def _resolve_offline_raw_dir(base_dir: Path, source: str) -> Path:
     return canonical
 
 
+def _resolve_qlever_offline_raw_dir(
+    base_dir: Path,
+    legacy_raw_dir: Path | None = None,
+) -> Path:
+    """Resolve the QLever cache directory within an offline data directory.
+
+    The ``cache`` command exports the QLever fallback responses under
+    ``<dir>/qlever/`` (separated from the Overpass ones).  Older caches and
+    previous working directories hold them with the Overpass responses
+    (``<dir>/overpass/`` or ``<dir>/08_processing/raw/``); both remain
+    accepted.  The canonical directory takes precedence, then the pipeline
+    layout, then the already-resolved Overpass directory (legacy cache).
+    """
+    canonical = base_dir / "qlever"
+    if canonical.is_dir():
+        return canonical
+    step_raw = base_dir / SOURCE_STEP_RAW_DIRS["overpass"]
+    if step_raw.is_dir():
+        logger.info(
+            "QLever cache: reading cached QLever responses from the pipeline "
+            f"layout {step_raw}"
+        )
+        return step_raw
+    if legacy_raw_dir is not None:
+        return legacy_raw_dir
+    return canonical
+
+
 def _parse_offline_sources(
     offline: bool,
     offline_sources: str | None,
@@ -278,9 +306,10 @@ def collect_geo_data(
             logger.info(
                 "QLever cache-first: the step 08/09 OSM requests consult the "
                 "Overpass cache first, then the cached QLever responses from "
-                f"{offline_data_directory_path / 'overpass'} when present "
-                "(then from the step cache), and follow the usual acquisition "
-                "pipeline (Overpass online, QLever fallback) when missing"
+                f"{offline_data_directory_path / 'qlever'} when present "
+                "(older caches keep them under <dir>/overpass/, then from the "
+                "step cache), and follow the usual acquisition pipeline "
+                "(Overpass online, QLever fallback) when missing"
             )
         if geoboundaries_cache_first:
             logger.info(
@@ -478,6 +507,11 @@ def collect_geo_data(
         overpass_offline_raw_dir = _resolve_offline_raw_dir(
             offline_data_directory_path, "overpass"
         )
+    qlever_offline_raw_dir: Path | None = None
+    if offline_data_directory_path is not None and qlever_cache_first:
+        qlever_offline_raw_dir = _resolve_qlever_offline_raw_dir(
+            offline_data_directory_path, overpass_offline_raw_dir
+        )
     try:
         acquire_osm_candidates(
             duckdb_connection=duckdb_connection,
@@ -490,6 +524,7 @@ def collect_geo_data(
             offline_raw_dir=overpass_offline_raw_dir,
             cache_first=overpass_cache_first,
             qlever_cache_first=qlever_cache_first,
+            qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=overpass_retry_failed,
         )
     except Exception as e:
@@ -531,6 +566,7 @@ def collect_geo_data(
             offline_raw_dir=overpass_offline_raw_dir,
             cache_first=overpass_cache_first,
             qlever_cache_first=qlever_cache_first,
+            qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=overpass_retry_failed,
         )
     except Exception as e:

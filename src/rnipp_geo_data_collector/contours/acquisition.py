@@ -74,8 +74,16 @@ def write_response_manifest(
     snapshot: str | None = None,
     error: str | None = None,
     attempted_at: Any = AUTO_ATTEMPTED_AT,
+    provider: str | None = None,
 ) -> dict[str, Any]:
-    """Write the minimum acquisition manifest required by the specification."""
+    """Write the minimum acquisition manifest required by the specification.
+
+    ``provider`` records which backend served a response when it differs from
+    the acquisition source (e.g. ``"qlever"`` for the OSM fallback responses
+    cached under ``source="osm"``); it is omitted for the usual source
+    responses.  It is provenance metadata only — the cache identity is
+    unchanged.
+    """
 
     raw = Path(raw_path)
     identities = request_identity(
@@ -109,6 +117,8 @@ def write_response_manifest(
         "snapshot": snapshot,
         "error": error,
     }
+    if provider is not None:
+        manifest["provider"] = provider
     if error is not None:
         # Failed acquisitions are never valid responses, but recording when
         # they were attempted allows recent failures to be reused instead of

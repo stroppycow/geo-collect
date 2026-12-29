@@ -64,13 +64,13 @@ def cmd_collect_geo_data(
         help="QLever-cache-first mixed mode for the OSM acquisitions (steps 08 "
         "and 09): each request consults the Overpass cache first (supplied "
         "offline cache, then step cache), then the cached QLever responses "
-        "(<--offline-data-directory>/overpass/ — the cache command exports them "
-        "together with the Overpass ones — then the step cache), and follows "
-        "the usual pipeline (Overpass online, QLever fallback on endpoint "
-        "failure) when missing. A cache hit never degrades the run. Requires "
-        "--offline-data-directory and qlever.enabled in the acquisition "
-        "config. With --offline, the other sources stay strictly offline; "
-        "cannot be combined with 'overpass' listed in --offline-sources",
+        "(<--offline-data-directory>/qlever/ — the cache command exports them "
+        "there; older caches keep them under overpass/ — then the step cache), "
+        "and follows the usual pipeline (Overpass online, QLever fallback on "
+        "endpoint failure) when missing. A cache hit never degrades the run. "
+        "Requires --offline-data-directory and qlever.enabled in the "
+        "acquisition config. With --offline, the other sources stay strictly "
+        "offline; cannot be combined with 'overpass' listed in --offline-sources",
     ),
     overpass_retry_failed: bool = typer.Option(
         False,

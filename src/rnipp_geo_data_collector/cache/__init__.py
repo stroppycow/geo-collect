@@ -6,7 +6,9 @@ a ``collect`` run — the ``raw/`` directory of each acquisition source
 geoBoundaries) — to a destination: a local directory or an S3
 bucket/prefix (``s3://bucket/prefix``), in the canonical offline layout
 (``<dest>/insee/``, ``<dest>/laposte/``, ``<dest>/adminexpress/``,
-``<dest>/overpass/``, ``<dest>/openhistoricalmap/``, ``<dest>/geoboundaries/``). The result can be fed back
+``<dest>/overpass/``, ``<dest>/qlever/`` (the OSM fallback responses, kept
+apart from the Overpass ones), ``<dest>/openhistoricalmap/``,
+``<dest>/geoboundaries/``). The result can be fed back
 to ``collect`` through ``--offline-data-directory`` as-is. The
 :func:`restore_cache` entry point does the reverse for an S3 cache: it
 materialises it into a local directory.
@@ -27,6 +29,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -168,6 +171,91 @@ def _failed_acquisition_files(files: list[Path]) -> set[Path]:
     return excluded
 
 
+_QLEVER_PROVIDER = "qlever"
+
+
+def _read_manifest_json(path: Path) -> dict[str, Any] | None:
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _manifest_is_qlever(manifest: dict[str, Any] | None) -> bool:
+    """True when a step-08 manifest records a QLever fallback response.
+
+    New manifests carry ``provider: "qlever"``.  Manifests written before
+    that field existed are recognised by their canonical request: the QLever
+    fallback stores a SPARQL query (``PREFIX ...`` / ``SELECT ...``), while
+    Overpass queries start with ``[out:json]``.
+    """
+    if not manifest:
+        return False
+    if manifest.get("provider") == _QLEVER_PROVIDER:
+        return True
+    canonical = manifest.get("canonical_request")
+    if isinstance(canonical, dict):
+        query = canonical.get("query")
+    else:
+        query = canonical
+    if isinstance(query, str):
+        stripped = query.lstrip()
+        return stripped.startswith(("PREFIX ", "SELECT "))
+    return False
+
+
+def _paired_qlever_files(
+    manifest_path: Path, manifest: dict[str, Any], file_set: set[Path]
+) -> set[Path]:
+    """Return the manifest and its paired raw response when both are exported."""
+    paired = {manifest_path}
+    response_file = manifest.get("response_file")
+    if isinstance(response_file, str) and response_file:
+        candidate = manifest_path.parent / response_file
+        if candidate in file_set:
+            paired.add(candidate)
+    raw_name = manifest_path.name.removesuffix(".manifest.json") + ".json"
+    candidate = manifest_path.parent / raw_name
+    if candidate in file_set:
+        paired.add(candidate)
+    return paired
+
+
+def _route_raw_files(
+    source: str, raw_dir: Path, source_files: list[Path]
+) -> list[RawFile]:
+    """Map step raw files to their canonical cache-relative paths.
+
+    Only the ``overpass`` step raw directory mixes two providers: the
+    ``cache`` command exports the QLever fallback responses under ``qlever/``
+    and the Overpass ones under ``overpass/``.  Every other source keeps its
+    single ``<source>/`` directory.
+    """
+    file_set = set(source_files)
+    if source != "overpass":
+        return [
+            (path, f"{source}/{path.relative_to(raw_dir).as_posix()}")
+            for path in source_files
+        ]
+
+    qlever_paths: set[Path] = set()
+    for path in source_files:
+        if not path.name.endswith(".manifest.json"):
+            continue
+        manifest = _read_manifest_json(path)
+        if _manifest_is_qlever(manifest):
+            qlever_paths.update(_paired_qlever_files(path, manifest or {}, file_set))
+
+    routed: list[RawFile] = []
+    for path in source_files:
+        destination = "qlever" if path in qlever_paths else source
+        routed.append(
+            (path, f"{destination}/{path.relative_to(raw_dir).as_posix()}")
+        )
+    return routed
+
+
 def _collect_raw_files(working_directory: Path) -> list[RawFile]:
     """Collect the raw files of every present acquisition source.
 
@@ -178,7 +266,9 @@ def _collect_raw_files(working_directory: Path) -> list[RawFile]:
     skipped (partial runs); raises when no raw file at all was found.
 
     Returns ``(file, relative path)`` pairs in the canonical offline layout
-    (``<source>/<filename>``).
+    (``<source>/<filename>``).  The ``overpass`` step is the exception: its
+    QLever fallback responses are exported under ``qlever/`` and the Overpass
+    ones under ``overpass/``.
     """
     files: list[RawFile] = []
     for source, step_raw in SOURCE_STEP_RAW_DIRS.items():
@@ -203,13 +293,21 @@ def _collect_raw_files(working_directory: Path) -> list[RawFile]:
                 "acquisition(s) — skipped"
             )
             continue
-        files.extend(
-            (path, f"{source}/{path.relative_to(raw_dir).as_posix()}")
-            for path in source_files
-        )
-        logger.info(
-            f"Source {source}: exporting {len(source_files)} raw file(s) from {raw_dir}"
-        )
+        routed = _route_raw_files(source, raw_dir, source_files)
+        files.extend(routed)
+        if source == "overpass":
+            qlever_count = sum(
+                1 for _, relative in routed if relative.startswith("qlever/")
+            )
+            logger.info(
+                f"Source {source}: exporting {len(source_files)} raw file(s) "
+                f"from {raw_dir} ({qlever_count} QLever -> qlever/, "
+                f"{len(source_files) - qlever_count} Overpass -> overpass/)"
+            )
+        else:
+            logger.info(
+                f"Source {source}: exporting {len(source_files)} raw file(s) from {raw_dir}"
+            )
     if not files:
         raise RuntimeError(
             f"No raw data found in the working directory {working_directory}: "
@@ -240,8 +338,11 @@ def cache_raw_data(
     of steps 01, 02, 06, 08, 09 and 10) are exported in the canonical offline
     layout (``<destination>/insee/``, ``<destination>/laposte/``,
     ``<destination>/adminexpress/``, ``<destination>/overpass/``,
-    ``<destination>/openhistoricalmap/``, ``<destination>/geoboundaries/``), ready to be fed back to ``collect``
-    through ``--offline-data-directory``. Failed acquisitions are not
+    ``<destination>/qlever/``, ``<destination>/openhistoricalmap/``,
+    ``<destination>/geoboundaries/``), ready to be fed back to ``collect``
+    through ``--offline-data-directory``. The QLever fallback responses of
+    step 08 are exported under ``<destination>/qlever/``, apart from the
+    Overpass ones. Failed acquisitions are not
     exported: response manifests carrying a non-empty ``error`` field (and
     their paired raw response file) are left behind, so the cache never
     propagates a failure.

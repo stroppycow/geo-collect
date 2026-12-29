@@ -37,7 +37,11 @@ from rnipp_geo_data_collector.contours.entities import (
     source_file_hashes,
 )
 from rnipp_geo_data_collector.contours.model import stable_hash
-from rnipp_geo_data_collector.main import _parse_offline_sources, collect_geo_data
+from rnipp_geo_data_collector.main import (
+    _parse_offline_sources,
+    _resolve_qlever_offline_raw_dir,
+    collect_geo_data,
+)
 from rnipp_geo_data_collector.metadata import InfoCurrentStoredData
 from rnipp_geo_data_collector.processings.french_commune_candidates import (
     build_french_commune_candidates,
@@ -259,6 +263,43 @@ class QleverCacheFirstLoadTests(unittest.TestCase):
         self.assertEqual(manifests[0]["canonical_request"]["kind"], "ref:insee")
         self.assertEqual(manifests[0]["retrieved_at"], RETRIEVED_AT)
         self.assertIsNone(manifests[0]["error"])
+
+    def test_separate_qlever_directory_is_copied_into_the_step_cache(self) -> None:
+        # The cache command exports QLever responses under <dir>/qlever/,
+        # apart from the Overpass ones.
+        overpass_dir = self.offline_dir / "overpass"
+        qlever_dir = self.offline_dir / "qlever"
+        overpass_dir.mkdir(parents=True)
+        qlever_dir.mkdir(parents=True)
+        provided_raw, _provided_manifest = self.write_qlever_cache(qlever_dir)
+        with (
+            patch(
+                "rnipp_geo_data_collector.processings.osm_candidates.run_overpass_query",
+                side_effect=AssertionError("a cache hit must not query Overpass"),
+            ),
+            patch(
+                "rnipp_geo_data_collector.processings.osm_candidates.run_qlever_query",
+                side_effect=AssertionError("a cache hit must not query QLever"),
+            ),
+        ):
+            payload, response_hash, error, _endpoint_error, from_qlever = self.load(
+                qlever_cache_first=True,
+                offline_raw_dir=overpass_dir,
+                qlever_offline_raw_dir=qlever_dir,
+            )
+        self.assertEqual(payload, QLEVER_PAYLOAD)
+        self.assertIsNotNone(response_hash)
+        self.assertIsNone(error)
+        self.assertFalse(from_qlever)
+        step_raw = self.raw_dir / provided_raw.name
+        self.assertTrue(step_raw.is_file())
+        self.assertEqual(
+            json.loads(step_raw.read_text(encoding="utf-8")), QLEVER_SPARQL
+        )
+        manifests = manifests_in(self.raw_dir)
+        self.assertEqual(len(manifests), 1)
+        self.assertEqual(manifests[0]["provider"], "qlever")
+        self.assertEqual(manifests[0]["endpoint"], self.qlever_config.endpoint_url)
 
     def test_overpass_cache_wins_over_the_provided_qlever_cache(self) -> None:
         overpass_payload = {"elements": [{"type": "relation", "id": 7, "tags": {}}]}
@@ -706,6 +747,49 @@ class MainFlagValidationTests(unittest.TestCase):
             offline=True, offline_sources=None, qlever_cache_first=True
         )
         self.assertIn("overpass", sources)
+
+
+class QleverOfflineResolutionTests(unittest.TestCase):
+    """``_resolve_qlever_offline_raw_dir`` layout precedence."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_canonical_qlever_directory_takes_precedence(self) -> None:
+        qlever_dir = self.root / "qlever"
+        pipeline_raw = self.root / "08_processing" / "raw"
+        qlever_dir.mkdir()
+        pipeline_raw.mkdir(parents=True)
+        self.assertEqual(
+            _resolve_qlever_offline_raw_dir(self.root),
+            qlever_dir,
+        )
+
+    def test_pipeline_layout_used_without_canonical_directory(self) -> None:
+        pipeline_raw = self.root / "08_processing" / "raw"
+        pipeline_raw.mkdir(parents=True)
+        self.assertEqual(
+            _resolve_qlever_offline_raw_dir(self.root),
+            pipeline_raw,
+        )
+
+    def test_legacy_overpass_directory_fallback(self) -> None:
+        overpass_dir = self.root / "overpass"
+        overpass_dir.mkdir()
+        self.assertEqual(
+            _resolve_qlever_offline_raw_dir(self.root, overpass_dir),
+            overpass_dir,
+        )
+
+    def test_missing_directories_fall_back_to_the_canonical_path(self) -> None:
+        self.assertEqual(
+            _resolve_qlever_offline_raw_dir(self.root),
+            self.root / "qlever",
+        )
 
 
 if __name__ == "__main__":
