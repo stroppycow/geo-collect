@@ -37,6 +37,7 @@ from .processings.morocco_protectorate_geometries import (
 from .processings.openhistoricalmap_candidates import acquire_ohm_candidates
 from .processings.osm_candidates import acquire_osm_candidates
 from .processings.postal_codes_merge import merge_postal_codes
+from .processings.recursive_commune_contours import build_recursive_commune_contours
 from .processings.tunisia_protectorate_geometries import (
     tunisia_protectorate_geometries,
 )
@@ -640,6 +641,32 @@ def collect_geo_data(
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the foreign-territories candidates: {e}")
+
+    # Step 09b — recursive Voronoi orchestration (rule R4).  It closes the
+    # deterministic rules in memory, acquires the OSM seeds for the remaining
+    # historical fusions and exports rule candidates for step 16.  It is an
+    # add-on like steps 10-15: a failure leaves the affected plans in the
+    # step-16 review queue instead of hiding every other candidate.
+    try:
+        build_recursive_commune_contours(
+            duckdb_connection=duckdb_connection,
+            current_stored_data=current_stored_data,
+            output_dir=working_directory_path / "09_processing",
+            acquisition_config=acquisition_config,
+            offline=overpass_strict_offline
+            and not overpass_cache_first
+            and not qlever_cache_first,
+            offline_raw_dir=overpass_offline_raw_dir,
+            cache_first=overpass_cache_first,
+            qlever_cache_first=qlever_cache_first,
+            qlever_offline_raw_dir=qlever_offline_raw_dir,
+            retry_failed_errors=overpass_retry_failed,
+            review_file=contour_review_file,
+            rules_version=contour_rules_version,
+            previous_manifest=previous_manifest,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Failed to build recursive commune contours: {e}")
 
     # Step 16 is the network-free resolution boundary.  It writes all
     # candidates, assignments, provenance and the initial review queue.

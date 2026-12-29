@@ -26,6 +26,7 @@ from ..metadata import (
     StringColumnDataType,
 )
 from .deduction import (
+    DEDUCTION_EVIDENCE_METHODS,
     DERIVED_MATCH_METHODS,
     DERIVED_SOURCE,
     apply_historical_deductions,
@@ -1156,6 +1157,13 @@ def _derivation_blocked_targets(
             usable[0].get("match_method") not in AUTO_MATCH_METHODS
             or usable[0].get("status") == "needs_review"
         ):
+            if usable[0].get("match_method") in DEDUCTION_EVIDENCE_METHODS:
+                # Admin Express associated/difference candidates are the
+                # evidence rules R1/R2 consume or recompute under the rule
+                # preconditions; their review status is the artifact those
+                # rules replace and must not block the deduction planning.
+                # Human decisions still block through decision_uris above.
+                continue
             # Do not use a new graph deduction to bypass a fuzzy, partition
             # or otherwise explicitly review-requiring direct candidate.
             blocked.add(entity_key)
@@ -1183,6 +1191,11 @@ def resolve_contour_candidates(
     _ingest_normalized_candidates(duckdb_connection, current_stored_data, "contour_candidates_ohm")
     _ingest_normalized_candidates(
         duckdb_connection, current_stored_data, "contour_candidates_french_communes"
+    )
+    _ingest_normalized_candidates(
+        duckdb_connection,
+        current_stored_data,
+        "contour_candidates_recursive_voronoi",
     )
     _ingest_partitions(duckdb_connection, current_stored_data)
     validate_candidate_geometries(duckdb_connection)

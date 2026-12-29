@@ -4,13 +4,18 @@
 > implementation. The current candidate-based pipeline builds French historical
 > commune candidates in `processings/french_commune_candidates.py`; see
 > [the contour guide](../../contours.md#historical-french-commune-candidates)
-> for the OHM exclusion, Admin Express exact/difference chain and OSM-seeded
-> Voronoi fallback used by steps 16–18. Validated Morocco, Tunisia, Algeria and
+> for the OHM exclusion, the Admin Express exact/difference evidence chain and
+> the raw OSM-seeded Voronoi fallback (a human-review candidate). The
+> auto-acceptable recursive Voronoi partition (rule R4) is orchestrated by
+> step 09b (`processings/recursive_commune_contours.py`) before the
+> network-free resolution of step 16. Validated Morocco, Tunisia, Algeria and
 > former-colony partitions are likewise reused directly by step 17; the graph
-> does not replace them with a country or successor contour. Qualified
-> continuity, fusion and division deductions are computed separately in
-> `contours/deduction.py` before final assignment; see the contour guide for their
-> safety and provenance rules.
+> does not replace them with a country or successor contour. The recursive
+> resolution rules R0–R5 (associated predecessors, exact differences/unions,
+> recursive Voronoi and rule consistency) are computed in
+> `contours/deduction.py` and step 09b before final assignment; see
+> [the contour guide](../../contours.md#recursive-contour-resolution-rules-r0r5)
+> for their safety, period and provenance rules.
 
 !!! abstract "Summary"
     Deduces the contours of the **historical COG entities** — the rows with a

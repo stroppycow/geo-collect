@@ -86,6 +86,24 @@ class GroupPlan:
     reason: str
 
 
+@dataclass(frozen=True)
+class PlaceSeedRequest:
+    """One OSM place-seed request, independent of how the plan was built.
+
+    ``target_geometry_sql`` is a single-row CRS84 geometry expression: the
+    envelope and the seed-containment test are evaluated against it, so the
+    same acquisition code serves an active Admin Express commune (step 09) and
+    a resolved historical target contour (the recursive rule R4).  ``None``
+    means no target contour exists, and the request is skipped without a
+    network attempt.  ``sources`` carry ``entity_key`` and ``label``: OSM node
+    names are matched against those labels.
+    """
+
+    plan_id: str
+    target_geometry_sql: str | None
+    sources: tuple[dict[str, Any], ...]
+
+
 def _fusion_groups(catalog: EntityCatalog) -> list[FusionGroup]:
     """Return qualified one-to-many commune fusion events."""
 
@@ -355,7 +373,9 @@ def _insert_candidate(
     source_hash: str,
     approximation: bool,
     review_reason: str,
+    status: str = "needs_review",
     match_score: float = 1.0,
+    coverage_cleabs: str | None = None,
 ) -> bool:
     """Insert one native-geometry candidate and report whether it was valid."""
 
@@ -365,6 +385,17 @@ def _insert_candidate(
         [source["entity_key"], plan.group.target_key], ensure_ascii=False
     )
     component_id = f"french-commune:{plan.group.plan_id}:{source['entity_key']}"
+    # Rule R1 precondition "inclusion dans le parent": an associated contour
+    # outside the target commune contour is not usable evidence.  The same
+    # condition is re-checked with the resolved terminal contour at step 16.
+    coverage_condition = ""
+    if coverage_cleabs is not None:
+        coverage_condition = f"""
+          AND ST_Covers(
+                (SELECT CAST(t.geometrie AS GEOMETRY('OGC:CRS84'))
+                 FROM fc_communes t
+                 WHERE t.cleabs = {sql_string(coverage_cleabs)}),
+                g.geometry)"""
     connection.execute(
         f"""
         INSERT INTO {FRENCH_COMMUNE_CANDIDATE_TABLE} ({columns})
@@ -390,7 +421,7 @@ def _insert_candidate(
             'current' AS source_period,
             {sql_string(match_method)} AS match_method,
             {match_score} AS match_score,
-            'needs_review' AS status,
+            {sql_string(status)} AS status,
             g.geometry,
             sha256(ST_AsBinary(g.geometry)) AS geometry_hash,
             {sql_string(derivation)} AS derivation,
@@ -409,7 +440,7 @@ def _insert_candidate(
         WHERE g.geometry IS NOT NULL
           AND ST_IsValid(g.geometry)
           AND NOT ST_IsEmpty(g.geometry)
-          AND ST_GeometryType(g.geometry) IN ('POLYGON', 'MULTIPOLYGON')
+          AND ST_GeometryType(g.geometry) IN ('POLYGON', 'MULTIPOLYGON'){coverage_condition}
         """
     )
     after = _candidate_count(connection)
@@ -470,7 +501,20 @@ def _write_exact_candidates(
                 source_snapshot=associated_hash,
                 source_hash=associated_hash,
                 approximation=False,
-                review_reason="Admin Express associated contour; historical period requires human review",
+                # Rule evidence: never accepted on its own (the method is not
+                # an automatic match), but it no longer forces a human review
+                # by principle — the associated-predecessor deduction (R1)
+                # produces the target-period candidate that is accepted.
+                status="proposed",
+                review_reason=(
+                    "Admin Express associated contour; evidence for rule R1 "
+                    "(associated predecessor of an active terminal)"
+                ),
+                coverage_cleabs=(
+                    str(plan.target_match["cleabs"])
+                    if plan.target_match is not None
+                    else None
+                ),
             )
         if plan.mode == "difference" and plan.target_match is not None:
             unresolved = [
@@ -502,7 +546,14 @@ def _write_exact_candidates(
                     source_snapshot=snapshot,
                     source_hash=snapshot,
                     approximation=True,
-                    review_reason="Current Admin Express difference; historical period requires human review",
+                    # Rule R2 evidence: the resolution phase recomputes the
+                    # difference dynamically from resolved contours and keeps
+                    # this precomputed candidate as a consistency control.
+                    status="proposed",
+                    review_reason=(
+                        "Current Admin Express difference; evidence for rule "
+                        "R2 (exact difference), recomputed at resolution time"
+                    ),
                     match_score=0.75,
                 )
                 if inserted:
@@ -553,21 +604,32 @@ def _place_query(
     )
 
 
-def _target_bbox(
-    connection: duckdb.DuckDBPyConnection, cleabs: str
-) -> tuple[float, float, float, float] | None:
-    """Return the target-commune envelope as ``(south, west, north, east)``."""
+def _commune_geometry_sql(cleabs: str) -> str:
+    """Return a single-row CRS84 geometry expression for an Admin Express commune."""
 
-    geometry = "CAST(t.geometrie AS GEOMETRY('OGC:CRS84'))"
+    return (
+        "(SELECT CAST(t.geometrie AS GEOMETRY('OGC:CRS84')) FROM fc_communes t "
+        f"WHERE t.cleabs = {sql_string(cleabs)})"
+    )
+
+
+def _geometry_bbox(
+    connection: duckdb.DuckDBPyConnection, geometry_sql: str
+) -> tuple[float, float, float, float] | None:
+    """Return the envelope of any single-row geometry expression.
+
+    ``geometry_sql`` must evaluate to exactly one CRS84 geometry (a scalar
+    subquery), so callers can pass an Admin Express commune or a resolved
+    historical contour alike.
+    """
+
     row = connection.execute(
         f"""
         SELECT
-            ST_YMin({geometry}) AS south,
-            ST_XMin({geometry}) AS west,
-            ST_YMax({geometry}) AS north,
-            ST_XMax({geometry}) AS east
-        FROM fc_communes t
-        WHERE t.cleabs = {sql_string(cleabs)}
+            ST_YMin(({geometry_sql})) AS south,
+            ST_XMin(({geometry_sql})) AS west,
+            ST_YMax(({geometry_sql})) AS north,
+            ST_XMax(({geometry_sql})) AS east
         """
     ).fetchone()
     if row is None or any(value is None for value in row):
@@ -575,10 +637,18 @@ def _target_bbox(
     return tuple(float(value) for value in row)  # type: ignore[return-value]
 
 
+def _target_bbox(
+    connection: duckdb.DuckDBPyConnection, cleabs: str
+) -> tuple[float, float, float, float] | None:
+    """Return the target-commune envelope as ``(south, west, north, east)``."""
+
+    return _geometry_bbox(connection, _commune_geometry_sql(cleabs))
+
+
 def _acquire_place_candidates(
     connection: duckdb.DuckDBPyConnection,
     catalog: EntityCatalog,
-    plans: list[GroupPlan],
+    requests: list[PlaceSeedRequest],
     acquisition_config: AcquisitionConfig,
     *,
     raw_dir: Path,
@@ -589,19 +659,19 @@ def _acquire_place_candidates(
     qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
 ) -> dict[str, str]:
-    """Acquire and index OSM place nodes for the fallback groups.
+    """Acquire and index OSM place nodes for the seed requests.
 
-    One request per plan, restricted to the target-commune bbox: each cache
-    identity depends on a single fusion group, so adding, removing or changing
-    one plan never invalidates the requests of the other plans, and a
+    One request per plan, restricted to the target envelope: each cache
+    identity depends on a single request, so adding, removing or changing
+    one request never invalidates the requests of the others, and a
     request-level failure blocks only its own case instead of a whole batch.
 
     Circuit breaker: an endpoint-level failure (Overpass unavailable *and* the
-    QLever fallback unavailable or failing too) stops the remaining plans —
+    QLever fallback unavailable or failing too) stops the remaining requests —
     they are reported as failures without any network attempt, so no manifest
     is written for them and the next run queries them afresh.  When the
-    fallback serves a plan, the run stays out of the Overpass endpoint for the
-    remaining plans (the Overpass cache is still consulted first).
+    fallback serves a request, the run stays out of the Overpass endpoint for
+    the remaining requests (the Overpass cache is still consulted first).
     """
 
     connection.execute("DROP TABLE IF EXISTS fc_place_candidates")
@@ -633,28 +703,28 @@ def _acquire_place_candidates(
     stop_reason: str | None = None
     stopped_at: int | None = None
     try:
-        for position, plan in enumerate(plans, start=1):
+        for position, request in enumerate(requests, start=1):
             names = sorted(
                 {
                     str(source["label"])
-                    for source in plan.sources
+                    for source in request.sources
                     if source.get("label")
                 }
             )
-            if plan.target_match is None or not names:
+            if request.target_geometry_sql is None or not names:
                 # Without a target contour or place name, no seed can be
-                # placed inside the new commune; the case stays unresolved
+                # placed inside the target; the case stays unresolved
                 # without querying Overpass.
                 skipped += 1
                 continue
-            bbox = _target_bbox(connection, str(plan.target_match["cleabs"]))
+            bbox = _geometry_bbox(connection, request.target_geometry_sql)
             if bbox is None:
                 skipped += 1
                 continue
             query = _place_query(names, config.query_timeout, bbox)
             identities = [
                 {
-                    "plan_id": plan.group.plan_id,
+                    "plan_id": request.plan_id,
                     "labels": names,
                 }
             ]
@@ -695,7 +765,7 @@ def _acquire_place_candidates(
             if from_qlever:
                 overpass_degraded = True
             if payload is None:
-                errors[plan.group.plan_id] = error or "OSM place-node response unavailable"
+                errors[request.plan_id] = error or "OSM place-node response unavailable"
                 if endpoint_error:
                     stop_reason = error or "OSM endpoint unavailable"
                     stopped_at = position
@@ -703,7 +773,7 @@ def _acquire_place_candidates(
                         "French commune place-seed acquisition stopped at plan "
                         "%d/%d: %s",
                         position,
-                        len(plans),
+                        len(requests),
                         stop_reason,
                     )
                     break
@@ -720,12 +790,12 @@ def _acquire_place_candidates(
                 if not name or element.get("lon") is None or element.get("lat") is None:
                     continue
                 normalized = normalize_label(str(name))
-                for source in plan.sources:
+                for source in request.sources:
                     if normalized != normalize_label(str(source.get("label") or "")):
                         continue
                     rows.append(
                         (
-                            plan.group.plan_id,
+                            request.plan_id,
                             source["entity_key"],
                             element.get("id"),
                             str(name),
@@ -740,26 +810,62 @@ def _acquire_place_candidates(
                     "INSERT INTO fc_place_candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     rows,
                 )
-            if position % 50 == 0 or position == len(plans):
+            if position % 50 == 0 or position == len(requests):
                 logger.info(
                     "French commune Voronoi seed requests: %d/%d processed, "
                     "%d resolved, %d failed, %d skipped",
                     position,
-                    len(plans),
+                    len(requests),
                     resolved,
                     len(errors),
                     skipped,
                 )
         if stop_reason is not None and stopped_at is not None:
-            # Circuit breaker: the remaining plans were never attempted (no
+            # Circuit breaker: the remaining requests were never attempted (no
             # manifest is written for them, so the next run retries them);
             # they are reported as failures without a network attempt.
-            for remaining in plans[stopped_at:]:
-                errors.setdefault(remaining.group.plan_id, stop_reason)
+            for remaining in requests[stopped_at:]:
+                errors.setdefault(remaining.plan_id, stop_reason)
     finally:
         if session is not None:
             session.close()
     return errors
+
+
+def _select_place_seed_for_target(
+    connection: duckdb.DuckDBPyConnection,
+    plan_id: str,
+    entity_key: str,
+    insee_code: Any,
+    target_geometry_sql: str,
+) -> dict[str, Any] | None:
+    """Choose one unambiguous OSM node inside the target geometry.
+
+    ``target_geometry_sql`` is a single-row CRS84 geometry expression, so the
+    test serves an active Admin Express commune and a resolved historical
+    contour alike.  A unique ``ref:INSEE`` match wins over homonymous nodes;
+    still ambiguous or empty selections return ``None``.
+    """
+
+    rows = fetch_dictionary_rows(
+        connection,
+        f"""
+        SELECT
+            n.*,
+            ST_Intersects(
+                ({target_geometry_sql}),
+                ST_Point(n.lon, n.lat)
+            ) AS inside
+        FROM fc_place_candidates n
+        WHERE n.plan_id = {sql_string(plan_id)}
+          AND n.source_key = {sql_string(entity_key)}
+        """,
+    )
+    rows = [row for row in rows if row.get("inside") is True]
+    code_matches = [row for row in rows if row.get("ref_insee") == insee_code]
+    if code_matches:
+        rows = code_matches
+    return rows[0] if len(rows) == 1 else None
 
 
 def _select_place_seed(
@@ -771,49 +877,34 @@ def _select_place_seed(
 
     if plan.target_match is None:
         return None
-    rows = fetch_dictionary_rows(
+    return _select_place_seed_for_target(
         connection,
-        f"""
-        SELECT
-            n.*,
-            ST_Intersects(
-                CAST(t.geometrie AS GEOMETRY('OGC:CRS84')),
-                ST_Point(n.lon, n.lat)
-            ) AS inside
-        FROM fc_place_candidates n
-        JOIN fc_communes t ON t.cleabs = {sql_string(str(plan.target_match['cleabs']))}
-        WHERE n.plan_id = {sql_string(plan.group.plan_id)}
-          AND n.source_key = {sql_string(source['entity_key'])}
-        """,
+        plan.group.plan_id,
+        str(source["entity_key"]),
+        source.get("insee_code"),
+        _commune_geometry_sql(str(plan.target_match["cleabs"])),
     )
-    rows = [row for row in rows if row.get("inside") is True]
-    code_matches = [
-        row for row in rows if row.get("ref_insee") == source.get("insee_code")
-    ]
-    if code_matches:
-        rows = code_matches
-    return rows[0] if len(rows) == 1 else None
 
 
 def _insert_osm_seed(
     connection: duckdb.DuckDBPyConnection,
-    plan: GroupPlan,
-    source: dict[str, Any],
+    plan_id: str,
+    entity_key: str,
     node: dict[str, Any],
 ) -> None:
     connection.execute(
         f"""
         INSERT INTO fc_voronoi_seeds
         SELECT
-            {sql_string(plan.group.plan_id)},
-            {sql_string(source['entity_key'])},
+            {sql_string(plan_id)},
+            {sql_string(entity_key)},
             CAST(ST_Point(lon, lat) AS GEOMETRY('OGC:CRS84')),
             'osm_place',
             'node/' || CAST(node_id AS VARCHAR),
             response_hash
         FROM fc_place_candidates
-        WHERE plan_id = {sql_string(plan.group.plan_id)}
-          AND source_key = {sql_string(source['entity_key'])}
+        WHERE plan_id = {sql_string(plan_id)}
+          AND source_key = {sql_string(entity_key)}
           AND node_id = ?
         """,
         [node["node_id"]],
@@ -883,7 +974,9 @@ def _prepare_voronoi_seeds(
         for source in plan.sources:
             node = _select_place_seed(connection, plan, source)
             if node is not None:
-                _insert_osm_seed(connection, plan, source, node)
+                _insert_osm_seed(
+                    connection, plan.group.plan_id, str(source["entity_key"]), node
+                )
                 continue
             match = plan.matches.get(source["entity_key"])
             if match is not None:
@@ -917,23 +1010,31 @@ def _prepare_voronoi_seeds(
     return ready, report
 
 
-def _metric_crs(
-    connection: duckdb.DuckDBPyConnection, target_cleabs: str
+def _metric_crs_for_geometry(
+    connection: duckdb.DuckDBPyConnection, geometry_sql: str
 ) -> str:
+    """Return a UTM zone CRS for the centroid of any target geometry expression."""
+
     row = connection.execute(
         f"""
         SELECT
-            ST_X(ST_Centroid(CAST(t.geometrie AS GEOMETRY('OGC:CRS84')))),
-            ST_Y(ST_Centroid(CAST(t.geometrie AS GEOMETRY('OGC:CRS84'))))
-        FROM fc_communes t
-        WHERE t.cleabs = {sql_string(target_cleabs)}
+            ST_X(ST_Centroid(({geometry_sql}))),
+            ST_Y(ST_Centroid(({geometry_sql})))
         """
     ).fetchone()
     if row is None or row[0] is None or row[1] is None:
-        raise ValueError("The new commune has no centroid for a metric CRS")
+        raise ValueError("The target contour has no centroid for a metric CRS")
     longitude, latitude = float(row[0]), float(row[1])
     zone = min(60, max(1, int((longitude + 180) // 6) + 1))
     return f"EPSG:{32600 + zone if latitude >= 0 else 32700 + zone}"
+
+
+def _metric_crs(
+    connection: duckdb.DuckDBPyConnection, target_cleabs: str
+) -> str:
+    return _metric_crs_for_geometry(
+        connection, _commune_geometry_sql(target_cleabs)
+    )
 
 
 def _compute_voronoi_cells(
@@ -943,19 +1044,75 @@ def _compute_voronoi_cells(
 ) -> None:
     """Compute one polygonal cell per natural seed in a metric CRS."""
 
-    target_cleabs = sql_string(str(plan.target_match["cleabs"]))  # type: ignore[index]
-    plan_id = sql_string(plan.group.plan_id)
+    _compute_voronoi_cells_for_target(
+        connection,
+        plan.group.plan_id,
+        _commune_geometry_sql(str(plan.target_match["cleabs"])),  # type: ignore[index]
+        metric_crs,
+    )
+
+
+def _compute_voronoi_cells_for_target(
+    connection: duckdb.DuckDBPyConnection,
+    plan_id: str,
+    target_geometry_sql: str,
+    metric_crs: str,
+    *,
+    clip_margin_m: float | None = None,
+) -> None:
+    """Partition any single-row target geometry among the seeded entities.
+
+    ``target_geometry_sql`` is a single-row CRS84 geometry expression, so the
+    diagram is restricted to an active Admin Express commune (step 09) or to a
+    resolved historical contour (recursive rule R4) alike.
+
+    ``clip_margin_m`` optionally buffers the target in the metric CRS before
+    the cells are clipped, for callers that need the partition to tile the
+    target exactly.  ``ST_Transform`` moves vertices only, so a curved
+    boundary (a parallel in UTM space) becomes a chord and cells clipped
+    against it leave a hole along the target edge.  Clipping against the
+    buffer instead keeps every cell boundary outside the target, so the final
+    intersection with the exact CRS84 target is bounded by the target's own
+    straight edges and by the Voronoi bisector shared by neighbouring cells:
+    the cells then tile the target without projection artifacts.  The margin
+    is ``clip_margin_m`` or 5% of the target diagonal, whichever is larger.
+    """
+
+    target_id = sql_string(plan_id)
     crs = sql_string(metric_crs)
     connection.execute(
         f"""
         CREATE OR REPLACE TEMPORARY TABLE fc_voronoi_target_m AS
         SELECT ST_Transform(
-            CAST(t.geometrie AS GEOMETRY('OGC:CRS84')), 'OGC:CRS84', {crs}
+            ({target_geometry_sql}), 'OGC:CRS84', {crs}
         ) AS geom_m
-        FROM fc_communes t
-        WHERE t.cleabs = {target_cleabs}
         """
     )
+    clip_source = "fc_voronoi_target_m"
+    if clip_margin_m is not None:
+        if clip_margin_m <= 0:
+            raise ValueError("The Voronoi clip margin must be positive")
+        connection.execute(
+            f"""
+            CREATE OR REPLACE TEMPORARY TABLE fc_voronoi_clip_m AS
+            SELECT ST_Buffer(
+                t.geom_m,
+                GREATEST(
+                    {clip_margin_m!r},
+                    0.05 * sqrt(
+                        power(ST_XMax(e.envelope) - ST_XMin(e.envelope), 2)
+                        + power(ST_YMax(e.envelope) - ST_YMin(e.envelope), 2)
+                    )
+                )
+            ) AS geom_m
+            FROM fc_voronoi_target_m t
+            CROSS JOIN (
+                SELECT ST_Envelope(geom_m) AS envelope
+                FROM fc_voronoi_target_m
+            ) e
+            """
+        )
+        clip_source = "fc_voronoi_clip_m"
     connection.execute(
         f"""
         CREATE OR REPLACE TEMPORARY TABLE fc_voronoi_seeds_m AS
@@ -965,15 +1122,15 @@ def _compute_voronoi_cells(
             seed_id,
             ST_Transform(seed_geometry, 'OGC:CRS84', {crs}) AS geom_m
         FROM fc_voronoi_seeds
-        WHERE plan_id = {plan_id}
+        WHERE plan_id = {target_id}
         """
     )
     connection.execute(
-        """
+        f"""
         CREATE OR REPLACE TEMPORARY TABLE fc_voronoi_diagram_seeds_m AS
         WITH target AS (
             SELECT ST_Envelope(geom_m) AS envelope
-            FROM fc_voronoi_target_m
+            FROM {clip_source}
         ),
         corners AS (
             SELECT 'anchor/0' AS anchor_id,
@@ -1008,7 +1165,7 @@ def _compute_voronoi_cells(
         """
     )
     connection.execute(
-        """
+        f"""
         CREATE OR REPLACE TEMPORARY TABLE fc_voronoi_cells_m AS
         WITH diagram AS (
             SELECT source_key, seed_source, seed_id, geom_m
@@ -1063,29 +1220,110 @@ def _compute_voronoi_cells(
             ST_Intersection(a.geom_m, t.geom_m) AS geom_m
         FROM aggregated a
         JOIN natural_seeds s ON s.source_key = a.source_key
-        CROSS JOIN fc_voronoi_target_m t
+        CROSS JOIN {clip_source} t
         """
     )
     connection.execute(
         f"""
         CREATE OR REPLACE TEMPORARY TABLE fc_voronoi_cells AS
         SELECT
-            {plan_id} AS plan_id,
+            {target_id} AS plan_id,
             source_key,
             seed_source,
             seed_id,
             ST_CollectionExtract(
                 ST_Intersection(
                     ST_Transform(geom_m, {crs}, 'OGC:CRS84'),
-                    CAST(t.geometrie AS GEOMETRY('OGC:CRS84'))
+                    ({target_geometry_sql})
                 ),
                 3
             ) AS geometry
         FROM fc_voronoi_cells_m
-        CROSS JOIN fc_communes t
-        WHERE t.cleabs = {target_cleabs}
         """
     )
+
+
+def _voronoi_quality_metrics(
+    connection: duckdb.DuckDBPyConnection, target_geometry_sql: str
+) -> dict[str, Any] | None:
+    """Return coverage and overlap metrics of ``fc_voronoi_cells``.
+
+    The cells of the plan just computed must cover the target geometry
+    exactly and never overlap each other.  ``target_geometry_sql`` is a
+    single-row CRS84 geometry expression, so the check serves an active
+    Admin Express commune and a resolved historical contour alike.
+    """
+
+    rows = fetch_dictionary_rows(
+        connection,
+        f"""
+        WITH target AS (
+            SELECT ({target_geometry_sql}) AS geometry
+        ),
+        union_cells AS (
+            SELECT ST_Union_Agg(geometry) AS geometry
+            FROM fc_voronoi_cells
+        ),
+        metrics AS (
+            SELECT
+                ST_Area_Spheroid(t.geometry) AS target_area_m2,
+                ST_Area_Spheroid(
+                    ST_Difference(t.geometry, u.geometry)
+                ) AS missing_area_m2,
+                ST_Area_Spheroid(
+                    ST_Difference(u.geometry, t.geometry)
+                ) AS extra_area_m2,
+                ST_Covers(t.geometry, u.geometry) AS exact_covered
+            FROM target t
+            CROSS JOIN union_cells u
+        ),
+        pairs AS (
+            SELECT ST_Area_Spheroid(
+                ST_Intersection(a.geometry, b.geometry)
+            ) AS overlap_area_m2
+            FROM fc_voronoi_cells a
+            JOIN fc_voronoi_cells b ON a.source_key < b.source_key
+        )
+        SELECT
+            m.*,
+            (
+                SELECT count(*)
+                FROM pairs
+                WHERE overlap_area_m2 > {VORONOI_OVERLAP_TOLERANCE_M2}
+            ) AS overlapping_pairs,
+            (SELECT max(overlap_area_m2) FROM pairs) AS max_overlap_area_m2
+        FROM metrics m
+        """,
+    )
+    return rows[0] if len(rows) == 1 else None
+
+
+def _voronoi_coverage_ok(quality: dict[str, Any] | None) -> bool:
+    """Whether the cells cover the target without holes or overlaps.
+
+    The final CRS84 intersection can introduce tiny topology artifacts.
+    Allow 1 m² or one part per million of the target area, whichever is
+    larger, but no meaningful hole.
+    """
+
+    if quality is None:
+        return False
+    if quality["exact_covered"] is True:
+        return True
+    if (
+        quality["missing_area_m2"] is not None
+        and quality["extra_area_m2"] is not None
+        and quality["target_area_m2"] is not None
+        and quality["target_area_m2"] > 0
+    ):
+        tolerance = max(
+            VORONOI_AREA_TOLERANCE_M2,
+            quality["target_area_m2"] * VORONOI_AREA_RELATIVE_TOLERANCE,
+        )
+        return (
+            quality["missing_area_m2"] + quality["extra_area_m2"] <= tolerance
+        )
+    return False
 
 
 def _insert_voronoi_candidates(
@@ -1101,7 +1339,6 @@ def _insert_voronoi_candidates(
     report: list[dict[str, Any]] = []
     for plan in plans:
         before = _candidate_count(connection)
-        target_cleabs = sql_string(str(plan.target_match["cleabs"]))  # type: ignore[index]
         try:
             metric_crs = _metric_crs(
                 connection, str(plan.target_match["cleabs"])  # type: ignore[index]
@@ -1155,48 +1392,9 @@ def _insert_voronoi_candidates(
             )
             continue
         try:
-            quality_rows = fetch_dictionary_rows(
+            quality = _voronoi_quality_metrics(
                 connection,
-                f"""
-                WITH target AS (
-                    SELECT CAST(geometrie AS GEOMETRY('OGC:CRS84')) AS geometry
-                    FROM fc_communes
-                    WHERE cleabs = {target_cleabs}
-                ),
-                union_cells AS (
-                    SELECT ST_Union_Agg(geometry) AS geometry
-                    FROM fc_voronoi_cells
-                ),
-                metrics AS (
-                    SELECT
-                        ST_Area_Spheroid(t.geometry) AS target_area_m2,
-                        ST_Area_Spheroid(
-                            ST_Difference(t.geometry, u.geometry)
-                        ) AS missing_area_m2,
-                        ST_Area_Spheroid(
-                            ST_Difference(u.geometry, t.geometry)
-                        ) AS extra_area_m2,
-                        ST_Covers(t.geometry, u.geometry) AS exact_covered
-                    FROM target t
-                    CROSS JOIN union_cells u
-                ),
-                pairs AS (
-                    SELECT ST_Area_Spheroid(
-                        ST_Intersection(a.geometry, b.geometry)
-                    ) AS overlap_area_m2
-                    FROM fc_voronoi_cells a
-                    JOIN fc_voronoi_cells b ON a.source_key < b.source_key
-                )
-                SELECT
-                    m.*,
-                    (
-                        SELECT count(*)
-                        FROM pairs
-                        WHERE overlap_area_m2 > {VORONOI_OVERLAP_TOLERANCE_M2}
-                    ) AS overlapping_pairs,
-                    (SELECT max(overlap_area_m2) FROM pairs) AS max_overlap_area_m2
-                FROM metrics m
-                """,
+                _commune_geometry_sql(str(plan.target_match["cleabs"])),  # type: ignore[index]
             )
         except duckdb.Error as error:
             report.append(
@@ -1210,28 +1408,7 @@ def _insert_voronoi_candidates(
                 }
             )
             continue
-        quality = quality_rows[0] if len(quality_rows) == 1 else None
-        covered = False
-        if quality is not None:
-            if quality["exact_covered"] is True:
-                covered = True
-            elif (
-                quality["missing_area_m2"] is not None
-                and quality["extra_area_m2"] is not None
-                and quality["target_area_m2"] is not None
-                and quality["target_area_m2"] > 0
-            ):
-                # The final CRS84 intersection can introduce tiny topology
-                # artifacts.  Allow 1 m² or one part per million of the
-                # target area, whichever is larger, but no meaningful hole.
-                tolerance = max(
-                    VORONOI_AREA_TOLERANCE_M2,
-                    quality["target_area_m2"] * VORONOI_AREA_RELATIVE_TOLERANCE,
-                )
-                covered = (
-                    quality["missing_area_m2"] + quality["extra_area_m2"]
-                    <= tolerance
-                )
+        covered = _voronoi_coverage_ok(quality)
         overlaps_ok = quality is not None and (quality["overlapping_pairs"] or 0) == 0
         if not covered or not overlaps_ok:
             if quality is None:
@@ -1362,10 +1539,22 @@ def build_french_commune_candidates(
         duckdb_connection, plans, commune_path, associated_path
     )
     if fallback and acquisition_config is not None:
+        seed_requests = [
+            PlaceSeedRequest(
+                plan_id=plan.group.plan_id,
+                target_geometry_sql=(
+                    _commune_geometry_sql(str(plan.target_match["cleabs"]))
+                    if plan.target_match is not None
+                    else None
+                ),
+                sources=plan.sources,
+            )
+            for plan in fallback
+        ]
         acquisition_errors = _acquire_place_candidates(
             duckdb_connection,
             catalog,
-            fallback,
+            seed_requests,
             acquisition_config,
             raw_dir=output_dir.parent / "08_processing" / "raw",
             offline_raw_dir=offline_raw_dir,

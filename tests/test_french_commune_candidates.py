@@ -265,7 +265,7 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         path = str(output).replace("'", "''")
         candidates = self.connection.execute(
             f"""
-            SELECT entity_uri, source, match_method, approximation, ST_Area(geometry)
+            SELECT entity_uri, source, match_method, status, approximation, ST_Area(geometry)
             FROM read_parquet('{path}')
             ORDER BY entity_uri
             """
@@ -273,8 +273,22 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         self.assertEqual(
             candidates,
             [
-                ("uri/a", "adminexpress_difference", "adminexpress_difference", True, 8.0),
-                ("uri/h", "adminexpress_associee_ou_deleguee", "adminexpress_associated_exact", False, 8.0),
+                (
+                    "uri/a",
+                    "adminexpress_difference",
+                    "adminexpress_difference",
+                    "proposed",
+                    True,
+                    8.0,
+                ),
+                (
+                    "uri/h",
+                    "adminexpress_associee_ou_deleguee",
+                    "adminexpress_associated_exact",
+                    "proposed",
+                    False,
+                    8.0,
+                ),
             ],
         )
         union = self.connection.execute(
@@ -291,6 +305,68 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         assert union is not None
         self.assertAlmostEqual(union[0], 16.0)
         self.assertAlmostEqual(union[1], 0.0)
+
+    def test_associated_candidate_outside_target_is_not_produced(self) -> None:
+        # Rule R1 precondition "inclusion dans le parent": an associated
+        # contour outside the target commune contour is not usable evidence.
+        rows = [
+            cog_row("uri/a", "A", "Alpha", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/h", "H", "Haut", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/new", "N", "New", "1973-01-01", None, "event/fusion"),
+        ]
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW",
+                    "code": "N",
+                    "label": "New",
+                    "wkt": "POLYGON((0 0,4 0,4 4,0 4,0 0))",
+                }
+            ],
+            [
+                {
+                    "cleabs": "ASSOC_A",
+                    "code": "A",
+                    "label": "Alpha",
+                    "parent": "N",
+                    "wkt": "POLYGON((10 10,12 10,12 12,10 12,10 10))",
+                },
+                {
+                    "cleabs": "ASSOC_H",
+                    "code": "H",
+                    "label": "Haut",
+                    "parent": "N",
+                    "wkt": "POLYGON((0 0,2 0,2 4,0 4,0 0))",
+                },
+            ],
+        )
+        output = build_french_commune_candidates(
+            self.connection, registry, self.root / "09_processing"
+        )
+        path = str(output).replace("'", "''")
+        candidates = self.connection.execute(
+            f"""
+            SELECT entity_uri, source, match_method, status, ST_Area(geometry)
+            FROM read_parquet('{path}')
+            ORDER BY entity_uri, source
+            """
+        ).fetchall()
+        # uri/a has no associated evidence (not covered by NEW); its contour
+        # is recomputed dynamically by rule R2 at resolution time.  uri/h
+        # keeps its covered associated evidence.
+        self.assertEqual(
+            candidates,
+            [
+                (
+                    "uri/h",
+                    "adminexpress_associee_ou_deleguee",
+                    "adminexpress_associated_exact",
+                    "proposed",
+                    8.0,
+                ),
+            ],
+        )
 
     def test_voronoi_uses_offline_osm_place_nodes_and_clips_to_new_commune(self) -> None:
         rows = [

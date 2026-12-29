@@ -314,6 +314,36 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(proposal["missing_successor_count"], 0)
         self.assertNotEqual(proposal["proposal_id"], incomplete_proposal_id)
 
+    def test_resolved_entity_proposal_leaves_review(self) -> None:
+        ain = entity("ain", code="01", end="2001-01-01", end_event="event")
+        isere = entity("isere", code="38", start="2001-01-01", start_event="event")
+        rhone = entity("rhone", code="69", start="2001-01-01", start_event="event")
+        catalog = EntityCatalog(rows=(ain, isere, rhone), metadata={})
+        candidates = [
+            candidate(isere, source_id="relation/2"),
+            candidate(rhone, source_id="relation/3"),
+        ]
+        proposals, issues = make_historical_proposals(catalog, candidates)
+        unresolved = next(row for row in proposals if row["entity_key"] == "ain")
+        self.assertEqual(unresolved["status"], "needs_review")
+        self.assertTrue(
+            any(issue["entity_uri"] == "uri/ain" for issue in issues)
+        )
+
+        resolved_proposals, resolved_issues = make_historical_proposals(
+            catalog, candidates, resolved={"ain": "selected-candidate"}
+        )
+        resolved = next(row for row in resolved_proposals if row["entity_key"] == "ain")
+        self.assertEqual(resolved["status"], "resolved")
+        self.assertEqual(
+            resolved["reason"], "contour already resolved by rule or human decision"
+        )
+        # The satisfied question keeps a traceable identity of its own.
+        self.assertNotEqual(resolved["proposal_id"], unresolved["proposal_id"])
+        self.assertFalse(
+            any(issue["entity_uri"] == "uri/ain" for issue in resolved_issues)
+        )
+
     def test_commune_fusion_reuses_former_commune_source_candidates(self) -> None:
         former_a = entity(
             "former_a",

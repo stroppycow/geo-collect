@@ -264,12 +264,16 @@ def make_historical_proposals(
     candidate_info: Iterable[Mapping[str, Any]],
     *,
     rules_version: str = DEFAULT_RULES_VERSION,
+    resolved: Mapping[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Create proposals with complete direct and terminal successor frontiers.
 
     French commune fusions and source partitions reuse candidates attached to
     the historical entity itself; event-only proposals retain successor
-    frontiers for human review.
+    frontiers for human review.  ``resolved`` maps the entity keys whose
+    contour the assignment engine already settled — by an automatic deduction
+    rule or by an exact human decision; their proposals are marked
+    ``resolved`` and never re-enter the review queue.
     """
 
     model = build_event_model(catalog)
@@ -381,6 +385,13 @@ def make_historical_proposals(
                     # final contours, even when every geometry is present.
                     status = "needs_review"
                     reason = "historical filiation requires human review"
+            if entity_key in (resolved or {}):
+                # Step 16 settled this entity's contour through an automatic
+                # deduction rule or an exact human decision.  The historical
+                # question is satisfied: keep the proposal for traceability,
+                # but never re-open it for review.
+                status = "resolved"
+                reason = "contour already resolved by rule or human decision"
             if source_based:
                 # These IDs belong to the historical entity itself.  In
                 # particular, adminexpress_difference is the new commune
@@ -607,6 +618,37 @@ def _ensure_candidate_table(
     connection.execute(f"CREATE TEMPORARY VIEW contour_candidates AS SELECT * FROM read_parquet('{path}')")
 
 
+def _resolved_entity_keys(
+    duckdb_connection: duckdb.DuckDBPyConnection,
+    current_stored_data: InfoCurrentStoredData,
+) -> dict[str, str]:
+    """Return entity_key -> candidate_id for the entities step 16 settled.
+
+    Step 17 must not re-open a review question the assignment engine already
+    settled: a historical entity whose contour was accepted — by an automatic
+    deduction rule or by an exact human decision — has no unresolved frontier
+    left.  A standalone step-17 run without registered assignments simply
+    keeps every proposal under review.
+    """
+
+    metadata = current_stored_data.data.get("contour_assignments")
+    if not isinstance(metadata, GeoParquetFileMetadata) or not metadata.path.is_file():
+        return {}
+    path = str(metadata.path.resolve()).replace("'", "''")
+    rows = duckdb_connection.execute(
+        f"""
+        SELECT entity_key, candidate_id
+        FROM read_parquet('{path}')
+        WHERE decision IN ('auto_accept', 'human_accept')
+        """
+    ).fetchall()
+    return {
+        str(entity_key): str(candidate_id)
+        for entity_key, candidate_id in rows
+        if entity_key and candidate_id
+    }
+
+
 def build_historical_contour_proposals(
     duckdb_connection: duckdb.DuckDBPyConnection,
     current_stored_data: InfoCurrentStoredData,
@@ -620,7 +662,10 @@ def build_historical_contour_proposals(
     _ensure_candidate_table(duckdb_connection, current_stored_data)
     catalog = load_entity_catalog(duckdb_connection, current_stored_data)
     candidate_info = load_candidate_info(duckdb_connection)
-    proposals, issues = make_historical_proposals(catalog, candidate_info, rules_version=rules_version)
+    resolved = _resolved_entity_keys(duckdb_connection, current_stored_data)
+    proposals, issues = make_historical_proposals(
+        catalog, candidate_info, rules_version=rules_version, resolved=resolved
+    )
     proposal_path = output_dir / "historical_contour_proposals.parquet"
     _write_dict_table(duckdb_connection, "historical_contour_proposals", PROPOSAL_COLUMNS, proposals, proposal_path)
     metadata = GeoParquetFileMetadata(

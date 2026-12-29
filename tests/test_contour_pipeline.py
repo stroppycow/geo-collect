@@ -521,6 +521,118 @@ class SpatialPipelineTests(unittest.TestCase):
             )
         )
 
+    def test_rule_resolved_historical_entity_leaves_review_queue(self) -> None:
+        commune_rows = [
+            row("uri/a", "95101", "1943-01-01", "1956-01-01", end_event="event/a"),
+            row("uri/b", "95102", "1943-01-01", "1956-01-01", end_event="event/b"),
+        ]
+        registry = make_registry(
+            self.root, self.connection, commune_rows=commune_rows
+        )
+        partition_dir = self.root / "11_processing"
+        partition_dir.mkdir()
+        partition_path = partition_dir / "maroc_cog_1943_1956.parquet"
+        self.connection.execute(
+            f"""
+            COPY (
+                SELECT
+                    '95101' AS insee_code,
+                    'Commune test' AS label,
+                    DATE '1943-01-01' AS start_date,
+                    DATE '1956-01-01' AS end_date,
+                    '95' AS region_code,
+                    'Maroc' AS region_nom,
+                    'Commune' AS statut_1942,
+                    'commune' AS niveau,
+                    NULL AS parent_code,
+                    NULL AS parent_nom,
+                    'high' AS seed_confiance,
+                    'validated' AS statut_confiance,
+                    false AS needs_review,
+                    'validated test partition' AS notes,
+                    'external_approx_test' AS geometry_source,
+                    ST_SetCRS(
+                        ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))'),
+                        'OGC:CRS84'
+                    ) AS geometry
+            ) TO '{partition_path}' (FORMAT PARQUET)
+            """
+        )
+        (partition_dir / "rapport_qualite.csv").write_text(
+            "insee_code,a_valider\n95101,False\n", encoding="utf-8"
+        )
+        (partition_dir / "gates.json").write_text(
+            json.dumps(
+                {
+                    "checks": {"union_egale_emprise": True},
+                    "inputs": {"entites.csv": "input-hash"},
+                    "spec": {"registry": "morocco_protectorate_1943_1956"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        registry.add_data(
+            "morocco_protectorate_1943_1956",
+            GeoParquetFileMetadata(
+                partition_path,
+                [
+                    StringColumnDataType("insee_code"),
+                    StringColumnDataType("label"),
+                    DateColumnDataType("start_date", "%Y-%m-%d"),
+                    DateColumnDataType("end_date", "%Y-%m-%d"),
+                    StringColumnDataType("region_code"),
+                    StringColumnDataType("region_nom"),
+                    StringColumnDataType("statut_1942"),
+                    StringColumnDataType("niveau"),
+                    StringColumnDataType("parent_code"),
+                    StringColumnDataType("parent_nom"),
+                    StringColumnDataType("seed_confiance"),
+                    StringColumnDataType("statut_confiance"),
+                    BooleanColumnDataType("needs_review"),
+                    StringColumnDataType("notes"),
+                    StringColumnDataType("geometry_source"),
+                    GeometryColumnDataType("geometry"),
+                ],
+            ),
+        )
+
+        resolution = resolve_contour_candidates(
+            self.connection, registry, self.root / "16_processing"
+        )
+        # uri/a is settled by its validated partition without any human
+        # decision; uri/b, which has no candidate, must stay under review.
+        self.assertIn("insee_communes|uri/a", resolution.computation.resolved)
+        self.assertNotIn("insee_communes|uri/b", resolution.computation.resolved)
+
+        build_historical_contour_proposals(
+            self.connection, registry, self.root / "17_processing"
+        )
+        proposals = self.connection.execute(
+            f"""SELECT entity_uri, status
+                FROM read_parquet('{self.root / '17_processing' / 'historical_contour_proposals.parquet'}')
+                WHERE entity_uri IN ('uri/a', 'uri/b')
+                ORDER BY entity_uri"""
+        ).fetchall()
+        self.assertEqual(proposals, [("uri/a", "resolved"), ("uri/b", "incomplete")])
+        with (self.root / "17_processing" / "review_queue.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            review = list(csv.DictReader(stream))
+        self.assertFalse(any(item["entity_uri"] == "uri/a" for item in review))
+        self.assertTrue(any(item["entity_uri"] == "uri/b" for item in review))
+        with (self.root / "17_processing" / "quality_report.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            quality = list(csv.DictReader(stream))
+        self.assertFalse(
+            any(
+                item["entity_uri"] == "uri/a"
+                and item["code"]
+                in {"historical_proposal_review", "incomplete_historical_proposal"}
+                for item in quality
+            )
+        )
+
     def test_osm_acquisition_keeps_alternatives_offline(self) -> None:
         registry = make_registry(
             self.root,

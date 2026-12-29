@@ -11,6 +11,7 @@ resolution, historical proposals, human review and validated materialisation.
 | 01–07 | Existing COG, LaPoste, typology, postal and Admin Express acquisition/fusion | Enriched COG inputs and step-07 geometry snapshots |
 | 08 | OSM acquisition for active rows without a step-07 contour, plus place nodes for the French-commune Voronoi fallback | Raw Overpass responses + manifests + `contour_candidates_osm.parquet` |
 | 09 | OHM for historical foreign/non-commune entities; Admin Express exact/difference candidates and OSM-seeded Voronoi fallback for French communes | Raw OHM/Overpass responses + manifests + `contour_candidates_ohm.parquet` and `contour_candidates_french_communes.parquet` |
+| 09b | Recursive Voronoi orchestration (rule R4): closes R0–R3 in memory, acquires the OSM seeds of the historical fusions still open and exports rule candidates for step 16 | `recursive_voronoi_candidates.parquet` (registry `contour_candidates_recursive_voronoi`) and `recursive_voronoi_report.csv` |
 | 10 | Shared geoBoundaries acquisition | Hashed raw releases, manifests and boundary GeoParquet tables |
 | 11–14 | Morocco, Tunisia, Algeria and former-colonies approximate partitions | Candidate partitions and quality reports |
 | 15 | Pays/territoires candidate normalization from CShapes, geoBoundaries, OHM/OSM and curated inputs | `foreign_territories_1943_current` candidate partition |
@@ -19,7 +20,9 @@ resolution, historical proposals, human review and validated materialisation.
 | External | Human review of ambiguous, incomplete, fuzzy, multiple, cross-type or historical cases | Versioned JSON decision sidecar |
 | 18 | Apply valid automatic assignments and exact human decisions; export and validate | Final per-type GeoParquet, reports and `manifest.json` |
 
-Steps 16–18 do not perform network requests. Steps 08–10 use strict offline
+Steps 16–18 do not perform network requests; step 09b acquires OSM seeds only
+in its orchestration phase and never inside step 16. Steps 08–10 (09b
+included) use strict offline
 mode, cache-first mode, or online acquisition according to the CLI flags.
 The Voronoi place-seed responses use the same Overpass cache as step 08
 (`08_processing/raw/` or `raw-data/overpass/`). A missing cached response is
@@ -144,18 +147,26 @@ one-to-many commune fusion, the step-09 French-commune candidate builder:
    contour.
 
 The outputs are `contour_candidates_french_communes.parquet` and
-`french_commune_candidates_report.csv`. Direct associated contours, set
-differences and Voronoi cells remain review candidates: their source periods
-are `current`, their provenance is hashed, and differences/Voronoi cells are
-marked as approximations. They do not bypass the period-override and human
-review rules below.
+`french_commune_candidates_report.csv`. Associated contours and set
+differences are exported as `proposed` rule evidence with their `current`
+source period and hashed provenance, but never as standalone auto-acceptable
+candidates: they are consumed by rules R1/R2 below, which re-check every
+precondition and emit the target-period candidate that can be accepted
+automatically. The precomputed `adminexpress_difference` candidate also
+serves as the R2 consistency control (recorded as `evidence_check` in the
+derivation); it never blocks acceptance. The raw step-09 Voronoi cells
+(`osm_voronoi_approx`) remain human-review candidates; the auto-acceptable
+recursive variant is produced by step 09b (rule R4 below).
 
 ## Acceptance and review rules
 
 Automatic acceptance is limited to one active, valid, CRS84 candidate with a
 complete provenance binding, compatible entity type and period, and an exact
-stable matching method. A previous valid annual decision can also be reused
-when every binding is unchanged. A historical partition is auto-acceptable
+stable matching method — the derived `cog_deduction` methods (`cog_continuity`,
+`cog_associated_predecessor`, `cog_fusion_union`, `cog_fusion_difference`,
+`cog_division_union`, `cog_division_difference` and the R4 `cog_osm_voronoi`)
+qualify as exact stable methods. A previous valid annual decision can also be
+reused when every binding is unchanged. A historical partition is auto-acceptable
 only when its machine-readable `gates.json` shows every blocking gate passed,
 its row is not marked `needs_review`, and its specification, curated-input,
 partition and quality hashes are unchanged during annual replay. Other rows
@@ -163,55 +174,129 @@ with review flags remain individually unresolved without blocking valid rows.
 
 The following always require review unless a valid human decision is present:
 
-- name or fuzzy matching, multiple candidates, or an incomplete geometry;
+- name or fuzzy matching, multiple candidates — including divergent rule
+  candidates flagged by the R5 consistency check — or an incomplete geometry;
 - simple INSEE-code equality for a historical entity or code reuse;
 - cross-type links, ambiguous or many-to-many events and cycles;
 - an incomplete successor frontier or a partial/anachronistic source period
   when no qualified automatic deduction applies;
-- invalid, empty, non-CRS84 geometry or incomplete provenance.
+- invalid, empty, non-CRS84 geometry or incomplete provenance;
+- a qualified fusion whose R4 partition has missing, ambiguous or failed OSM
+  place seeds (`recursive_voronoi_report.csv`), or a historical entity that
+  no rule could determine and that has no source candidate at all.
 
 An unresolved entity remains in `review_queue.csv` with a null final geometry
 and a reason. It does not block other entities. Invalid final geometry or
 missing final provenance is a BLOQUANT error and prevents the final registry
 from being repointed.
 
-### Automatic historical deductions
+### Recursive contour resolution (rules R0–R5)
 
-Before the final assignment, step 16 can derive a new candidate from contours
-that are already resolved. It uses only qualified, same-type events and never
-uses an ambiguous candidate as a source:
+Step 16 closes the historical contour graph deterministically, from the
+active terminals inward. Every deduction carries its rule identifier in the
+candidate derivation and provenance:
 
-- **Continuity or renaming (`Old → New`)**: copy `Old` to `New` when only
-  `New` is unknown, and copy `New` back to `Old` when only `Old` is unknown.
-- **Fusion (`Old1 + … + OldN → New`)**: union all old contours when every old
-  contour is known and `New` is unknown; when `New` and every old contour but
-  one are known, derive the single missing old contour as
-  `New − union(known old contours)`.
-- **Division (`Old → New1 + … + NewN`)**: union all new contours when every new
-  contour is known and `Old` is unknown; when `Old` and every new contour but
-  one are known, derive the single missing new contour as
-  `Old − union(known new contours)`.
+- **R0 — active terminals**: rows without an end date keep their step-07
+  Admin Express contour; they start the recursion.
+- **Continuity or renaming (`Old → New`, `cog_continuity`)**: copy `Old` to
+  `New` when only `New` is unknown, and copy `New` back to `Old` when only
+  `Old` is unknown.
+- **R1 — associated predecessor (`associated_predecessor`,
+  `cog_associated_predecessor`)**: on a qualified fusion whose target is an
+  active terminal, an unknown predecessor with exactly one valid
+  `adminexpress_associated_exact` evidence candidate adopts it. The terminal
+  contour must cover the adopted geometry (`ST_Covers`, re-checked when the
+  spec applies); otherwise the deduction is skipped and the entity stays in
+  review.
+- **R2 — exact difference (`*_difference`, `cog_fusion_difference` /
+  `cog_division_difference`)**: when the parent/target and every sibling but
+  one are known, the single missing sibling is recomputed as
+  `parent − union(known siblings)`. The step-09 precomputed
+  `adminexpress_difference` candidate, when present, is compared as a
+  consistency control (`evidence_check`: `equivalent` or `divergent`) and
+  never blocks acceptance.
+- **R3 — exact union (`*_union`, `cog_fusion_union` / `cog_division_union`)**:
+  when every sibling is known and the parent/target is unknown, the target is
+  their union.
+- **R4 — recursive Voronoi (`recursive_voronoi`, `cog_osm_voronoi`)**: step
+  09b partitions a known target among the predecessors that have no candidate
+  at all (see below).
+- **R5 — rule consistency**: before insertion, a deduction whose geometry is
+  equivalent — within `CONSISTENCY_TOLERANCE` (1e-6 of the planar symmetric
+  difference over the union) — to a candidate already present for the same
+  entity is not inserted twice; the agreeing rule is recorded in the
+  surviving candidate's derivation (`consistency` entries). A divergent
+  deduction is inserted so the assignment engine routes the entity to human
+  review ("multiple possible contour candidates").
 
-The deduction is iterated so a contour derived in one pass can be used in the
-next link of a chain. A difference is inserted only when the known parent
-contour covers the union of its known siblings. Invalid, empty, non-CRS84 or
-non-polygonal union/difference results are not accepted. Cycles, code reuse,
-cross-type events, ambiguous alternatives and explicit human review decisions
-remain blocking conditions.
+The rules use only qualified, same-type events and never use an ambiguous
+candidate as a source. R1–R3 are iterated to a fixed point inside step 16,
+so a contour derived in one pass feeds the next link of a chain. A difference
+is inserted only when the known parent contour covers the union of its known
+siblings, and an adoption only when the terminal contour covers it. Invalid,
+empty, non-CRS84 or non-polygonal results are not accepted. Cycles, code
+reuse, cross-type events, ambiguous alternatives and explicit human review
+decisions remain blocking conditions: a decided entity is never re-derived.
 
 A derived candidate carries the **target COG row's period**, because the rule
-is an assertion about that row. Its derivation and source snapshot preserve the
-original source candidate IDs, geometry hashes and periods. Continuity copies
-are not marked as approximations; union and difference results are marked as
-approximations. The normal geometry, provenance, period, alternative-candidate
-and human-decision checks still run before automatic acceptance.
+is an assertion about that row; the source periods of the evidence stay in
+the provenance. The derivation JSON preserves the rule, event URI, target
+entity key and period, and the source candidate IDs, geometry hashes, periods
+and roles; `coverage_candidate_id` names the contour that covers the result,
+and `evidence_check`/`consistency` record the R2/R5 controls. Continuity
+copies and R1 adoptions of exact contours are not marked as approximations;
+union, difference and R4 Voronoi results are marked as approximations (and
+inherit any source approximation flag). The normal geometry, provenance,
+period, alternative-candidate and human-decision checks still run before
+automatic acceptance.
+
+#### Rule R4 — recursive OSM-seeded Voronoi
+
+Step 09b (`processings/recursive_commune_contours.py`) runs before step 16
+and is the only phase that acquires new OSM seeds for historical contours.
+For each qualified fusion event whose target contour is resolved and whose
+predecessors are still open (at least two of them, and none of them carrying
+any candidate — a predecessor with any evidence is left to R1/R2 or to human
+review), it:
+
+1. closes rules R0–R3 in memory to a fixed point;
+2. plans the partition with a deterministic `plan_id` hashed from the event
+   URI, the target key, the sorted source keys and the target geometry hash;
+3. acquires or reuses cached OSM `place=city|town|village|hamlet` nodes as
+   Voronoi seeds — one Overpass query per plan, restricted to the target
+   envelope, under a single-plan cache identity;
+4. computes the cells in a metric UTM CRS, clips them against a buffered
+   target and intersects them again with the exact CRS84 target, so the cells
+   tile it without the chord artifacts a vertex-only transformation would
+   leave; the four envelope corners are assigned to the nearest natural seed
+   as computational coverage anchors and merged back into that seed's cell;
+5. validates coverage and pairwise overlap on the final CRS84 geometries
+   (at most 1 m² or one part per million of the target area);
+6. exports `cog_osm_voronoi` candidates — status `proposed`,
+   `approximation=true`, target period, seed/response hashes in the
+   provenance — under the registry key
+   `contour_candidates_recursive_voronoi`, then loops back to step 1 until no
+   new candidate appears.
+
+Known predecessors are reserved: their resolved contours are subtracted from
+the target before the diagram, so the cells and the known contours partition
+it exactly. A plan is exported only with a complete, unambiguous seed set: a
+missing, ambiguous or failed seed acquisition leaves the plan incomplete
+(see `mode`/`reason` in `recursive_voronoi_report.csv`) and its entities in
+the step-16 review queue — never an invented contour. R4 cells are
+approximations and never replace a deterministic rule result.
 
 The historical graph also records direct and terminal successor frontiers for
 the cases that remain unresolved. It never turns `finants × commençants`
 products into proof. Proposal candidates for unresolved events remain
 review-only and can be selected by a human through the same hashed decision
-contract. Once every entity in a qualified event is resolved, its proposal is
-removed from the final review queue instead of reappearing in the IHM.
+contract. A proposal whose entity is itself settled — by an automatic rule or
+by an exact human decision — is written with status `resolved` and never
+enters the review queue (step 17 reads the step-16 assignments; step 18
+recomputes them with the current decisions), even when another event of the
+same entity is still open. Once every entity in a qualified event is
+resolved, its proposal is removed from the final review queue instead of
+reappearing in the IHM.
 
 For a qualified French commune fusion, step 17 reuses the former commune's own
 Admin Express associated/difference or Voronoi candidates instead of cloning

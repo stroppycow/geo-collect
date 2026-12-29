@@ -1,4 +1,5 @@
 import csv
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ import duckdb
 
 from rnipp_geo_data_collector.contours.deduction import (
     DERIVED_SOURCE,
+    RULE_ASSOCIATED_PREDECESSOR,
     apply_historical_deductions,
     plan_historical_deductions,
 )
@@ -19,6 +21,7 @@ from rnipp_geo_data_collector.contours.history import build_historical_contour_p
 from rnipp_geo_data_collector.contours.materialize import materialize_validated_contours
 from rnipp_geo_data_collector.contours.model import make_candidate, stable_hash
 from rnipp_geo_data_collector.contours.resolution import (
+    _derivation_blocked_targets,
     compute_assignments,
     load_candidate_info,
     resolve_contour_candidates,
@@ -66,7 +69,13 @@ def row(
 
 
 def known_candidate(
-    entity_row: dict, wkt: str, source_id: str, *, approximation: bool = False
+    entity_row: dict,
+    wkt: str,
+    source_id: str,
+    *,
+    approximation: bool = False,
+    match_method: str = "insee_code_exact",
+    status: str = "proposed",
 ) -> dict:
     end = entity_row.get("end_date")
     start = entity_row.get("start_date")
@@ -82,9 +91,9 @@ def known_candidate(
             "source_period": "current" if end is None else f"{start}/{end}",
             "source_start_date": None if end is None else start,
             "source_end_date": end,
-            "match_method": "insee_code_exact",
+            "match_method": match_method,
             "match_score": 1.0,
-            "status": "proposed",
+            "status": status,
             "geometry": wkt,
             "geometry_hash": stable_hash(wkt),
             "derivation": "test_source",
@@ -92,6 +101,71 @@ def known_candidate(
             "source_snapshot": f"snapshot/{source_id}",
             "source_hash": f"response/{source_id}",
             "approximation": approximation,
+            "component_id": source_id,
+        }
+    )
+
+
+def associated_candidate(entity_row: dict, wkt: str, source_id: str) -> dict:
+    """Admin Express associated/delegated candidate in its step-09 shape.
+
+    This is the rule R1 evidence: a ``current``-period, review-flagged
+    candidate that is never accepted on its own but determines the target
+    period contour of a direct predecessor of an active terminal.
+    """
+
+    return make_candidate(
+        {
+            "entity_uri": entity_row["entity_uri"],
+            "entity_key": entity_row["entity_key"],
+            "entity_type": entity_row["entity_type"],
+            "cog_row_hash": entity_row["cog_row_hash"],
+            "source_entity_key": entity_row["insee_code"],
+            "source": "adminexpress_associee_ou_deleguee",
+            "source_id": source_id,
+            "source_period": "current",
+            "match_method": "adminexpress_associated_exact",
+            "match_score": 1.0,
+            "status": "needs_review",
+            "geometry": wkt,
+            "geometry_hash": stable_hash(wkt),
+            "derivation": "adminexpress_associated",
+            "review_key": entity_row["entity_key"],
+            "source_snapshot": f"snapshot/{source_id}",
+            "source_hash": f"response/{source_id}",
+            "approximation": False,
+            "component_id": source_id,
+        }
+    )
+
+
+def difference_candidate(entity_row: dict, wkt: str, source_id: str) -> dict:
+    """Precomputed Admin Express difference candidate in its step-09 shape.
+
+    This is the rule R2 consistency control: a ``current``-period hint kept
+    beside the dynamically recomputed deduction, never a competing contour.
+    """
+
+    return make_candidate(
+        {
+            "entity_uri": entity_row["entity_uri"],
+            "entity_key": entity_row["entity_key"],
+            "entity_type": entity_row["entity_type"],
+            "cog_row_hash": entity_row["cog_row_hash"],
+            "source_entity_key": entity_row["insee_code"],
+            "source": "adminexpress_difference",
+            "source_id": source_id,
+            "source_period": "current",
+            "match_method": "adminexpress_difference",
+            "match_score": 0.75,
+            "status": "proposed",
+            "geometry": wkt,
+            "geometry_hash": stable_hash(wkt),
+            "derivation": "adminexpress_current_minus_associated",
+            "review_key": entity_row["entity_key"],
+            "source_snapshot": f"snapshot/{source_id}",
+            "source_hash": f"response/{source_id}",
+            "approximation": True,
             "component_id": source_id,
         }
     )
@@ -161,6 +235,44 @@ class DeductionTests(unittest.TestCase):
         info = load_candidate_info(self.connection)
         result = compute_assignments(catalog, info)
         return specs, inserted, info, result
+
+    def _derive_rounds(
+        self,
+        catalog: EntityCatalog,
+        info: list[dict],
+        resolved: dict[str, str],
+    ):
+        """Mimic the resolution fixed-point loop across deduction rounds.
+
+        Round 1 applies the first winning rule per entity; later rounds
+        reconsider entities that stayed unresolved and plan rule-consistency
+        checks for entities a deduction already resolved.  The final state
+        mirrors the pipeline: canonicalize once more, then recompute.
+        """
+
+        attempted: set[str] = set()
+        all_specs = []
+        while True:
+            specs = plan_historical_deductions(
+                catalog, info, resolved, attempted=attempted
+            )
+            if not specs:
+                break
+            all_specs.extend(specs)
+            attempted.update(spec.spec_id for spec in specs)
+            inserted = apply_historical_deductions(self.connection, specs)
+            if not inserted:
+                break
+            canonicalize_candidate_table(self.connection)
+            info = load_candidate_info(self.connection)
+            result = compute_assignments(catalog, info)
+            if set(result.resolved) == set(resolved):
+                break
+            resolved = result.resolved
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        result = compute_assignments(catalog, info)
+        return all_specs, info, result
 
     def test_continuity_and_renaming_copy_in_both_directions(self) -> None:
         old = row("old", "01001", "1943-01-01", "1973-01-01", end_event="event")
@@ -293,6 +405,276 @@ class DeductionTests(unittest.TestCase):
         )
         self.assertEqual(specs, [])
 
+    def test_associated_predecessor_adopts_unique_step09_evidence(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        catalog, info, resolved = self._setup((a, b, new), [(b, RIGHT), (new, FULL)])
+        insert_candidates(self.connection, [associated_candidate(a, LEFT, "assoc/a")])
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs = plan_historical_deductions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(specs[0].rule, RULE_ASSOCIATED_PREDECESSOR)
+        self.assertEqual(specs[0].kind, "adopt")
+        self.assertEqual(specs[0].match_method, "cog_associated_predecessor")
+        self.assertEqual(specs[0].target_key, "a")
+        self.assertFalse(specs[0].approximation)
+        self.assertEqual(specs[0].source_period, "1943-01-01/1973-01-01")
+        self.assertEqual(str(specs[0].source_start_date), "1943-01-01")
+        self.assertEqual(str(specs[0].source_end_date), "1973-01-01")
+        self.assertIsNotNone(specs[0].coverage_candidate_id)
+        derivation = json.loads(specs[0].derivation)
+        self.assertEqual(derivation["rule"], RULE_ASSOCIATED_PREDECESSOR)
+        self.assertEqual(
+            derivation["coverage_candidate_id"], specs[0].coverage_candidate_id
+        )
+        self.assertEqual(derivation["sources"][0]["role"], "adopt")
+        # The original Admin Express period stays in the provenance identity.
+        self.assertEqual(derivation["sources"][0]["source_period"], "current")
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 1)
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        result = compute_assignments(catalog, info)
+        self.assertIn("a", result.resolved)
+        derived = self.connection.execute(
+            "SELECT source_period, source_start_date, source_end_date,"
+            " approximation, ST_Equals(geometry, ST_GeomFromText(?))"
+            " FROM contour_candidates WHERE source=? AND entity_key='a'",
+            [LEFT, DERIVED_SOURCE],
+        ).fetchone()
+        assert derived is not None
+        self.assertEqual(derived[0], "1943-01-01/1973-01-01")
+        self.assertEqual(str(derived[1]), "1943-01-01")
+        self.assertEqual(str(derived[2]), "1973-01-01")
+        self.assertFalse(derived[3])
+        self.assertTrue(derived[4])
+
+    def test_associated_predecessor_requires_active_terminal(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row(
+            "new",
+            "03",
+            "1973-01-01",
+            "1993-01-01",
+            start_event="fusion",
+            end_event="fusion2",
+        )
+        catalog, info, resolved = self._setup((a, b, new), [(new, FULL)])
+        insert_candidates(self.connection, [associated_candidate(a, LEFT, "assoc/a")])
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        # R1 needs an active terminal; R2 needs every other predecessor known.
+        self.assertEqual(plan_historical_deductions(catalog, info, resolved), [])
+
+    def test_associated_predecessor_rejects_ambiguous_evidence(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        catalog, info, resolved = self._setup((a, b, new), [(new, FULL)])
+        insert_candidates(
+            self.connection,
+            [
+                associated_candidate(a, LEFT, "assoc/a1"),
+                associated_candidate(a, RIGHT, "assoc/a2"),
+            ],
+        )
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        self.assertEqual(plan_historical_deductions(catalog, info, resolved), [])
+
+    def test_associated_predecessor_requires_coverage_by_terminal(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        catalog, info, resolved = self._setup((a, b, new), [(b, RIGHT), (new, FULL)])
+        insert_candidates(self.connection, [associated_candidate(a, OUTSIDE, "assoc/a")])
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs = plan_historical_deductions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(specs[0].rule, RULE_ASSOCIATED_PREDECESSOR)
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 0)
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        result = compute_assignments(catalog, info)
+        self.assertNotIn("a", result.resolved)
+        count = self.connection.execute(
+            "SELECT count(*) FROM contour_candidates WHERE source=?",
+            [DERIVED_SOURCE],
+        ).fetchone()
+        assert count is not None
+        self.assertEqual(count[0], 0)
+
+    def test_rule_consistency_merges_equivalent_rules(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        catalog, info, resolved = self._setup((a, b, new), [(b, RIGHT), (new, FULL)])
+        insert_candidates(self.connection, [associated_candidate(a, LEFT, "assoc/a")])
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs, info, result = self._derive_rounds(catalog, info, resolved)
+        # Round 1 adopts the associated contour (R1); round 2 re-derives it
+        # from the known target and siblings (R2) as a consistency check.
+        self.assertEqual(
+            [spec.rule for spec in specs],
+            [RULE_ASSOCIATED_PREDECESSOR, "fusion_difference"],
+        )
+        self.assertTrue(json.loads(specs[1].derivation)["consistency_check"])
+        derived = self.connection.execute(
+            "SELECT match_method, derivation FROM contour_candidates"
+            " WHERE source=? AND entity_key='a'",
+            [DERIVED_SOURCE],
+        ).fetchall()
+        self.assertEqual(len(derived), 1)
+        self.assertEqual(derived[0][0], "cog_associated_predecessor")
+        derivation = json.loads(derived[0][1])
+        self.assertIn("consistency", derivation)
+        entry = derivation["consistency"][0]
+        self.assertEqual(entry["rule"], "fusion_difference")
+        self.assertEqual(entry["status"], "equivalent")
+        self.assertIn("a", result.resolved)
+
+    def test_rule_consistency_divergence_goes_to_review(self) -> None:
+        partial = "POLYGON((0 0,0.5 0,0.5 1,0 1,0 0))"
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        catalog, info, resolved = self._setup((a, b, new), [(b, RIGHT), (new, FULL)])
+        insert_candidates(self.connection, [associated_candidate(a, partial, "assoc/a")])
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs, info, result = self._derive_rounds(catalog, info, resolved)
+        self.assertEqual(
+            [spec.rule for spec in specs],
+            [RULE_ASSOCIATED_PREDECESSOR, "fusion_difference"],
+        )
+        derived = self.connection.execute(
+            "SELECT match_method FROM contour_candidates"
+            " WHERE source=? AND entity_key='a' ORDER BY match_method",
+            [DERIVED_SOURCE],
+        ).fetchall()
+        self.assertEqual(
+            [item[0] for item in derived],
+            ["cog_associated_predecessor", "cog_fusion_difference"],
+        )
+        # Divergent rules keep both candidates and route the entity to human
+        # review instead of silently picking one geometry.
+        self.assertNotIn("a", result.resolved)
+        review = [item for item in result.review_queue if item["entity_key"] == "a"]
+        self.assertTrue(review)
+        self.assertEqual(
+            {item["reason"] for item in review},
+            {"multiple possible contour candidates"},
+        )
+
+    def test_dynamic_difference_records_precomputed_evidence(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        catalog, info, resolved = self._setup((a, b, new), [(b, RIGHT), (new, FULL)])
+        insert_candidates(
+            self.connection,
+            [difference_candidate(a, LEFT, "difference/new:b")],
+        )
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs, info, result = self._derive_rounds(catalog, info, resolved)
+        self.assertEqual([spec.rule for spec in specs], ["fusion_difference"])
+        self.assertIn("a", result.resolved)
+        evidence_id = self.connection.execute(
+            "SELECT candidate_id FROM contour_candidates"
+            " WHERE match_method = 'adminexpress_difference'"
+        ).fetchone()
+        assert evidence_id is not None
+        derived = self.connection.execute(
+            "SELECT derivation FROM contour_candidates"
+            " WHERE source = ? AND entity_key = 'a'"
+            " AND match_method = 'cog_fusion_difference'",
+            [DERIVED_SOURCE],
+        ).fetchone()
+        assert derived is not None
+        derivation = json.loads(derived[0])
+        evidence_check = derivation["evidence_check"]
+        self.assertEqual(evidence_check["status"], "equivalent")
+        self.assertEqual(
+            evidence_check["evidence_candidate_id"], evidence_id[0]
+        )
+        self.assertIsNotNone(evidence_check["geometry_hash"])
+
+    def test_dynamic_difference_records_divergent_evidence(self) -> None:
+        partial = "POLYGON((0 0,0.5 0,0.5 1,0 1,0 0))"
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        catalog, info, resolved = self._setup((a, b, new), [(b, RIGHT), (new, FULL)])
+        insert_candidates(
+            self.connection,
+            [difference_candidate(a, partial, "difference/new:b")],
+        )
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs, info, result = self._derive_rounds(catalog, info, resolved)
+        self.assertEqual([spec.rule for spec in specs], ["fusion_difference"])
+        # Divergent evidence is recorded for audit but never blocks the rule
+        # result: the precomputed hint is period-incompatible and cannot
+        # compete with the target-period deduction candidate.
+        self.assertIn("a", result.resolved)
+        derived = self.connection.execute(
+            "SELECT derivation FROM contour_candidates"
+            " WHERE source = ? AND entity_key = 'a'"
+            " AND match_method = 'cog_fusion_difference'",
+            [DERIVED_SOURCE],
+        ).fetchone()
+        assert derived is not None
+        derivation = json.loads(derived[0])
+        self.assertEqual(derivation["evidence_check"]["status"], "divergent")
+
+    def test_evidence_candidates_do_not_block_derivation(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        c = row("c", "04", "1943-01-01", "1973-01-01")
+        catalog, info, _resolved = self._setup((a, b, new, c), [(new, FULL)])
+        insert_candidates(
+            self.connection,
+            [
+                associated_candidate(a, LEFT, "assoc/a"),
+                associated_candidate(b, RIGHT, "assoc/b1"),
+                associated_candidate(b, OUTSIDE, "assoc/b2"),
+                known_candidate(
+                    c,
+                    LEFT,
+                    "fuzzy/c",
+                    match_method="name_fuzzy",
+                    status="proposed",
+                ),
+            ],
+        )
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        computation = compute_assignments(catalog, info)
+        blocked = _derivation_blocked_targets(catalog, info, computation, decisions=[])
+        # A single Admin Express associated candidate is rule evidence, not a
+        # blocking review requirement; ambiguous evidence and fuzzy candidates
+        # still block.
+        self.assertNotIn("a", blocked)
+        self.assertNotIn("new", blocked)
+        self.assertIn("b", blocked)
+        self.assertIn("c", blocked)
+        blocked_with_decision = _derivation_blocked_targets(
+            catalog,
+            info,
+            computation,
+            decisions=[{"entity_uri": "uri/a"}],
+        )
+        # An explicit human decision on the entity still blocks deduction.
+        self.assertIn("a", blocked_with_decision)
+
     def test_cross_type_and_cycle_are_not_deduction_evidence(self) -> None:
         old = row("old", "01", "1943-01-01", "1973-01-01", end_event="event")
         new = row(
@@ -384,7 +766,7 @@ class DeductionTests(unittest.TestCase):
                 self.assertTrue(derived[2])
                 self.assertIn(target_key, result.computation.resolved)
 
-    def test_derived_entity_with_other_unresolved_event_stays_in_review(self) -> None:
+    def test_derived_entity_leaves_review_while_unresolved_successors_stay(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rows = [
@@ -453,8 +835,19 @@ class DeductionTests(unittest.TestCase):
                 encoding="utf-8", newline=""
             ) as stream:
                 review = list(csv.DictReader(stream))
-            self.assertTrue(
+            # uri/b's own contour is settled by the deduction rule, so its
+            # event-e2 proposal is satisfied and leaves the queue even though
+            # the event is not complete yet.
+            self.assertFalse(
                 any(item["entity_uri"] == "uri/b" for item in review)
+            )
+            # The unresolved successors of the same event stay visible with
+            # their own review rows.
+            self.assertTrue(
+                any(item["entity_uri"] == "uri/c" for item in review)
+            )
+            self.assertTrue(
+                any(item["entity_uri"] == "uri/d" for item in review)
             )
             self.assertFalse(
                 any(item["entity_uri"] == "uri/a" for item in review)

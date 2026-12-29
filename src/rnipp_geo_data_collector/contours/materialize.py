@@ -469,13 +469,18 @@ def materialize_validated_contours(
     )
     # Recompute current graph findings without review clones or automatic
     # deductions: neither may make its own successor frontier look complete.
+    # Proposals of entities the fresh assignment settled are marked resolved
+    # so they never re-enter the final review queue.
     source_candidate_info = [
         row
         for row in candidate_info
         if row.get("source") not in {"cog_graph", DERIVED_SOURCE}
     ]
     current_proposals, history_issues = make_historical_proposals(
-        catalog, source_candidate_info, rules_version=rules_version
+        catalog,
+        source_candidate_info,
+        rules_version=rules_version,
+        resolved=computation.resolved,
     )
     candidate_by_id = {
         str(row["candidate_id"]): row
