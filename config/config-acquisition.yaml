@@ -27,15 +27,28 @@ adminexpress:
 overpass:
   endpoint_url: "https://overpass-api.de/api/interpreter"
   user_agent: "rnipp-geo-data-collector/0.1"
+  # Frugal policy (the public instance banned request bursts on 2026-12-28):
+  # requests are paced and retries are explicit and bounded. backoff_factor
+  # and max_retries govern HTTP 5xx retries only; HTTP 429 waits
+  # max(rate_limit_wait_seconds, Retry-After) and retries once, while
+  # connection errors and timeouts fail fast without any retry.
   backoff_factor: 2.0
-  max_retries: 5
+  max_retries: 2
   connect_timeout: 20
   read_timeout: 600
   query_timeout: 300
+  # Minimum spacing between two real network requests to this endpoint
+  # (cached responses are not paced). Set to 0 to disable.
+  min_request_interval_seconds: 1.0
+  # HTTP 429 handling: wait max(this value, Retry-After header), then one
+  # single retry; a second consecutive 429 is an endpoint-level failure.
+  rate_limit_wait_seconds: 30.0
   # Negative caching of failed acquisitions: an Overpass error manifest is
   # reused instead of re-queried for this many seconds (86400 = 24 h). Set to
   # 0 to re-query every failed request on each run; the CLI flag
-  # --overpass-retry-failed forces a retry regardless of this delay.
+  # --overpass-retry-failed forces a retry regardless of this delay. Only
+  # request-level failures (e.g. HTTP 400) are negatively cached; endpoint
+  # failures are never cached and stop the batch (circuit breaker).
   error_retry_after_seconds: 86400
   name_match_threshold: 85
   # Curated INSEE code -> OSM element mappings ("way/<id>" or "relation/<id>")
@@ -43,6 +56,31 @@ overpass:
   element_overrides:
     "981": "way/177945817"  # Île des Faisans — condominium franco-espagnol,
                             # mappé place=islet (non frontière administrative)
+qlever:
+  # Automatic fallback for the OSM acquisitions (steps 08 and 09 French
+  # commune place seeds) when the Overpass endpoint is unavailable. It
+  # switches on endpoint-level failures only (connection errors, timeouts,
+  # repeated 429 or 5xx after the bounded retries): an empty Overpass
+  # response or a request-level error (HTTP 400) never triggers it. Queries
+  # the public QLever SPARQL endpoint serving the osm2rdf OSM planet and
+  # converts the results to the Overpass-style payloads the pipeline
+  # consumes. Caveats of the public instance: weekly planet dump (up to ~2
+  # weeks of staleness), only the tags the acquisition logic reads are
+  # fetched, relation geometries are pre-assembled WKT flagged by
+  # osm2rdf:hasCompleteGeometry (relations without the flag stay in review),
+  # and the server enforces a per-IP query-time budget (30 s per 60 s
+  # window) answered with HTTP 429 + Retry-After: 60. Set enabled to false
+  # to disable the fallback (an Overpass endpoint failure then stops the
+  # batch without a negative cache).
+  enabled: true
+  endpoint_url: "https://qlever.dev/api/osm-planet"
+  user_agent: "rnipp-geo-data-collector/0.1"
+  connect_timeout: 20
+  read_timeout: 120
+  min_request_interval_seconds: 1.0
+  rate_limit_wait_seconds: 60.0
+  max_retries: 1
+  backoff_factor: 2.0
 openhistoricalmap:
   # Overpass-compatible OHM endpoint. Stable relation IDs are optional source
   # identifiers, not an entity mapping; COG targets drive bounded searches.

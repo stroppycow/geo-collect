@@ -21,6 +21,7 @@ from ..metadata import (
     StringColumnDataType,
 )
 from ..utils.labels import normalize_label
+from .frugal_http import RemoteEndpointError, post_with_policy
 
 logger = logging.getLogger(__name__)
 
@@ -51,18 +52,27 @@ EXPECTED_ADMIN_LEVEL_BY_ENTITY: dict[str, int | None] = {
 }
 
 
-def _new_session(overpass_config: Any) -> requests.Session:
+def _new_session(supplier_config: Any) -> requests.Session:
+    """Build the HTTP session of an Overpass-compatible supplier.
+
+    The Overpass supplier follows the frugal policy: retries are explicit in
+    :func:`run_overpass_query` (paced and bounded), so no transparent
+    urllib3 retry adapter is mounted.  Other Overpass-compatible suppliers
+    (OpenHistoricalMap) keep the legacy transparent retry behavior.
+    """
+    session = requests.Session()
+    if isinstance(supplier_config, OverpassSupplierConfig):
+        return session
     retry_strategy = Retry(
-        total=overpass_config.max_retries,
-        backoff_factor=overpass_config.backoff_factor,
+        total=supplier_config.max_retries,
+        backoff_factor=supplier_config.backoff_factor,
         status_forcelist=[408, 429, 500, 502, 503, 504],
         redirect=0,
-        # Overpass is queried with POST; urllib3 does not retry POSTs
+        # These endpoints are queried with POST; urllib3 does not retry POSTs
         # unless every method is allowed.
         allowed_methods=None,
     )
     adapter = HTTPAdapter(max_retries=retry_strategy)
-    session = requests.Session()
     session.mount("https://", adapter)
     session.mount("http://", adapter)
     return session
@@ -176,16 +186,25 @@ def build_overpass_element_query(
 
 def run_overpass_query(
     session: requests.Session,
-    overpass_config: OverpassSupplierConfig,
+    overpass_config: Any,
     query: str,
 ) -> dict:
     """POST one query to the Overpass API and return the parsed JSON response.
 
-    Raises RuntimeError when the endpoint keeps failing after the configured
-    retries, or when the response is not the expected JSON document.
+    The Overpass supplier (``OverpassSupplierConfig``) follows the frugal
+    policy: paced requests, one wait-and-retry on 429, bounded 5xx retries,
+    fail-fast on connection errors/timeouts.  It raises
+    :class:`~rnipp_geo_data_collector.processings.frugal_http.RemoteEndpointError`
+    when the endpoint is unhealthy and
+    :class:`~rnipp_geo_data_collector.processings.frugal_http.RemoteRequestError`
+    when the request itself is at fault.  Other Overpass-compatible suppliers
+    (OpenHistoricalMap) keep the legacy single-attempt behavior: the session
+    carries the transparent urllib3 retries and failures are plain
+    ``RuntimeError``/``TimeoutError``.
     """
-    try:
-        response = session.post(
+    if isinstance(overpass_config, OverpassSupplierConfig):
+        response = post_with_policy(
+            session=session,
             url=overpass_config.endpoint_url,
             data={"data": query},
             headers={"User-Agent": overpass_config.user_agent},
@@ -193,22 +212,46 @@ def run_overpass_query(
                 overpass_config.connect_timeout,
                 overpass_config.read_timeout,
             ),
+            source_name="Overpass",
+            min_request_interval_seconds=overpass_config.min_request_interval_seconds,
+            rate_limit_wait_seconds=overpass_config.rate_limit_wait_seconds,
+            server_error_max_retries=overpass_config.max_retries,
+            backoff_factor=overpass_config.backoff_factor,
         )
-    except requests.exceptions.Timeout as e:
-        raise TimeoutError(f"Timeout occurred while querying Overpass: {e}") from e
-    except requests.exceptions.RequestException as e:
-        raise RuntimeError(f"Request error while querying Overpass: {e}") from e
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"HTTP error while querying Overpass: {response.status_code} - "
-            f"{response.text[:200]}"
-        )
-    try:
-        parsed = response.json()
-    except ValueError as e:
-        raise RuntimeError(
-            f"Overpass returned a non-JSON response: {response.text[:200]}"
-        ) from e
+        try:
+            parsed = response.json()
+        except ValueError as e:
+            # A 200 with a non-JSON body is an endpoint health problem
+            # (proxy error page…), not a fault of the request.
+            raise RemoteEndpointError(
+                f"Overpass returned a non-JSON response: {response.text[:200]}"
+            ) from e
+    else:
+        try:
+            response = session.post(
+                url=overpass_config.endpoint_url,
+                data={"data": query},
+                headers={"User-Agent": overpass_config.user_agent},
+                timeout=(
+                    overpass_config.connect_timeout,
+                    overpass_config.read_timeout,
+                ),
+            )
+        except requests.exceptions.Timeout as e:
+            raise TimeoutError(f"Timeout occurred while querying Overpass: {e}") from e
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError(f"Request error while querying Overpass: {e}") from e
+        if response.status_code != 200:
+            raise RuntimeError(
+                f"HTTP error while querying Overpass: {response.status_code} - "
+                f"{response.text[:200]}"
+            )
+        try:
+            parsed = response.json()
+        except ValueError as e:
+            raise RuntimeError(
+                f"Overpass returned a non-JSON response: {response.text[:200]}"
+            ) from e
     remark = parsed.get("remark")
     if remark is not None:
         logger.warning(f"Overpass remark in the response: {remark}")
@@ -865,7 +908,7 @@ def merge_osm_geometry(
     # code -> (WKT geometry, OSM element reference "<type>/<id>"), filled by
     # the three passes below.
     osm_fills_by_code: dict[str, tuple[str, str]] = {}
-    session = _new_session(overpass_config=overpass_config)
+    session = _new_session(supplier_config=overpass_config)
     for prefix, codes in sorted(codes_by_prefix.items()):
         raw_path = raw_dir / f"overpass_ref_insee_{prefix}.json"
         offline_raw_path = (

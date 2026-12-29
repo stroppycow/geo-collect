@@ -13,7 +13,10 @@
     filled by this step also carry the OSM element reference (`osm_id`,
     e.g. `relation/123456`) they come from. The step
     always writes a **geometry coverage report** (`geometry_coverage.csv`).
-    Outputs six enriched GeoParquet files.
+    Acquisition follows a **frugal policy** (paced requests, bounded retries
+    — the public instance banned request bursts on 2026-12-28) with a
+    **circuit breaker** on endpoint failures and an automatic **QLever
+    fallback**. Outputs six enriched GeoParquet files.
 
 ## 1. Methodological level
 
@@ -34,6 +37,52 @@ the entities left with a NULL geometry (a) keeps the Admin Express contours
 untouched and (b) minimises the load on the public Overpass instance: the
 missing INSEE codes are grouped by 3-digit prefix into a handful of small
 queries.
+
+### Frugal acquisition, circuit breaker and QLever fallback
+
+The main public Overpass instance banned the collector's IP on 2026-12-28
+after burst requests. Every Overpass query therefore follows a **frugal
+policy** (`processings/frugal_http.py`):
+
+- **Pacing**: at least `min_request_interval_seconds` (default 1 s) between
+  two *real* network requests to the endpoint — cached responses are not
+  paced.
+- **Bounded retries**: HTTP 429 waits `max(rate_limit_wait_seconds,
+  Retry-After)` (default 30 s) and is retried **once**; a second consecutive
+  429 is an endpoint-level failure. Retryable 5xx (500/502/503/504) are
+  retried up to `max_retries` times (default 2) with exponential backoff.
+  Connection errors, client timeouts and HTTP 408 **fail fast** (retrying a
+  dead endpoint only doubles the wait); HTTP 400 is a request-level failure,
+  negatively cached like any other acquisition error.
+
+Two failure classes drive the resilience of the candidate acquisitions
+(steps 08 and 09 place seeds):
+
+- **Request-level failures** (e.g. HTTP 400) are negatively cached: the
+  error manifest suppresses the same request for `error_retry_after_seconds`
+  (default 24 h) instead of re-querying it on every run.
+- **Endpoint-level failures** (Overpass unavailable) are never negatively
+  cached — the health of the endpoint says nothing about the request. The
+  acquisition may then fall back to **QLever**
+  (`processings/qlever_fallback.py`, `qlever` configuration section, enabled
+  by default): the SPARQL equivalent of the request is sent to the public
+  osm2rdf endpoint and the results are converted to the Overpass-style
+  payloads the pipeline consumes (the raw SPARQL document is cached under
+  the QLever endpoint identity). The switch happens on endpoint failures
+  only: an empty Overpass response or a request-level error never triggers
+  it. Once the fallback takes over, the run stays out of the Overpass
+  endpoint for the remaining requests (the Overpass cache is still consulted
+  first) — and when neither source is available the **circuit breaker**
+  stops the batch: the untried requests are reported without any manifest
+  (so the next run queries them afresh) and the pipeline continues.
+
+Fidelity caveats of the public QLever instance (verified 2026-12-29): the
+planet dump is weekly (up to ~2 weeks of staleness), only the tags the
+acquisition logic reads are fetched, and relation geometries are
+pre-assembled WKT flagged by `osm2rdf:hasCompleteGeometry` — relations
+without the flag stay in the review queue instead of being exported. The
+legacy `merge_osm_geometry` entry point keeps the frugal policy but has no
+fallback: a failing query is logged and its prefix skipped.
 
 ### How the entities are identified in OSM
 
@@ -128,6 +177,15 @@ flowchart LR
 
 - Entry function: [`merge_osm_geometry`](../../reference/processings.md)
   (`src/rnipp_geo_data_collector/processings/osm_geometry_merge.py`)
+- Pipeline entry point (candidate acquisition of steps 08/09):
+  `acquire_osm_candidates` (`processings/osm_candidates.py`) — same Overpass
+  client and frugal policy, plus the circuit breaker and the QLever
+  fallback; resolution is deferred to step 16.
+- Frugal HTTP policy: `processings/frugal_http.py` (`post_with_policy`,
+  `wait_for_request_slot`, `RemoteEndpointError` / `RemoteRequestError`).
+- QLever fallback: `processings/qlever_fallback.py` (SPARQL builders,
+  converters, `run_qlever_query`), config `QleverSupplierConfig` (section
+  `qlever`).
 - Overpass connection parameters: `OverpassSupplierConfig`
   (`acquisition/suppliers/overpass/config.py`), section `overpass` of the
   acquisition config (endpoint, timeouts, retries, `query_timeout` =
@@ -149,8 +207,11 @@ flowchart LR
 | Member roles | Only `outer`/`inner`/empty way members form the contour; other roles (`admin_centre`…) are ignored | `assemble_relation_geometry` |
 | Ring assembly | Ways are chained end-to-end (reversed as needed); chains that cannot be closed are dropped with a warning; inner rings attach to the smallest containing outer ring | `_chain_way_segments`, `_rings_to_wkt` |
 | Row update | `COALESCE(osm.geometry, cog.geometry)` on a LEFT JOIN restricted to `end_date IS NULL` — matched rows only, all COG rows preserved; `geometry_source` is set to `osm` and `osm_id` records the OSM element reference (`relation/<id>`/`way/<id>`) on the filled rows (NULL elsewhere; the step-07 values are kept otherwise) | export query |
-| Resilience | A failing Overpass query (e.g. 502 saturation) only affects its own prefix: logged, skipped, entities keep NULL | `merge_osm_geometry` |
-| Negative caching | A failed Overpass acquisition writes an error manifest stamped with `attempted_at`; while it is younger than `error_retry_after_seconds` (default 24 h, 0 disables) the same request is reused instead of re-queried on the next run, and `--overpass-retry-failed` forces a retry. The error never becomes a geometry; strict offline mode is unaffected | `cached_error_is_fresh`, `_load_or_fetch_response` |
+| Resilience | A failing Overpass query (after the bounded 5xx retries, e.g. persistent 502 saturation) only affects its own prefix: logged, skipped, entities keep NULL | `merge_osm_geometry` |
+| Frugal policy | Requests paced (`min_request_interval_seconds`, cached responses excluded), HTTP 429 waits `max(rate_limit_wait_seconds, Retry-After)` then retries once, 5xx retried at most `max_retries` times with backoff, connection errors/timeouts/408 fail fast | `post_with_policy`, `run_overpass_query` |
+| Negative caching | A failed Overpass acquisition writes an error manifest stamped with `attempted_at`; while it is younger than `error_retry_after_seconds` (default 24 h, 0 disables) the same request is reused instead of re-queried on the next run, and `--overpass-retry-failed` forces a retry. The error never becomes a geometry; strict offline mode is unaffected. Only request-level failures are negatively cached | `cached_error_is_fresh`, `_load_or_fetch_response` |
+| Circuit breaker | An endpoint-level failure (Overpass unavailable and fallback unavailable/failing) stops the batch: untried requests get no manifest and are retried on the next run; the run continues with placeholders/reports | `acquire_osm_candidates`, `_acquire_place_candidates` |
+| QLever fallback | On Overpass endpoint failures only, the SPARQL equivalent (ref:INSEE, name, element id, place seeds) is sent to the QLever osm2rdf endpoint and converted to Overpass-style payloads; weekly dump (~2 weeks stale), relations without `osm2rdf:hasCompleteGeometry` stay in review; `qlever.enabled: false` disables it | `run_qlever_query`, `convert_qlever_response` |
 | Offline | `overpass` is a known offline source: raw JSON responses are read from the offline directory (`<dir>/overpass/`, or `<dir>/08_processing/raw/` when it holds a previous working directory) or the step cache `<output>/08_processing/raw/`; `--overpass-cache-first` relaxes this source only — missing responses are then queried online instead of being skipped | `merge_osm_geometry`, `main.py` |
 | Coverage report | Every active entity gets its contour source recorded (`adminexpress`/`osm`/`none`) in `geometry_coverage.csv`, read from the `geometry_source` column of the exported files; never fails the run | `write_geometry_coverage_report` |
 | Registry | The six `insee_*` entries are replaced by the 08 outputs | `current_stored_data.replace_data` |
@@ -220,6 +281,14 @@ sequenceDiagram
   geometry keeps coming from OSM. A malformed reference fails the run
   (`parse_element_ref`); an override for a code that is not missing a
   contour is ignored with a warning.
+- Disable or retune the QLever fallback: the `qlever` configuration section
+  (`enabled`, `endpoint_url`, timeouts, pacing, `rate_limit_wait_seconds`).
+  To change what the fallback fetches or how its results are converted,
+  adapt the SPARQL builders and converters of
+  `processings/qlever_fallback.py`.
+- Change the frugal policy (pacing, 429 wait, bounded 5xx retries): the
+  `overpass` configuration section; the policy itself lives in
+  `processings/frugal_http.py` and is shared with the QLever fallback.
 
 ### Test the change
 

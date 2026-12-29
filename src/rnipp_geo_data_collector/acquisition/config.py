@@ -20,6 +20,7 @@ from .suppliers.laposte.config import (
 )
 from .suppliers.openhistoricalmap.config import OpenHistoricalMapSupplierConfig
 from .suppliers.overpass.config import OverpassSupplierConfig
+from .suppliers.qlever.config import QleverSupplierConfig
 
 
 def _load_config_data(file_path: Path) -> dict:
@@ -61,6 +62,9 @@ class AcquisitionConfig(BaseModel):
     laposte: LaPosteSupplierConfig = LaPosteSupplierConfig()
     adminexpress: AdminExpressSupplierConfig = AdminExpressSupplierConfig()
     overpass: OverpassSupplierConfig = OverpassSupplierConfig()
+    # Automatic fallback for the OSM acquisitions when the Overpass endpoint
+    # is unavailable (endpoint-level failures only).
+    qlever: QleverSupplierConfig = QleverSupplierConfig()
     openhistoricalmap: OpenHistoricalMapSupplierConfig = OpenHistoricalMapSupplierConfig()
     geoboundaries: GeoBoundariesSupplierConfig = GeoBoundariesSupplierConfig()
 

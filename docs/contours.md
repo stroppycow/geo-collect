@@ -37,6 +37,17 @@ retry regardless of that delay. A recorded error is still never a geometry:
 the case stays unresolved or incomplete, and the logs and reports
 distinguish cache hits, recent-error skips and fresh fetches.
 
+Overpass acquisition follows a frugal policy (the public instance banned
+request bursts on 2026-12-28): requests are paced, HTTP 429 waits and retries
+once, 5xx retries are bounded, connection errors and timeouts fail fast.
+Request-level failures (e.g. HTTP 400) are the ones negatively cached;
+endpoint-level failures are never cached — they switch to the QLever SPARQL
+fallback (`qlever` configuration section, enabled by default) when one is
+available, and stop the batch otherwise (circuit breaker): untried requests
+get no manifest and are retried on the next run. Once the fallback takes
+over, the run stays out of the Overpass endpoint for the remaining requests.
+See the step 08 card for the fidelity caveats of the public QLever instance.
+
 The postal enrichment canonicalises history-graph vertex order before computing
 connected components. This makes `cluster_id`, CSV row order and the resulting
 COG file hashes reproducible when the logical inputs are unchanged. Cache

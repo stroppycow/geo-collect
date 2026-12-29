@@ -26,6 +26,10 @@ explicit message.
     options:
       show_root_heading: true
 
+::: rnipp_geo_data_collector.acquisition.suppliers.qlever.config.QleverSupplierConfig
+    options:
+      show_root_heading: true
+
 ::: rnipp_geo_data_collector.acquisition.suppliers.geoboundaries.config.GeoBoundariesSupplierConfig
     options:
       show_root_heading: true

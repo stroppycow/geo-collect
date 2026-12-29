@@ -41,6 +41,7 @@ from ..metadata import GeoParquetFileMetadata, InfoCurrentStoredData
 from ..utils.labels import normalize_label
 from .osm_candidates import _load_or_fetch_response
 from .osm_geometry_merge import _escape_regex, _name_query_variants, _new_session
+from .qlever_fallback import QleverRequest, build_qlever_place_query
 
 logger = logging.getLogger(__name__)
 
@@ -590,8 +591,15 @@ def _acquire_place_candidates(
 
     One request per plan, restricted to the target-commune bbox: each cache
     identity depends on a single fusion group, so adding, removing or changing
-    one plan never invalidates the requests of the other plans, and a failing
-    request blocks only its own case instead of a whole batch.
+    one plan never invalidates the requests of the other plans, and a
+    request-level failure blocks only its own case instead of a whole batch.
+
+    Circuit breaker: an endpoint-level failure (Overpass unavailable *and* the
+    QLever fallback unavailable or failing too) stops the remaining plans —
+    they are reported as failures without any network attempt, so no manifest
+    is written for them and the next run queries them afresh.  When the
+    fallback serves a plan, the run stays out of the Overpass endpoint for the
+    remaining plans (the Overpass cache is still consulted first).
     """
 
     connection.execute("DROP TABLE IF EXISTS fc_place_candidates")
@@ -611,11 +619,17 @@ def _acquire_place_candidates(
     )
     raw_dir.mkdir(parents=True, exist_ok=True)
     config = acquisition_config.overpass
+    qlever_config = (
+        acquisition_config.qlever if acquisition_config.qlever.enabled else None
+    )
     session = _new_session(config) if not offline else None
     errors: dict[str, str] = {}
     cog_version = stable_hash(source_file_hashes(catalog))
     resolved = 0
     skipped = 0
+    overpass_degraded = False
+    stop_reason: str | None = None
+    stopped_at: int | None = None
     try:
         for position, plan in enumerate(plans, start=1):
             names = sorted(
@@ -642,7 +656,22 @@ def _acquire_place_candidates(
                     "labels": names,
                 }
             ]
-            payload, response_hash, error = _load_or_fetch_response(
+            qlever_request = (
+                QleverRequest(
+                    kind="place_seed",
+                    query=build_qlever_place_query(names),
+                    bbox=bbox,
+                )
+                if qlever_config is not None
+                else None
+            )
+            (
+                payload,
+                response_hash,
+                error,
+                endpoint_error,
+                from_qlever,
+            ) = _load_or_fetch_response(
                 session=session,
                 config=config,
                 query=query,
@@ -655,9 +684,25 @@ def _acquire_place_candidates(
                 retry_failed_errors=retry_failed_errors,
                 request_kind="place_seed",
                 source="osm",
+                qlever_config=qlever_config,
+                qlever_request=qlever_request,
+                overpass_degraded=overpass_degraded,
             )
+            if from_qlever:
+                overpass_degraded = True
             if payload is None:
                 errors[plan.group.plan_id] = error or "OSM place-node response unavailable"
+                if endpoint_error:
+                    stop_reason = error or "OSM endpoint unavailable"
+                    stopped_at = position
+                    logger.error(
+                        "French commune place-seed acquisition stopped at plan "
+                        "%d/%d: %s",
+                        position,
+                        len(plans),
+                        stop_reason,
+                    )
+                    break
                 continue
             resolved += 1
             rows: list[tuple[Any, ...]] = []
@@ -701,6 +746,12 @@ def _acquire_place_candidates(
                     len(errors),
                     skipped,
                 )
+        if stop_reason is not None and stopped_at is not None:
+            # Circuit breaker: the remaining plans were never attempted (no
+            # manifest is written for them, so the next run retries them);
+            # they are reported as failures without a network attempt.
+            for remaining in plans[stopped_at:]:
+                errors.setdefault(remaining.group.plan_id, stop_reason)
     finally:
         if session is not None:
             session.close()

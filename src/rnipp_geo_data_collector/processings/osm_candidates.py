@@ -46,6 +46,7 @@ from ..contours.store import (
 )
 from ..metadata import GeoParquetFileMetadata, InfoCurrentStoredData
 from ..utils.labels import normalize_label
+from .frugal_http import RemoteEndpointError, RemoteRequestError
 from .osm_geometry_merge import (
     OSM_ENTITY_SPECS,
     _chain_way_segments,
@@ -60,6 +61,15 @@ from .osm_geometry_merge import (
     parse_element_ref,
     run_overpass_query,
 )
+from .qlever_fallback import (
+    QleverRequest,
+    build_qlever_element_query,
+    build_qlever_name_query,
+    build_qlever_ref_insee_query,
+    convert_qlever_response,
+    qlever_canonical_request,
+    run_qlever_query,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +82,25 @@ class AssemblyResult:
     issues: tuple[str, ...]
 
 
+def _qlever_assembly_result(geometry: dict[str, Any]) -> AssemblyResult:
+    """Assembly result of a QLever pre-assembled geometry.
+
+    QLever serves relation contours as server-side assembled WKT: there are
+    no members/ways/nodes to chain client-side.  A geometry osm2rdf does not
+    flag complete — or absent, or not polygonal — stays in review instead of
+    being exported as a plausible contour.
+    """
+
+    if not geometry.get("complete"):
+        return AssemblyResult(None, ("QLever geometry is not flagged complete",))
+    wkt = geometry.get("wkt")
+    if not isinstance(wkt, str) or not wkt.strip():
+        return AssemblyResult(None, ("QLever returned no geometry",))
+    if not wkt.lstrip().upper().startswith(("POLYGON", "MULTIPOLYGON")):
+        return AssemblyResult(None, (f"QLever geometry is not polygonal: {wkt[:40]}",))
+    return AssemblyResult(wkt, ())
+
+
 def assemble_relation_candidate(
     relation: dict[str, Any],
     nodes: dict[int, tuple[float, float]],
@@ -82,7 +111,15 @@ def assemble_relation_candidate(
     The legacy assembler returns only WKT and logs skipped open chains.  A
     candidate must instead be marked incomplete: silently exporting the
     remaining polygon would turn incomplete OSM data into a plausible contour.
+
+    QLever-converted relations carry their server-side assembled WKT under
+    ``qlever_geometry`` instead of members: they short-circuit to
+    :func:`_qlever_assembly_result`.
     """
+
+    qlever_geometry = relation.get("qlever_geometry")
+    if qlever_geometry is not None:
+        return _qlever_assembly_result(qlever_geometry)
 
     issues: list[str] = []
     outer_segments: list[list[int]] = []
@@ -164,6 +201,15 @@ def assemble_relation_candidate(
 def assemble_way_candidate(
     parsed: dict[str, Any], element_type: str, element_id: int
 ) -> AssemblyResult:
+    # QLever-converted payload: the curated element carries its server-side
+    # assembled WKT instead of members/ways/nodes.
+    for element in parsed.get("elements", []):
+        if (
+            element.get("type") == element_type
+            and element.get("id") == element_id
+            and "qlever_geometry" in element
+        ):
+            return _qlever_assembly_result(element["qlever_geometry"])
     nodes, ways, relations = _extract_elements(parsed)
     if element_type == "way":
         way_nodes = ways.get(element_id)
@@ -292,6 +338,77 @@ def _write_error_manifest(
     )
 
 
+def _qlever_cache_paths(
+    *,
+    qlever_config: Any,
+    qlever_request: QleverRequest,
+    target_identities: list[dict[str, Any]],
+    cog_version: Any,
+    raw_dir: Path,
+) -> tuple[dict[str, Any], Path, Path]:
+    """Cache identity of the QLever fallback response of one request.
+
+    The identity is keyed by the QLever endpoint (``request_identity``
+    includes it), so a QLever response never collides with the Overpass
+    cache entry of the same logical request, and the manifest records the
+    QLever provenance.
+    """
+    canonical = qlever_canonical_request(qlever_request)
+    identities = request_identity(
+        source="osm",
+        endpoint=qlever_config.endpoint_url,
+        request=canonical,
+        targets=target_identities,
+        cog_version=cog_version,
+    )
+    raw_path, manifest_path = cache_paths(raw_dir, identities["request_hash"])
+    return canonical, raw_path, manifest_path
+
+
+def _fetch_qlever_response(
+    *,
+    session: Any,
+    qlever_config: Any,
+    qlever_request: QleverRequest,
+    target_identities: list[dict[str, Any]],
+    cog_version: Any,
+    raw_dir: Path,
+) -> tuple[dict[str, Any], str | None]:
+    """Query the QLever fallback endpoint, cache the raw SPARQL response and
+    return ``(converted payload, response hash)``.
+
+    The cached raw file is the genuine QLever SPARQL JSON document; the
+    Overpass-style payload handed to the pipeline is derived from it on
+    every use (cache hit or fresh fetch).
+    """
+    logger.info(
+        "Querying the QLever fallback for %s (%s)",
+        qlever_request.kind,
+        qlever_config.endpoint_url,
+    )
+    raw_sparql = run_qlever_query(session, qlever_config, qlever_request.query)
+    retrieved_at = utc_now_iso()
+    canonical, raw_path, manifest_path = _qlever_cache_paths(
+        qlever_config=qlever_config,
+        qlever_request=qlever_request,
+        target_identities=target_identities,
+        cog_version=cog_version,
+        raw_dir=raw_dir,
+    )
+    write_json_response(raw_path, raw_sparql, retrieved_at=retrieved_at)
+    manifest = write_response_manifest(
+        manifest_path,
+        source="osm",
+        endpoint=qlever_config.endpoint_url,
+        canonical_request=canonical,
+        targets=target_identities,
+        cog_version=cog_version,
+        raw_path=raw_path,
+        retrieved_at=retrieved_at,
+    )
+    return convert_qlever_response(qlever_request, raw_sparql), manifest["response_hash"]
+
+
 def _load_or_fetch_response(
     *,
     session: Any,
@@ -307,7 +424,10 @@ def _load_or_fetch_response(
     legacy_name: str | None = None,
     request_kind: str,
     source: str = "osm",
-) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    qlever_config: Any = None,
+    qlever_request: QleverRequest | None = None,
+    overpass_degraded: bool = False,
+) -> tuple[dict[str, Any] | None, str | None, str | None, bool, bool]:
     """Load a current cache entry, or fetch and cache one response.
 
     Failed acquisitions are negatively cached: an error manifest whose request,
@@ -315,6 +435,29 @@ def _load_or_fetch_response(
     it is younger than ``config.error_retry_after_seconds`` (``retry_failed_
     errors`` forces a fresh attempt).  The recorded error is never a response:
     callers keep treating it as an acquisition failure.
+
+    Request pipeline:
+
+    1. Overpass cache (the supplied offline cache first, then the step cache);
+    2. Overpass negative cache — request-level errors only;
+    3. fresh Overpass query, unless ``overpass_degraded``: once the endpoint
+       has proven unavailable in this run and the fallback took over, the run
+       stays out of Overpass (the Overpass *cache* is still consulted in step
+       1, so a cached Overpass response always beats a stale fallback one);
+    4. QLever fallback stage, reached only on an Overpass *endpoint-level*
+       failure (``RemoteEndpointError``) or in degraded mode: a cached QLever
+       response is reused when its identity is current, else the SPARQL
+       equivalent is queried.  An empty Overpass response or a request-level
+       error (e.g. HTTP 400) never reaches this stage.
+
+    Endpoint-level Overpass failures are never negatively cached (they say
+    nothing about the request or its identity) and, when no fallback served
+    the request, return ``(None, None, message, True, False)`` so the caller
+    stops the rest of the batch (circuit breaker).  ``from_qlever`` marks
+    every response served by the fallback so the caller can degrade Overpass
+    for the remainder of the run.
+
+    Returns ``(payload, response_hash, error, endpoint_error, from_qlever)``.
     """
 
     endpoint = config.endpoint_url
@@ -331,6 +474,21 @@ def _load_or_fetch_response(
     if offline_raw_dir is not None:
         provided_raw, provided_manifest = cache_paths(
             offline_raw_dir, identities["request_hash"]
+        )
+
+    use_qlever = (
+        qlever_config is not None and qlever_request is not None and source == "osm"
+    )
+    qlever_canonical: dict[str, Any] | None = None
+    qlever_raw_path: Path | None = None
+    qlever_manifest_path: Path | None = None
+    if use_qlever:
+        qlever_canonical, qlever_raw_path, qlever_manifest_path = _qlever_cache_paths(
+            qlever_config=qlever_config,
+            qlever_request=qlever_request,  # type: ignore[arg-type]
+            target_identities=target_identities,
+            cog_version=cog_version,
+            raw_dir=raw_dir,
         )
 
     candidates: list[tuple[Path, Path, bool]] = []
@@ -379,9 +537,17 @@ def _load_or_fetch_response(
                     load_json_response(raw_path),
                     file_hash_for_manifest(written_manifest),
                     None,
+                    False,
+                    False,
                 )
             logger.debug("Reusing cached %s response", request_kind)
-            return load_json_response(candidate_raw), file_hash_for_manifest(manifest), None
+            return (
+                load_json_response(candidate_raw),
+                file_hash_for_manifest(manifest),
+                None,
+                False,
+                False,
+            )
 
     if not offline and not retry_failed_errors and error_retry_after > 0:
         # Negative caching, consulted only when no valid response exists: a
@@ -408,7 +574,7 @@ def _load_or_fetch_response(
                     error_retry_after,
                     recent_error,
                 )
-                return None, None, recent_error
+                return None, None, recent_error, False, False
 
     # Migration fallback for caches produced by the old prefix/entity naming
     # scheme.  It is accepted only as an explicitly supplied offline input;
@@ -433,7 +599,13 @@ def _load_or_fetch_response(
                 raw_path=raw_path,
                 snapshot="legacy-offline-cache",
             )
-            return load_json_response(raw_path), manifest["response_hash"], None
+            return (
+                load_json_response(raw_path),
+                manifest["response_hash"],
+                None,
+                False,
+                False,
+            )
 
     if offline:
         error = f"No current cached OSM response for {request_kind}"
@@ -451,38 +623,137 @@ def _load_or_fetch_response(
             # the request afresh instead of reusing this "error".
             attempted_at=None,
         )
-        return None, None, error
+        return None, None, error, False, False
 
-    logger.debug("Querying Overpass for %s (%d target identities)", request_kind, len(target_identities))
-    try:
-        payload = run_overpass_query(session, config, query)
-    except (RuntimeError, TimeoutError, OSError, ValueError) as error:
-        message = str(error)
-        _write_error_manifest(
-            raw_path,
-            manifest_path,
-            source=source,
-            endpoint=endpoint,
-            canonical_request=canonical_request,
-            targets=target_identities,
-            cog_version=cog_version,
-            error=message,
+    overpass_failure: str | None = None
+    payload: dict[str, Any] | None = None
+    if not (use_qlever and overpass_degraded):
+        # Fresh Overpass attempt (skipped in degraded mode, once the endpoint
+        # has proven unavailable in this run and the fallback took over).
+        logger.debug(
+            "Querying Overpass for %s (%d target identities)",
+            request_kind,
+            len(target_identities),
         )
-        logger.error("OSM acquisition failed for %s: %s", request_kind, message)
-        return None, None, message
-    retrieved_at = utc_now_iso()
-    write_json_response(raw_path, payload, retrieved_at=retrieved_at)
-    manifest = write_response_manifest(
-        manifest_path,
-        source=source,
-        endpoint=endpoint,
-        canonical_request=canonical_request,
-        targets=target_identities,
-        cog_version=cog_version,
-        raw_path=raw_path,
-        retrieved_at=retrieved_at,
-    )
-    return payload, manifest["response_hash"], None
+        try:
+            payload = run_overpass_query(session, config, query)
+        except RemoteEndpointError as error:
+            # Endpoint-level failure: never negatively cached (the endpoint
+            # health says nothing about this request).  The QLever fallback
+            # stage below gets a chance; without one, the caller must stop
+            # the rest of the batch.
+            overpass_failure = str(error)
+            logger.error(
+                "Overpass endpoint unavailable for %s: %s",
+                request_kind,
+                overpass_failure,
+            )
+        except RemoteRequestError as error:
+            # Request-level failure (e.g. HTTP 400): negatively cached like
+            # any other acquisition error, never a fallback trigger.
+            message = str(error)
+            _write_error_manifest(
+                raw_path,
+                manifest_path,
+                source=source,
+                endpoint=endpoint,
+                canonical_request=canonical_request,
+                targets=target_identities,
+                cog_version=cog_version,
+                error=message,
+            )
+            logger.error("OSM acquisition failed for %s: %s", request_kind, message)
+            return None, None, message, False, False
+        except (RuntimeError, TimeoutError, OSError, ValueError) as error:
+            message = str(error)
+            _write_error_manifest(
+                raw_path,
+                manifest_path,
+                source=source,
+                endpoint=endpoint,
+                canonical_request=canonical_request,
+                targets=target_identities,
+                cog_version=cog_version,
+                error=message,
+            )
+            logger.error("OSM acquisition failed for %s: %s", request_kind, message)
+            return None, None, message, False, False
+        else:
+            retrieved_at = utc_now_iso()
+            write_json_response(raw_path, payload, retrieved_at=retrieved_at)
+            manifest = write_response_manifest(
+                manifest_path,
+                source=source,
+                endpoint=endpoint,
+                canonical_request=canonical_request,
+                targets=target_identities,
+                cog_version=cog_version,
+                raw_path=raw_path,
+                retrieved_at=retrieved_at,
+            )
+            return payload, manifest["response_hash"], None, False, False
+
+    if qlever_config is None or qlever_request is None or source != "osm":
+        # No fallback configured: the endpoint-level failure stops the batch
+        # (circuit breaker) without a negative cache entry.
+        message = overpass_failure or "OSM endpoint unavailable"
+        logger.error("OSM acquisition stopped for %s: %s", request_kind, message)
+        return None, None, message, True, False
+
+    # QLever fallback stage: reuse the cached fallback response when one is
+    # current, else run the SPARQL equivalent of the request.
+    if (
+        qlever_manifest_path is not None
+        and qlever_raw_path is not None
+        and qlever_canonical is not None
+    ):
+        qlever_manifest = read_response_manifest(qlever_manifest_path)
+        if (
+            qlever_manifest is not None
+            and qlever_raw_path.is_file()
+            and cached_response_is_current(
+                qlever_manifest,
+                source="osm",
+                endpoint=qlever_config.endpoint_url,
+                request=qlever_canonical,
+                targets=target_identities,
+                cog_version=cog_version,
+            )
+        ):
+            logger.debug(
+                "Reusing cached QLever fallback response for %s", request_kind
+            )
+            raw_sparql = load_json_response(qlever_raw_path)
+            return (
+                convert_qlever_response(qlever_request, raw_sparql),
+                file_hash_for_manifest(qlever_manifest),
+                None,
+                False,
+                True,
+            )
+    try:
+        payload, response_hash = _fetch_qlever_response(
+            session=session,
+            qlever_config=qlever_config,
+            qlever_request=qlever_request,
+            target_identities=target_identities,
+            cog_version=cog_version,
+            raw_dir=raw_dir,
+        )
+        logger.info(
+            "QLever fallback acquired %s (%d target identities)",
+            request_kind,
+            len(target_identities),
+        )
+        return payload, response_hash, None, False, True
+    except (RuntimeError, TimeoutError, OSError, ValueError) as qlever_error:
+        message = (
+            f"{overpass_failure}; QLever fallback failed: {qlever_error}"
+            if overpass_failure
+            else f"QLever fallback failed: {qlever_error}"
+        )
+        logger.error("OSM acquisition stopped for %s: %s", request_kind, message)
+        return None, None, message, True, False
 
 
 def file_hash_for_manifest(manifest: dict[str, Any]) -> str | None:
@@ -629,10 +900,27 @@ def acquire_osm_candidates(
     if cog_version is None:
         cog_version = stable_hash(source_file_hashes(catalog))
     config = acquisition_config.overpass
+    qlever_config = (
+        acquisition_config.qlever if acquisition_config.qlever.enabled else None
+    )
     session = _new_session(config) if not offline else None
     candidates: list[dict[str, Any]] = []
     report_rows: list[dict[str, Any]] = []
     response_hash = "not-acquired"
+    # Circuit breaker: once an endpoint-level failure reached both Overpass
+    # and the QLever fallback (or no fallback is enabled), the rest of the
+    # batch is not attempted — no manifest is written for untried requests,
+    # so the next run queries them afresh.  ``overpass_degraded`` keeps the
+    # run out of an Overpass endpoint that already proved unavailable once
+    # the fallback took over; the Overpass cache is still consulted first.
+    stop_reason: str | None = None
+    overpass_degraded = False
+    attempted_keys: set[str] = set()
+
+    def qlever_request_for(kind: str, query: str, **extra: Any) -> QleverRequest | None:
+        if qlever_config is None:
+            return None
+        return QleverRequest(kind=kind, query=query, **extra)
 
     # Exact INSEE-code pass, grouped by the same lightweight prefixes as the
     # legacy acquisition but indexed by the complete target set and query.
@@ -640,11 +928,20 @@ def acquire_osm_candidates(
     for target in targets:
         by_prefix[target["insee_code"][:3]].append(target)
     for prefix, group in sorted(by_prefix.items()):
+        if stop_reason is not None:
+            break
         group = sorted(group, key=lambda row: row["entity_key"])
         codes = sorted({row["insee_code"] for row in group})
         query = build_overpass_query(codes, config.query_timeout)
         identities = [_target_identity(row) for row in group]
-        payload, response_hash, error = _load_or_fetch_response(
+        attempted_keys.update(row["entity_key"] for row in group)
+        (
+            payload,
+            response_hash,
+            error,
+            endpoint_error,
+            from_qlever,
+        ) = _load_or_fetch_response(
             session=session,
             config=config,
             query=query,
@@ -657,11 +954,20 @@ def acquire_osm_candidates(
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_insee_{prefix}.json",
             request_kind="ref:insee",
+            qlever_config=qlever_config,
+            qlever_request=qlever_request_for(
+                "ref:insee", build_qlever_ref_insee_query(codes)
+            ),
+            overpass_degraded=overpass_degraded,
         )
+        if from_qlever:
+            overpass_degraded = True
         if payload is None:
             for target in group:
                 candidates.append(_placeholder(target, response_hash, error or "OSM response unavailable"))
                 report_rows.append({"entity_key": target["entity_key"], "pass": "ref:insee", "candidates": 0, "reason": error})
+            if endpoint_error:
+                stop_reason = error or "OSM endpoint unavailable"
             continue
         nodes, ways, relations = _extract_elements(payload)
         pass_candidates, matched = _relation_candidates(
@@ -684,6 +990,8 @@ def acquire_osm_candidates(
     # Name fallback is deliberately retained as candidates, never auto-selected.
     exact_targets = {row["entity_key"] for row in candidates if row["status"] == "proposed"}
     for registry_key in OSM_ENTITY_SPECS:
+        if stop_reason is not None:
+            break
         group = [
             row
             for row in targets
@@ -692,9 +1000,17 @@ def acquire_osm_candidates(
         if not group:
             continue
         labels = {row["entity_key"]: row["label"] for row in group}
-        query = build_overpass_name_query(list(labels.values()), config.query_timeout)
+        names = list(labels.values())
+        query = build_overpass_name_query(names, config.query_timeout)
         identities = [_target_identity(row) for row in group]
-        payload, response_hash, error = _load_or_fetch_response(
+        attempted_keys.update(row["entity_key"] for row in group)
+        (
+            payload,
+            response_hash,
+            error,
+            endpoint_error,
+            from_qlever,
+        ) = _load_or_fetch_response(
             session=session,
             config=config,
             query=query,
@@ -707,10 +1023,17 @@ def acquire_osm_candidates(
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_name_{registry_key}.json",
             request_kind="name",
+            qlever_config=qlever_config,
+            qlever_request=qlever_request_for("name", build_qlever_name_query(names)),
+            overpass_degraded=overpass_degraded,
         )
+        if from_qlever:
+            overpass_degraded = True
         if payload is None:
             for target in group:
                 candidates.append(_placeholder(target, response_hash, error or "OSM name response unavailable"))
+            if endpoint_error:
+                stop_reason = error or "OSM endpoint unavailable"
             continue
         nodes, ways, relations = _extract_elements(payload)
         threshold = config.name_match_threshold
@@ -731,13 +1054,22 @@ def acquire_osm_candidates(
 
     # Curated element overrides are additional candidates, not implicit proof.
     for target in targets:
+        if stop_reason is not None:
+            break
         element_ref = config.element_overrides.get(target["insee_code"])
         if element_ref is None or target["entity_key"] in exact_targets:
             continue
         element_type, element_id = parse_element_ref(element_ref)
         query = build_overpass_element_query(element_type, element_id, config.query_timeout)
         identities = [_target_identity(target)]
-        payload, response_hash, error = _load_or_fetch_response(
+        attempted_keys.add(target["entity_key"])
+        (
+            payload,
+            response_hash,
+            error,
+            endpoint_error,
+            from_qlever,
+        ) = _load_or_fetch_response(
             session=session,
             config=config,
             query=query,
@@ -750,9 +1082,20 @@ def acquire_osm_candidates(
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_element_{element_type}_{element_id}.json",
             request_kind="element",
+            qlever_config=qlever_config,
+            qlever_request=qlever_request_for(
+                "element",
+                build_qlever_element_query(element_type, element_id),
+                element_type=element_type,
+            ),
+            overpass_degraded=overpass_degraded,
         )
+        if from_qlever:
+            overpass_degraded = True
         if payload is None:
             candidates.append(_placeholder(target, response_hash, error or "OSM element response unavailable"))
+            if endpoint_error:
+                stop_reason = error or "OSM endpoint unavailable"
             continue
         assembly = assemble_way_candidate(payload, element_type, element_id)
         candidates.append(
@@ -768,6 +1111,14 @@ def acquire_osm_candidates(
                 component_id=f"{element_type}/{element_id}",
             )
         )
+
+    # Circuit-breaker sweep: targets whose requests were never attempted get
+    # placeholders so the review queue still lists them.  No manifest was
+    # written for them, so the next run queries them afresh.
+    if stop_reason is not None:
+        for target in targets:
+            if target["entity_key"] not in attempted_keys:
+                candidates.append(_placeholder(target, None, stop_reason))
 
     # A target can occur in several passes.  Keep every distinct candidate;
     # only exact duplicate IDs are collapsed deterministically.

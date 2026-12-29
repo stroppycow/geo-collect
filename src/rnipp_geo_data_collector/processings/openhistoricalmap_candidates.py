@@ -203,19 +203,26 @@ def _fetch(
     offline: bool,
     request_kind: str,
 ) -> tuple[dict[str, Any] | None, str | None, str | None]:
-    return _load_or_fetch_response(
-        session=session,
-        config=config,
-        query=query,
-        target_identities=target_identities,
-        cog_version=cog_version,
-        raw_dir=raw_dir,
-        offline_raw_dir=offline_raw_dir,
-        offline=offline,
-        cache_first=False,
-        request_kind=request_kind,
-        source=OHM_SOURCE,
+    # The shared fetcher returns an endpoint-error flag and a fallback flag
+    # for the frugal Overpass policy.  OHM keeps its legacy single-source
+    # behaviour (transparent transport retries, plain RuntimeError failures,
+    # negative caching) and ignores both flags: no QLever fallback applies.
+    payload, response_hash, error, _endpoint_error, _from_qlever = (
+        _load_or_fetch_response(
+            session=session,
+            config=config,
+            query=query,
+            target_identities=target_identities,
+            cog_version=cog_version,
+            raw_dir=raw_dir,
+            offline_raw_dir=offline_raw_dir,
+            offline=offline,
+            cache_first=False,
+            request_kind=request_kind,
+            source=OHM_SOURCE,
+        )
     )
+    return payload, response_hash, error
 
 
 def acquire_ohm_candidates(

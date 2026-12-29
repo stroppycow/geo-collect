@@ -236,9 +236,14 @@ failed request is reused instead of re-querying it for
 `overpass.error_retry_after_seconds` (default 24 h, configurable in the
 acquisition file; 0 disables the mechanism), so repeated runs do not repeat
 the same failing Overpass queries. `--overpass-retry-failed` forces a fresh
-attempt of those recently failed requests regardless of the delay. The
-recorded error never becomes a geometry — the affected cases stay unresolved
-— and strict offline mode is unaffected (it never queries the network).
+attempt of those recently failed requests regardless of the delay. Only
+request-level failures (e.g. HTTP 400) are negatively cached: an
+endpoint-level failure (Overpass unavailable) switches to the QLever
+fallback (`qlever` configuration section) when one is available, and stops
+the batch otherwise — untried requests get no manifest and are retried on
+the next run. The recorded error never becomes a geometry — the affected
+cases stay unresolved — and strict offline mode is unaffected (it never
+queries the network, QLever fallback included).
 
 ## `cache` command
 

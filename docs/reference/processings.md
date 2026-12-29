@@ -17,6 +17,7 @@ documented by its step card.
 | `download_adminexpress_data` | [06 — Download Admin Express COG](../explanation/steps/06-download-adminexpress-cog.md) |
 | `merge_adminexpress_geometry` | [07 — Merge Admin Express geometries](../explanation/steps/07-adminexpress-geometry-merge.md) |
 | `merge_osm_geometry` | [08 — Fill missing contours from OpenStreetMap](../explanation/steps/08-osm-geometry-fill.md) |
+| `acquire_osm_candidates` | [08 — Fill missing contours from OpenStreetMap](../explanation/steps/08-osm-geometry-fill.md) (candidate pipeline) |
 | `merge_historical_geometries` | [09 — Deduce the historical contours](../explanation/steps/09-historical-geometries.md) |
 | `download_geoboundaries_data` | [10 — Download geoBoundaries boundaries](../explanation/steps/10-download-geoboundaries.md) |
 | `morocco_protectorate_geometries` | [11 — Approximate the Morocco protectorate contours](../explanation/steps/11-morocco-protectorate.md) |
@@ -61,3 +62,11 @@ documented by its step card.
 ::: rnipp_geo_data_collector.processings.foreign_territories_geometries
 
 ::: rnipp_geo_data_collector.processings.merge_external_approx_geometries
+
+## Acquisition support (OSM steps)
+
+::: rnipp_geo_data_collector.processings.osm_candidates.acquire_osm_candidates
+
+::: rnipp_geo_data_collector.processings.frugal_http
+
+::: rnipp_geo_data_collector.processings.qlever_fallback

@@ -13,6 +13,9 @@ from unittest.mock import patch
 import duckdb
 
 from rnipp_geo_data_collector.acquisition.config import AcquisitionConfig
+from rnipp_geo_data_collector.acquisition.suppliers.qlever.config import (
+    QleverSupplierConfig,
+)
 from rnipp_geo_data_collector.contours.acquisition import (
     AUTO_ATTEMPTED_AT,
     cache_paths,
@@ -40,6 +43,7 @@ from rnipp_geo_data_collector.processings.french_commune_candidates import (
     _target_bbox,
     build_french_commune_candidates,
 )
+from rnipp_geo_data_collector.processings.frugal_http import RemoteEndpointError
 from rnipp_geo_data_collector.processings.openhistoricalmap_candidates import _targets
 
 COG_COLUMNS = [
@@ -850,6 +854,67 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         manifests = list((self.root / "08_processing" / "raw").glob("*.manifest.json"))
         self.assertEqual(len(manifests), 1)
         self.assertIn("No current cached OSM response", json.loads(manifests[0].read_text())["error"])
+
+    def test_voronoi_endpoint_failure_stops_the_remaining_plans(self) -> None:
+        rows = [
+            cog_row("uri/a1", "A1", "Alphaone", "1943-01-01", "1973-01-01", "event/fusion-1"),
+            cog_row("uri/b1", "B1", "Betaone", "1943-01-01", "1973-01-01", "event/fusion-1"),
+            cog_row("uri/new1", "N1", "New1", "1973-01-01", None, "event/fusion-1"),
+            cog_row("uri/a2", "A2", "Alphatwo", "1943-01-01", "1973-01-01", "event/fusion-2"),
+            cog_row("uri/b2", "B2", "Betatwo", "1943-01-01", "1973-01-01", "event/fusion-2"),
+            cog_row("uri/new2", "N2", "New2", "1973-01-01", None, "event/fusion-2"),
+        ]
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW1",
+                    "code": "N1",
+                    "label": "New1",
+                    "wkt": "POLYGON((0 0,2 0,2 2,0 2,0 0))",
+                },
+                {
+                    "cleabs": "NEW2",
+                    "code": "N2",
+                    "label": "New2",
+                    "wkt": "POLYGON((10 10,12 10,12 12,10 12,10 10))",
+                },
+            ],
+            [],
+        )
+        # Fallback disabled: an endpoint-level failure must stop the batch.
+        config = AcquisitionConfig(qlever=QleverSupplierConfig(enabled=False))
+        with patch(
+            "rnipp_geo_data_collector.processings.osm_candidates.run_overpass_query",
+            side_effect=RemoteEndpointError("HTTP 503 from Overpass: saturated"),
+        ) as query:
+            output = build_french_commune_candidates(
+                self.connection,
+                registry,
+                self.root / "09_processing",
+                acquisition_config=config,
+                offline=False,
+            )
+        # Circuit breaker: the first plan was attempted, the second one was
+        # never queried (no manifest is written for untried requests).
+        self.assertEqual(query.call_count, 1)
+        path = str(output).replace("'", "''")
+        count_row = self.connection.execute(
+            f"SELECT count(*) FROM read_parquet('{path}')"
+        ).fetchone()
+        self.assertIsNotNone(count_row)
+        assert count_row is not None
+        self.assertEqual(count_row[0], 0)
+        with (self.root / "09_processing" / "french_commune_candidates_report.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            report = list(csv.DictReader(stream))
+        self.assertEqual(len(report), 2)
+        for item in report:
+            self.assertEqual(item["mode"], "voronoi_incomplete")
+            self.assertIn("HTTP 503 from Overpass: saturated", item["reason"])
+        manifests = list((self.root / "08_processing" / "raw").glob("*.manifest.json"))
+        self.assertEqual(manifests, [])
 
 
 if __name__ == "__main__":
