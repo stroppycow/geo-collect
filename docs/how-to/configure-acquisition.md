@@ -72,7 +72,7 @@ qlever:
 | `overpass.min_request_interval_seconds` | Gentler on the public instance (the collector was IP-banned for request bursts on 2026-12-28) | Faster acquisition; 0 disables the pacing |
 | `overpass.rate_limit_wait_seconds` | Waits longer after an HTTP 429 before the one single retry | Retries sooner; the server's `Retry-After` header always wins when larger |
 | `overpass.error_retry_after_seconds` | Failed requests are not re-queried for longer (negative caching) | Re-queries failures on every run; 0 disables |
-| `qlever.enabled` | `false` disables the fallback: an Overpass endpoint failure stops the batch (circuit breaker) without a negative cache | `true` (default) switches to the QLever SPARQL endpoint on Overpass endpoint failures only |
+| `qlever.enabled` | `false` disables the fallback: an Overpass endpoint failure stops the batch (circuit breaker) without a negative cache, and `--qlever-cache-first` is rejected at startup | `true` (default) switches to the QLever SPARQL endpoint on Overpass endpoint failures only, and allows `--qlever-cache-first` to read the cached QLever responses after the Overpass caches |
 
 ## Configuration source precedence
 

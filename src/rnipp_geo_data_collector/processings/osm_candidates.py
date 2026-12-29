@@ -409,6 +409,93 @@ def _fetch_qlever_response(
     return convert_qlever_response(qlever_request, raw_sparql), manifest["response_hash"]
 
 
+def _load_cached_qlever_response(
+    *,
+    qlever_config: Any,
+    qlever_request: QleverRequest,
+    qlever_canonical: dict[str, Any],
+    qlever_raw_path: Path,
+    qlever_manifest_path: Path,
+    target_identities: list[dict[str, Any]],
+    cog_version: Any,
+    offline_raw_dir: Path | None,
+    request_kind: str,
+) -> tuple[dict[str, Any], str | None] | None:
+    """Serve a *current* QLever cache entry when one exists (cache-first).
+
+    Only reached with ``qlever_cache_first`` (``--qlever-cache-first``).  The
+    supplied offline cache is consulted first, then the step cache: the
+    ``cache`` command exports the QLever responses of step 08 together with
+    the Overpass ones (``<dest>/overpass/``), so both share the same raw
+    directory.  A provided hit is copied into the step cache with a rebuilt
+    manifest (supplied identity, original retrieval time), exactly like a
+    provided Overpass response.  Returns ``(payload, response_hash)`` with
+    the Overpass-style conversion, or ``None`` when no current entry exists.
+    """
+    candidates: list[tuple[Path, Path, bool]] = []
+    if offline_raw_dir is not None:
+        qlever_identities = request_identity(
+            source="osm",
+            endpoint=qlever_config.endpoint_url,
+            request=qlever_canonical,
+            targets=target_identities,
+            cog_version=cog_version,
+        )
+        provided_raw, provided_manifest = cache_paths(
+            offline_raw_dir, qlever_identities["request_hash"]
+        )
+        candidates.append((provided_raw, provided_manifest, True))
+    candidates.append((qlever_raw_path, qlever_manifest_path, False))
+
+    for candidate_raw, candidate_manifest, from_provided in candidates:
+        manifest = read_response_manifest(candidate_manifest)
+        if not (
+            manifest is not None
+            and candidate_raw.is_file()
+            and cached_response_is_current(
+                manifest,
+                source="osm",
+                endpoint=qlever_config.endpoint_url,
+                request=qlever_canonical,
+                targets=target_identities,
+                cog_version=cog_version,
+            )
+            and file_hash(candidate_raw) == manifest.get("response_hash")
+        ):
+            continue
+        if from_provided:
+            qlever_raw_path.parent.mkdir(parents=True, exist_ok=True)
+            if candidate_raw.resolve() != qlever_raw_path.resolve():
+                shutil.copy2(candidate_raw, qlever_raw_path)
+            written_manifest = write_response_manifest(
+                qlever_manifest_path,
+                source="osm",
+                endpoint=qlever_config.endpoint_url,
+                canonical_request=qlever_canonical,
+                targets=target_identities,
+                cog_version=cog_version,
+                raw_path=qlever_raw_path,
+                response_schema_version=manifest.get("schema_version") or 1,
+                retrieved_at=manifest.get("retrieved_at"),
+                snapshot=manifest.get("snapshot"),
+            )
+            logger.debug(
+                "Reusing cached QLever %s response (cache-first)", request_kind
+            )
+            return (
+                convert_qlever_response(
+                    qlever_request, load_json_response(qlever_raw_path)
+                ),
+                file_hash_for_manifest(written_manifest),
+            )
+        logger.debug("Reusing cached QLever %s response (cache-first)", request_kind)
+        return (
+            convert_qlever_response(qlever_request, load_json_response(candidate_raw)),
+            file_hash_for_manifest(manifest),
+        )
+    return None
+
+
 def _load_or_fetch_response(
     *,
     session: Any,
@@ -420,6 +507,7 @@ def _load_or_fetch_response(
     offline_raw_dir: Path | None,
     offline: bool,
     cache_first: bool,
+    qlever_cache_first: bool = False,
     retry_failed_errors: bool = False,
     legacy_name: str | None = None,
     request_kind: str,
@@ -439,12 +527,18 @@ def _load_or_fetch_response(
     Request pipeline:
 
     1. Overpass cache (the supplied offline cache first, then the step cache);
-    2. Overpass negative cache — request-level errors only;
-    3. fresh Overpass query, unless ``overpass_degraded``: once the endpoint
+    2. QLever cache — with ``qlever_cache_first`` (``--qlever-cache-first``)
+       only: the supplied offline cache first, then the step cache.  A
+       current cached QLever response is served as-is (converted to the
+       Overpass style) without any network access, and without degrading the
+       run: a cache hit says nothing about the health of the Overpass
+       endpoint;
+    3. Overpass negative cache — request-level errors only;
+    4. fresh Overpass query, unless ``overpass_degraded``: once the endpoint
        has proven unavailable in this run and the fallback took over, the run
        stays out of Overpass (the Overpass *cache* is still consulted in step
        1, so a cached Overpass response always beats a stale fallback one);
-    4. QLever fallback stage, reached only on an Overpass *endpoint-level*
+    5. QLever fallback stage, reached only on an Overpass *endpoint-level*
        failure (``RemoteEndpointError``) or in degraded mode: a cached QLever
        response is reused when its identity is current, else the SPARQL
        equivalent is queried.  An empty Overpass response or a request-level
@@ -454,8 +548,9 @@ def _load_or_fetch_response(
     nothing about the request or its identity) and, when no fallback served
     the request, return ``(None, None, message, True, False)`` so the caller
     stops the rest of the batch (circuit breaker).  ``from_qlever`` marks
-    every response served by the fallback so the caller can degrade Overpass
-    for the remainder of the run.
+    every response served by the fallback *stage* (step 5) so the caller can
+    degrade Overpass for the remainder of the run; a cache-first hit (step 2)
+    never sets it.
 
     Returns ``(payload, response_hash, error, endpoint_error, from_qlever)``.
     """
@@ -548,6 +643,34 @@ def _load_or_fetch_response(
                 False,
                 False,
             )
+
+    if (
+        qlever_cache_first
+        and qlever_config is not None
+        and qlever_request is not None
+        and source == "osm"
+        and qlever_canonical is not None
+        and qlever_raw_path is not None
+        and qlever_manifest_path is not None
+    ):
+        # Cache-first lookup (``--qlever-cache-first``): a current cached
+        # QLever response is served before any Overpass network attempt.
+        cached_qlever = _load_cached_qlever_response(
+            qlever_config=qlever_config,
+            qlever_request=qlever_request,
+            qlever_canonical=qlever_canonical,
+            qlever_raw_path=qlever_raw_path,
+            qlever_manifest_path=qlever_manifest_path,
+            target_identities=target_identities,
+            cog_version=cog_version,
+            offline_raw_dir=offline_raw_dir,
+            request_kind=request_kind,
+        )
+        if cached_qlever is not None:
+            # Not a fallback service: the hit never degrades the run
+            # (``from_qlever`` stays False), the usual pipeline fills the
+            # misses.
+            return cached_qlever[0], cached_qlever[1], None, False, False
 
     if not offline and not retry_failed_errors and error_retry_after > 0:
         # Negative caching, consulted only when no valid response exists: a
@@ -887,10 +1010,17 @@ def acquire_osm_candidates(
     offline: bool = False,
     offline_raw_dir: Path | None = None,
     cache_first: bool = False,
+    qlever_cache_first: bool = False,
     retry_failed_errors: bool = False,
     cog_version: Any = None,
 ) -> Path:
     """Acquire and normalize all OSM candidates for active missing contours."""
+
+    if qlever_cache_first and not acquisition_config.qlever.enabled:
+        raise ValueError(
+            "--qlever-cache-first requires the QLever fallback to be enabled "
+            "(qlever.enabled: true in the acquisition config)"
+        )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     raw_dir = output_dir / "raw"
@@ -951,6 +1081,7 @@ def acquire_osm_candidates(
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            qlever_cache_first=qlever_cache_first,
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_insee_{prefix}.json",
             request_kind="ref:insee",
@@ -1020,6 +1151,7 @@ def acquire_osm_candidates(
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            qlever_cache_first=qlever_cache_first,
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_ref_name_{registry_key}.json",
             request_kind="name",
@@ -1079,6 +1211,7 @@ def acquire_osm_candidates(
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            qlever_cache_first=qlever_cache_first,
             retry_failed_errors=retry_failed_errors,
             legacy_name=f"overpass_element_{element_type}_{element_id}.json",
             request_kind="element",

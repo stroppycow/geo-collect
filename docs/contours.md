@@ -46,6 +46,9 @@ fallback (`qlever` configuration section, enabled by default) when one is
 available, and stop the batch otherwise (circuit breaker): untried requests
 get no manifest and are retried on the next run. Once the fallback takes
 over, the run stays out of the Overpass endpoint for the remaining requests.
+`--qlever-cache-first` is the mirror image: the cached QLever responses are
+consulted after the Overpass caches and before any network access, as a
+chosen read source rather than a fallback.
 See the step 08 card for the fidelity caveats of the public QLever instance.
 
 The postal enrichment canonicalises history-graph vertex order before computing
@@ -410,8 +413,11 @@ For an unchanged annual replay, omit `--contour-review-file`: valid decisions
 from the previous manifest are reused automatically. Supply the sidecar only
 for new or changed human arbitrations.
 
-Use `--ohm-cache-first`, `--overpass-cache-first` or
-`--geoboundaries-cache-first` for a source-specific mixed mode. Strict offline
+Use `--ohm-cache-first`, `--overpass-cache-first`, `--qlever-cache-first` or
+`--geoboundaries-cache-first` for a source-specific mixed mode.
+`--qlever-cache-first` additionally reads the cached QLever responses of the
+OSM acquisitions (steps 08 and 09) after the Overpass caches; a cache hit
+never degrades the run. Strict offline
 mode disables network extension installation as well as source requests.
 Failed Overpass acquisitions are negatively cached for
 `overpass.error_retry_after_seconds` (default 24 h) so a run does not repeat

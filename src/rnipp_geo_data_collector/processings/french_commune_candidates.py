@@ -585,6 +585,7 @@ def _acquire_place_candidates(
     offline_raw_dir: Path | None,
     offline: bool,
     cache_first: bool,
+    qlever_cache_first: bool = False,
     retry_failed_errors: bool = False,
 ) -> dict[str, str]:
     """Acquire and index OSM place nodes for the fallback groups.
@@ -681,6 +682,7 @@ def _acquire_place_candidates(
                 offline_raw_dir=offline_raw_dir,
                 offline=offline,
                 cache_first=cache_first,
+                qlever_cache_first=qlever_cache_first,
                 retry_failed_errors=retry_failed_errors,
                 request_kind="place_seed",
                 source="osm",
@@ -1315,6 +1317,7 @@ def build_french_commune_candidates(
     offline: bool = False,
     offline_raw_dir: Path | None = None,
     cache_first: bool = False,
+    qlever_cache_first: bool = False,
     retry_failed_errors: bool = False,
 ) -> Path:
     """Build historical French-commune candidates without using OHM.
@@ -1329,6 +1332,14 @@ def build_french_commune_candidates(
     candidate remains subject to the normal provenance, period and human-review
     controls.
     """
+
+    if qlever_cache_first and (
+        acquisition_config is None or not acquisition_config.qlever.enabled
+    ):
+        raise ValueError(
+            "--qlever-cache-first requires the QLever fallback to be enabled "
+            "(qlever.enabled: true in the acquisition config)"
+        )
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1357,6 +1368,7 @@ def build_french_commune_candidates(
             offline_raw_dir=offline_raw_dir,
             offline=offline,
             cache_first=cache_first,
+            qlever_cache_first=qlever_cache_first,
             retry_failed_errors=retry_failed_errors,
         )
         ready, seed_report = _prepare_voronoi_seeds(

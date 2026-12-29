@@ -161,6 +161,7 @@ Full reference: [docs/reference/cli.md](docs/reference/cli.md).
 | `--offline-data-directory PATH` | — | Directory of pre-downloaded raw files |
 | `--offline-sources LIST` | — | Subset of sources read locally (mutually exclusive with `--offline`) |
 | `--overpass-cache-first` | `false` | Overpass-only mixed mode: provided responses first, network fills the gaps (see below) |
+| `--qlever-cache-first` | `false` | OSM cache-first mixed mode (steps 08/09): Overpass cache first, then cached QLever responses, then the network (see below) |
 | `--ohm-cache-first` | `false` | OHM-only mixed mode: provided hashed responses first, network fills the gaps (see below) |
 | `--geoboundaries-cache-first` | `false` | geoBoundaries-only mixed mode: provided files first, network fills the gaps (see below) |
 | `--threads N` | `1` | DuckDB threads |
@@ -245,7 +246,13 @@ from the network** — useful when
 you have a partial snapshot and want the rest filled automatically. Each
 requires `--offline-data-directory`, and cannot be combined with its own
 source listed explicitly in `--offline-sources`; with `--offline`, the other
-sources stay strictly offline.
+sources stay strictly offline. `--qlever-cache-first` is a variant of
+`--overpass-cache-first` for the OSM acquisitions (steps 08 and 09): each
+request first consults the Overpass caches (provided offline cache, then step
+cache), then the cached QLever responses the `cache` command exports under
+`<dir>/overpass/` alongside the Overpass ones, and follows the usual
+acquisition pipeline (Overpass online, QLever fallback) when missing. A
+QLever cache hit never degrades the run.
 
 ### Expected layout
 
@@ -400,6 +407,28 @@ prefer the other sources to be downloaded too, drop `--offline` and keep
 `--overpass-cache-first`. Fresh responses fetched this way can be copied back
 into `raw-data/overpass/` to grow the snapshot (example 6).
 
+To let the OSM acquisitions also consult cached QLever responses (for
+instance a snapshot replayed from a run that used the QLever fallback), add
+`--qlever-cache-first` instead:
+
+```bash
+geo_data_collector collect \
+    --acquisition-config-file ./config/config-acquisition.yaml \
+    --working-directory ./output \
+    --overwrite-working-directory \
+    --offline \
+    --qlever-cache-first \
+    --offline-data-directory ./raw-data
+```
+
+The lookup order becomes: Overpass cache (provided, then step cache) →
+**cached QLever responses** (`raw-data/overpass/`, then step cache) →
+Overpass cache negative entries → legacy migration → Overpass online →
+QLever fallback on endpoint failure. The run still requires
+`qlever.enabled: true` in the acquisition config, and a cached QLever
+response served this way does not mark the run as degraded — it is a chosen
+read source, not a fallback.
+
 ### Example 6 — replay a previous run (raw-data cache)
 
 `cache` exports the raw files of the last computation in the canonical
@@ -482,8 +511,11 @@ run works without any network access, including on the first launch.
 | Offline mode without `--offline-data-directory` | Explicit error at startup |
 | `--offline-data-directory` without offline mode (and without a cache-first flag) | Explicit error at startup |
 | `--overpass-cache-first` without `--offline-data-directory` | Explicit error at startup |
+| `--qlever-cache-first` without `--offline-data-directory` | Explicit error at startup |
 | `--geoboundaries-cache-first` or `--ohm-cache-first` without `--offline-data-directory` | Explicit error at startup |
 | `--overpass-cache-first` + `overpass` in `--offline-sources` | Error: the source cannot be strictly offline and cache-first at the same time |
+| `--qlever-cache-first` + `overpass` in `--offline-sources` | Error: the source cannot be strictly offline and cache-first at the same time |
+| `--qlever-cache-first` with `qlever.enabled: false` | Explicit error at startup |
 | `--geoboundaries-cache-first` + `geoboundaries` in `--offline-sources` | Error: the source cannot be strictly offline and cache-first at the same time |
 | `--ohm-cache-first` + `openhistoricalmap` in `--offline-sources` | Error: the source cannot be strictly offline and cache-first at the same time |
 | Offline directory does not exist | Explicit error at startup |

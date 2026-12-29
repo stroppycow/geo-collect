@@ -27,6 +27,7 @@ geo_data_collector annotate [OPTIONS]  # launch the local contour-review map app
 | `--offline-data-directory PATH` | `None` | Directory of pre-downloaded raw files, in either layout: one sub-directory per source (`<dir>/insee/`, `<dir>/laposte/`, `<dir>/adminexpress/`, `<dir>/overpass/`, `<dir>/openhistoricalmap/`, `<dir>/geoboundaries/` — the format exported by `cache`) or a working directory (`<dir>/01_processing/raw/`, …). Required with `--offline` or `--offline-sources`; rejected without them. |
 | `--offline-sources TEXT` | `None` | Comma-separated subset of sources to read offline from `--offline-data-directory` (`insee`, `laposte`, `adminexpress`, `overpass`, `openhistoricalmap`, `geoboundaries`), e.g. `adminexpress` or `insee,laposte`. The other sources are downloaded as usual (partial offline mode). Mutually exclusive with `--offline`. |
 | `--overpass-cache-first / --no-overpass-cache-first` | `False` | Overpass-only mixed mode: the step 08 boundary and French-commune place-seed responses are read from `<--offline-data-directory>/overpass/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `overpass` listed in `--offline-sources`. |
+| `--qlever-cache-first / --no-qlever-cache-first` | `False` | QLever-cache-first mixed mode for the OSM acquisitions (steps 08 and 09): each request consults the Overpass caches first (supplied offline cache, then step cache), then the cached QLever responses (`<--offline-data-directory>/overpass/` — `cache` exports them together with the Overpass ones — then the step cache), and follows the usual acquisition pipeline (Overpass online, QLever fallback on endpoint failure) when missing. A cache hit never degrades the run. Requires `--offline-data-directory` and `qlever.enabled: true` in the acquisition config. With `--offline`, the other sources stay strictly offline. Cannot be combined with `overpass` listed in `--offline-sources`. |
 | `--overpass-retry-failed / --no-overpass-retry-failed` | `False` | Re-query Overpass requests whose error manifest is still recent. By default a failed Overpass acquisition is negatively cached: its error manifest is reused instead of re-queried for `overpass.error_retry_after_seconds` (default 24 h), so repeated runs do not repeat the same failing requests. This flag forces a fresh attempt regardless of that delay. |
 | `--ohm-cache-first / --no-ohm-cache-first` | `False` | OHM-only mixed mode: hashed OHM responses and manifests are read from `<--offline-data-directory>/openhistoricalmap/` when present (then from the step cache) and queried online when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `openhistoricalmap` listed in `--offline-sources`. |
 | `--geoboundaries-cache-first / --no-geoboundaries-cache-first` | `False` | geoBoundaries-only mixed mode: the step 10 raw files are read from `<--offline-data-directory>/geoboundaries/` when present (then from the step cache) and downloaded when missing. Requires `--offline-data-directory`. With `--offline`, the other sources stay strictly offline. Cannot be combined with `geoboundaries` listed in `--offline-sources`. |
@@ -231,6 +232,26 @@ Voronoi case remains unresolved), for OHM the affected historical candidates
 remain unresolved, and for geoBoundaries the step 10 add-on error is logged
 and the run completes.
 
+`--qlever-cache-first` is a variant of `--overpass-cache-first` for the OSM
+acquisitions (steps 08 and 09). Each request first consults the Overpass
+caches (supplied offline cache, then step cache), then the cached QLever
+responses — which `cache` exports under `<dir>/overpass/` together with the
+Overpass ones, and which live in the step cache `<working-directory>/08_processing/raw/`
+under their QLever endpoint identity — and finally follows the usual
+acquisition pipeline (Overpass online, QLever fallback on endpoint failure):
+
+```bash
+# Prefer the cached QLever responses, fill the gaps online:
+geo_data_collector collect ... --offline --qlever-cache-first \
+    --offline-data-directory ./raw-data
+```
+
+It requires `--offline-data-directory` and `qlever.enabled: true` in the
+acquisition config, cannot be combined with `overpass` listed in
+`--offline-sources`, and — unlike the endpoint failure fallback — a cached
+QLever response served this way does **not** mark the run as degraded: it is
+a chosen read source, not a fallback.
+
 Failed Overpass acquisitions are negatively cached: the error manifest of a
 failed request is reused instead of re-querying it for
 `overpass.error_retry_after_seconds` (default 24 h, configurable in the
@@ -252,7 +273,10 @@ computation — the `raw/` directory of each acquisition source (steps 01
 INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 09 OHM, 10 geoBoundaries) — to a
 **local folder** or an **S3 bucket/prefix**, in the canonical offline layout
 (`<dest>/insee/`, `<dest>/laposte/`, `<dest>/adminexpress/`,
-`<dest>/overpass/`, `<dest>/openhistoricalmap/`, `<dest>/geoboundaries/`). Intermediate
+`<dest>/overpass/`, `<dest>/openhistoricalmap/`, `<dest>/geoboundaries/`). The
+QLever fallback responses cached in `08_processing/raw/` are exported under
+`<dest>/overpass/` together with the Overpass ones (they carry their own QLever
+endpoint manifest). Intermediate
 computation artefacts are **not** stored: the cache is small and feeds the
 [offline mode](#offline-mode) directly. The backend is chosen by the
 `--destination` scheme: a plain path is local, `s3://bucket/prefix` targets

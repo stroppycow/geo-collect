@@ -97,6 +97,7 @@ def _parse_offline_sources(
     offline: bool,
     offline_sources: str | None,
     overpass_cache_first: bool = False,
+    qlever_cache_first: bool = False,
     geoboundaries_cache_first: bool = False,
     ohm_cache_first: bool = False,
 ) -> set[str]:
@@ -128,6 +129,12 @@ def _parse_offline_sources(
             "the source cannot be declared strictly offline and cache-first at "
             "the same time; remove one of the two"
         )
+    if qlever_cache_first and "overpass" in sources:
+        raise ValueError(
+            "--qlever-cache-first contradicts 'overpass' in --offline-sources: "
+            "the source cannot be declared strictly offline and cache-first at "
+            "the same time; remove one of the two"
+        )
     if geoboundaries_cache_first and "geoboundaries" in sources:
         raise ValueError(
             "--geoboundaries-cache-first contradicts 'geoboundaries' in "
@@ -152,6 +159,7 @@ def collect_geo_data(
     offline_data_directory: None | str | Path = None,
     offline_sources: str | None = None,
     overpass_cache_first: bool = False,
+    qlever_cache_first: bool = False,
     overpass_retry_failed: bool = False,
     geoboundaries_cache_first: bool = False,
     ohm_cache_first: bool = False,
@@ -181,6 +189,7 @@ def collect_geo_data(
         offline=offline,
         offline_sources=offline_sources,
         overpass_cache_first=overpass_cache_first,
+        qlever_cache_first=qlever_cache_first,
         geoboundaries_cache_first=geoboundaries_cache_first,
         ohm_cache_first=ohm_cache_first,
     )
@@ -195,6 +204,14 @@ def collect_geo_data(
             "--overpass-cache-first requires --offline-data-directory: the "
             "cache-first mode reads the Overpass responses from "
             "<dir>/overpass/ and falls back to the network for the missing ones"
+        )
+    if qlever_cache_first and offline_data_directory is None:
+        raise ValueError(
+            "--qlever-cache-first requires --offline-data-directory: the "
+            "cache-first mode reads the cached QLever responses from "
+            "<dir>/overpass/ (the cache command exports them together with "
+            "the Overpass ones) and follows the usual acquisition pipeline "
+            "for the missing ones"
         )
     if geoboundaries_cache_first and offline_data_directory is None:
         raise ValueError(
@@ -213,12 +230,14 @@ def collect_geo_data(
         offline_data_directory is not None
         and not active_offline_sources
         and not overpass_cache_first
+        and not qlever_cache_first
         and not geoboundaries_cache_first
         and not ohm_cache_first
     ):
         raise ValueError(
             "--offline-data-directory requires --offline, --offline-sources, "
-            "--overpass-cache-first, --ohm-cache-first or --geoboundaries-cache-first"
+            "--overpass-cache-first, --qlever-cache-first, --ohm-cache-first or "
+            "--geoboundaries-cache-first"
         )
     if offline_data_directory is not None:
         if isinstance(offline_data_directory, str):
@@ -235,7 +254,7 @@ def collect_geo_data(
             # strictly offline (the network fills the gaps): keep it out of
             # the "no download" message, the cache-first message covers it.
             relaxed_sources = set()
-            if overpass_cache_first:
+            if overpass_cache_first or qlever_cache_first:
                 relaxed_sources.add("overpass")
             if geoboundaries_cache_first:
                 relaxed_sources.add("geoboundaries")
@@ -254,6 +273,14 @@ def collect_geo_data(
                 "Overpass cache-first: the step 08 Overpass responses are read "
                 f"from {offline_data_directory_path / 'overpass'} when present "
                 "(then from the step cache) and queried online when missing"
+            )
+        if qlever_cache_first:
+            logger.info(
+                "QLever cache-first: the step 08/09 OSM requests consult the "
+                "Overpass cache first, then the cached QLever responses from "
+                f"{offline_data_directory_path / 'overpass'} when present "
+                "(then from the step cache), and follow the usual acquisition "
+                "pipeline (Overpass online, QLever fallback) when missing"
             )
         if geoboundaries_cache_first:
             logger.info(
@@ -309,6 +336,12 @@ def collect_geo_data(
     else:
         logger.info(f"Loading acquisition config from {acquisition_config_file}")
         acquisition_config = AcquisitionConfig.from_file(acquisition_config_file)
+
+    if qlever_cache_first and not acquisition_config.qlever.enabled:
+        raise ValueError(
+            "--qlever-cache-first requires the QLever fallback to be enabled "
+            "(qlever.enabled: true in the acquisition config)"
+        )
 
     if exceptions_handler_config_file is None:
         exceptions_handler_config = ErrorHandlerConfig()
@@ -440,7 +473,7 @@ def collect_geo_data(
     overpass_strict_offline = "overpass" in active_offline_sources
     overpass_offline_raw_dir: Path | None = None
     if offline_data_directory_path is not None and (
-        overpass_strict_offline or overpass_cache_first
+        overpass_strict_offline or overpass_cache_first or qlever_cache_first
     ):
         overpass_offline_raw_dir = _resolve_offline_raw_dir(
             offline_data_directory_path, "overpass"
@@ -451,9 +484,12 @@ def collect_geo_data(
             acquisition_config=acquisition_config,
             current_stored_data=current_stored_data,
             output_dir=working_directory_path / "08_processing",
-            offline=overpass_strict_offline and not overpass_cache_first,
+            offline=overpass_strict_offline
+            and not overpass_cache_first
+            and not qlever_cache_first,
             offline_raw_dir=overpass_offline_raw_dir,
             cache_first=overpass_cache_first,
+            qlever_cache_first=qlever_cache_first,
             retry_failed_errors=overpass_retry_failed,
         )
     except Exception as e:
@@ -489,9 +525,12 @@ def collect_geo_data(
             current_stored_data=current_stored_data,
             output_dir=working_directory_path / "09_processing",
             acquisition_config=acquisition_config,
-            offline=overpass_strict_offline and not overpass_cache_first,
+            offline=overpass_strict_offline
+            and not overpass_cache_first
+            and not qlever_cache_first,
             offline_raw_dir=overpass_offline_raw_dir,
             cache_first=overpass_cache_first,
+            qlever_cache_first=qlever_cache_first,
             retry_failed_errors=overpass_retry_failed,
         )
     except Exception as e:
