@@ -130,7 +130,8 @@ one-to-many commune fusion, the step-09 French-commune candidate builder:
    commune minus the union of the other associated contours, provided the
    result is valid and covered by the new contour;
 3. only when those exact methods cannot determine every old contour, acquires
-   or reuses cached OSM `place=city|town|village|hamlet` nodes as Voronoi
+   or reuses cached OSM `place=city|town|village|hamlet|quarter` nodes as
+   Voronoi
    seeds — one Overpass query per fusion plan, restricted to the envelope of
    the new commune and cached under a single-plan identity, so changing one
    plan never invalidates the other plans' requests. Cells are computed in a
@@ -234,9 +235,12 @@ candidate as a source. R1–R3 are iterated to a fixed point inside step 16,
 so a contour derived in one pass feeds the next link of a chain. A difference
 is inserted only when the known parent contour covers the union of its known
 siblings, and an adoption only when the terminal contour covers it. Invalid,
-empty, non-CRS84 or non-polygonal results are not accepted. Cycles, code
-reuse, cross-type events, ambiguous alternatives and explicit human review
-decisions remain blocking conditions: a decided entity is never re-derived.
+empty, non-CRS84 or non-polygonal results are not accepted. Cycles, duplicate
+identities, cross-type events, ambiguous alternatives and explicit human
+review decisions remain blocking conditions: a decided entity is never
+re-derived. An INSEE code reused after an interruption is only a reported
+diagnostic: qualified events identify their entities by URI and event
+membership, so code reuse never disqualifies a deduction.
 
 A derived candidate carries the **target COG row's period**, because the rule
 is an assertion about that row; the source periods of the evidence stay in
@@ -262,9 +266,9 @@ review), it:
 1. closes rules R0–R3 in memory to a fixed point;
 2. plans the partition with a deterministic `plan_id` hashed from the event
    URI, the target key, the sorted source keys and the target geometry hash;
-3. acquires or reuses cached OSM `place=city|town|village|hamlet` nodes as
-   Voronoi seeds — one Overpass query per plan, restricted to the target
-   envelope, under a single-plan cache identity;
+3. acquires or reuses cached OSM `place=city|town|village|hamlet|quarter`
+   nodes as Voronoi seeds — one Overpass query per plan, restricted to the
+   target envelope, under a single-plan cache identity;
 4. computes the cells in a metric UTM CRS, clips them against a buffered
    target and intersects them again with the exact CRS84 target, so the cells
    tile it without the chord artifacts a vertex-only transformation would

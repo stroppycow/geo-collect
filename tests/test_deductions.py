@@ -10,6 +10,7 @@ from rnipp_geo_data_collector.contours.deduction import (
     DERIVED_SOURCE,
     RULE_ASSOCIATED_PREDECESSOR,
     apply_historical_deductions,
+    completed_event_uris,
     plan_historical_deductions,
 )
 from rnipp_geo_data_collector.contours.entities import (
@@ -404,6 +405,49 @@ class DeductionTests(unittest.TestCase):
             catalog, info, resolved, blocked_targets={"b"}
         )
         self.assertEqual(specs, [])
+
+    def test_code_reuse_after_interruption_does_not_block_qualified_events(self) -> None:
+        # The real Aigueblanche situation: INSEE 73024 is used by Les
+        # Avanchers (1943-1972) and reused after an interruption by Les
+        # Avanchers-Valmorel (1988-active).  Qualified events identify
+        # their entities by URI and event membership, so the reuse is a
+        # reported diagnostic only and never disqualifies a deduction.
+        parent = row("parent", "73003", "1972-07-18", "1988-01-01", end_event="div")
+        left = row("left", "73003", "1988-01-01", "2019-01-01", start_event="div")
+        right = row("right", "73024", "1988-01-01", start_event="div")
+        reused = row("reused", "73024", "1943-01-01", "1972-07-18")
+        catalog, info, resolved = self._setup(
+            (parent, left, right, reused), [(left, LEFT), (right, RIGHT)]
+        )
+        specs = plan_historical_deductions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(specs[0].rule, "division_union")
+        self.assertEqual(specs[0].target_key, "parent")
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 1)
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        result = compute_assignments(catalog, info)
+        self.assertIn("parent", result.resolved)
+        # Once the whole frontier is resolved the event leaves the review
+        # queue, code reuse notwithstanding.
+        self.assertIn("div", completed_event_uris(catalog, result.resolved))
+
+    def test_duplicate_identity_still_blocks_qualified_events(self) -> None:
+        a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")
+        b = row("b", "02", "1943-01-01", "1973-01-01", end_event="fusion")
+        new = row("new", "03", "1973-01-01", start_event="fusion")
+        duplicate = {
+            **a,
+            "entity_key": "a-duplicate",
+            "cog_row_hash": "hash/a-duplicate",
+        }
+        catalog, info, resolved = self._setup(
+            (a, b, new, duplicate), [(a, LEFT), (b, RIGHT)]
+        )
+        # A duplicated global URI is an identity ambiguity: the event it
+        # participates in stays out of every deduction.
+        self.assertEqual(plan_historical_deductions(catalog, info, resolved), [])
 
     def test_associated_predecessor_adopts_unique_step09_evidence(self) -> None:
         a = row("a", "01", "1943-01-01", "1973-01-01", end_event="fusion")

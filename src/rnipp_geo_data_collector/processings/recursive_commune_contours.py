@@ -236,9 +236,9 @@ def _plan_recursive_voronoi(
     predecessors are unresolved, and every unresolved predecessor has no
     candidate at all: a predecessor with any evidence is left to rules R1/R2
     or to human review instead of being re-partitioned here.  Ambiguous,
-    many-to-many, cross-type, code-reuse and cyclic events, entities bound
-    to a human decision, and predecessors without a usable COG period stay
-    out of the plan.
+    many-to-many, cross-type and cyclic events, entities bound to a human
+    decision, and predecessors without a usable COG period stay out of the
+    plan; an INSEE code reused after an interruption never blocks a plan.
     """
 
     candidates = [dict(candidate) for candidate in candidate_info]

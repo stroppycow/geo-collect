@@ -258,10 +258,11 @@ AIGUEBLANCHE_SO_WKT = "POLYGON((2 0,4 0,4 2,2 2,2 0))"
 AIGUEBLANCHE_A72_WKT = "POLYGON((4 0,8 0,8 2,4 2,4 0))"
 
 # uri, insee_code, label, start, end, start_event, end_event.  The 73003
-# lineage is contiguous (1943 -> 1971 -> 1972 -> 1988 -> 2019 -> active), so
-# the code-reuse guard never blocks it; Les Avanchers-Valmorel uses a distinct
-# code because the real 73024 reuse (1972 end / 1988 start) would make the
-# synthetic E2/E3 events ambiguous.
+# lineage is contiguous (1943 -> 1971 -> 1972 -> 1988 -> 2019 -> active).
+# Les Avanchers (73024, 1943-1972) and Les Avanchers-Valmorel (73024,
+# 1988-active) deliberately reuse the real INSEE code after an interruption:
+# code reuse is a diagnostic only and must never disqualify the qualified
+# events that identify the entities by URI.
 AIGUEBLANCHE_ROWS = (
     ("uri/a43", "73003", "Aigueblanche-1943", "1943-01-01", "1971-04-22", "", "event/e1"),
     ("uri/bc", "73004", "Bellecombe", "1943-01-01", "1971-04-22", "", "event/e1"),
@@ -297,7 +298,7 @@ AIGUEBLANCHE_ROWS = (
     ),
     (
         "uri/lav",
-        "73025",
+        "73024",
         "Les Avanchers-Valmorel",
         "1988-01-01",
         None,

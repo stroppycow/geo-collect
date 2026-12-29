@@ -102,7 +102,7 @@ class QueryBuilderTests(unittest.TestCase):
         query = build_qlever_place_query(["Alpha"])
         self.assertIn("osmkey:place ?place", query)
         self.assertIn("a <https://www.openstreetmap.org/node>", query)
-        self.assertIn('FILTER(?place IN ("city", "town", "village", "hamlet"))', query)
+        self.assertIn('FILTER(?place IN ("city", "town", "village", "hamlet", "quarter"))', query)
 
     def test_string_literals_are_escaped(self) -> None:
         query = build_qlever_ref_insee_query(['01"001\\'])

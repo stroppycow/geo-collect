@@ -368,6 +368,11 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
             ],
         )
 
+    def test_place_query_accepts_quarter_among_the_place_values(self) -> None:
+        query = _place_query(["Aigueblanche"], 25, (45.0, 6.0, 46.0, 7.0))
+        self.assertIn('node["place"~"^(city|town|village|hamlet|quarter)$"]', query)
+        self.assertIn("(45.0,6.0,46.0,7.0)", query)
+
     def test_voronoi_uses_offline_osm_place_nodes_and_clips_to_new_commune(self) -> None:
         rows = [
             cog_row("uri/a", "A", "Alpha", "1943-01-01", "1973-01-01", "event/fusion"),
@@ -444,6 +449,72 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         assert union_area is not None
         self.assertAlmostEqual(union_area[0], 16.0, delta=0.02)
         self.assertTrue(list((self.root / "08_processing" / "raw").glob("*.manifest.json")))
+
+    def test_voronoi_accepts_quarter_place_nodes_as_seeds(self) -> None:
+        # The real Aigueblanche and Bellecombe seats are tagged
+        # ``place=quarter`` inside the merged commune: they must be accepted
+        # as Voronoi seeds exactly like city/town/village/hamlet nodes.
+        rows = [
+            cog_row("uri/a", "A", "Alpha", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/b", "B", "Beta", "1943-01-01", "1973-01-01", "event/fusion"),
+            cog_row("uri/new", "N", "New", "1973-01-01", None, "event/fusion"),
+        ]
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW",
+                    "code": "N",
+                    "label": "New",
+                    "wkt": "POLYGON((0 0,4 0,4 4,0 4,0 0))",
+                }
+            ],
+            [],
+        )
+        payload = {
+            "elements": [
+                {
+                    "type": "node",
+                    "id": 101,
+                    "lon": 1.0,
+                    "lat": 2.0,
+                    "tags": {"place": "quarter", "name": "Alpha", "ref:INSEE": "A"},
+                },
+                {
+                    "type": "node",
+                    "id": 102,
+                    "lon": 3.0,
+                    "lat": 2.0,
+                    "tags": {"place": "village", "name": "Beta", "ref:INSEE": "B"},
+                },
+            ]
+        }
+        raw_dir = self._write_place_cache(
+            registry,
+            ["Alpha", "Beta"],
+            payload,
+            raw_dir=self.root / "provided-cache",
+        )
+        output = build_french_commune_candidates(
+            self.connection,
+            registry,
+            self.root / "09_processing",
+            acquisition_config=AcquisitionConfig(),
+            offline=True,
+            offline_raw_dir=raw_dir,
+        )
+        path = str(output).replace("'", "''")
+        candidates = self.connection.execute(
+            f"""
+            SELECT entity_uri, match_method
+            FROM read_parquet('{path}')
+            ORDER BY entity_uri
+            """
+        ).fetchall()
+        self.assertEqual(
+            candidates,
+            [("uri/a", "osm_voronoi_approx"), ("uri/b", "osm_voronoi_approx")],
+        )
 
     def test_voronoi_coverage_anchors_cover_beyond_seed_hull(self) -> None:
         rows = [

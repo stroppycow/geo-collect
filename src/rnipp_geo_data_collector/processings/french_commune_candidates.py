@@ -583,7 +583,11 @@ def _place_query(
     query_timeout: int,
     bbox: tuple[float, float, float, float] | None = None,
 ) -> str:
-    """Build a bounded Overpass query for town/village place nodes.
+    """Build a bounded Overpass query for place-seed nodes.
+
+    The accepted ``place`` values (city, town, village, hamlet, quarter) are
+    the ones the real French communes carry for their seat: former commune
+    seats are often tagged ``quarter`` inside the merged commune.
 
     The optional ``bbox`` is ``(south, west, north, east)`` in degrees and
     restricts the search to the target-commune envelope: place seeds are
@@ -599,7 +603,7 @@ def _place_query(
         bbox_clause = f"({south},{west},{north},{east})"
     return (
         f"[out:json][timeout:{query_timeout}];"
-        f'node["place"~"^(city|town|village|hamlet)$"]["name"~"^({names_regex})$"]{bbox_clause};'
+        f'node["place"~"^(city|town|village|hamlet|quarter)$"]["name"~"^({names_regex})$"]{bbox_clause};'
         "out body;"
     )
 
@@ -784,7 +788,13 @@ def _acquire_place_candidates(
                 if element.get("type") != "node":
                     continue
                 tags = element.get("tags") or {}
-                if tags.get("place") not in {"city", "town", "village", "hamlet"}:
+                if tags.get("place") not in {
+                    "city",
+                    "town",
+                    "village",
+                    "hamlet",
+                    "quarter",
+                }:
                     continue
                 name = tags.get("name")
                 if not name or element.get("lon") is None or element.get("lat") is None:

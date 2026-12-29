@@ -14,7 +14,6 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from itertools import pairwise
 from typing import Any
 
 import duckdb
@@ -176,7 +175,13 @@ def _event_groups(catalog: EntityCatalog) -> list[_Event]:
 
 
 def _ambiguous_keys(catalog: EntityCatalog) -> set[str]:
-    """Return rows with duplicate identities or unsafe code reuse."""
+    """Return rows whose identity is ambiguous (duplicate URI or entity key).
+
+    An INSEE code reused after an interruption is only a reported diagnostic
+    (``code_reuse_after_interruption`` in ``history.py``): qualified events
+    identify their entities by URI and event membership, never by code, so
+    code reuse must never disqualify a deduction.
+    """
 
     blocked: set[str] = set()
     for issue in validate_catalog(catalog):
@@ -185,19 +190,6 @@ def _ambiguous_keys(catalog: EntityCatalog) -> set[str]:
         for row in catalog.rows:
             if issue.get("entity_uri") in {row.get("entity_uri"), row.get("entity_key")}:
                 blocked.add(row["entity_key"])
-
-    by_code: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in catalog.rows:
-        by_code[(row["registry_key"], row["insee_code"])].append(row)
-    for group in by_code.values():
-        group.sort(key=lambda row: (_date_text(row["start_date"]), row["entity_key"]))
-        for previous, current in pairwise(group):
-            previous_end = previous.get("end_date")
-            current_start = current.get("start_date")
-            if _missing(previous_end) or _missing(current_start):
-                continue
-            if _date_text(previous_end) != _date_text(current_start):
-                blocked.update({previous["entity_key"], current["entity_key"]})
     return blocked
 
 
@@ -636,8 +628,9 @@ def completed_event_uris(
     """Return qualified events whose complete entity frontier is resolved.
 
     This is used only to remove already-satisfied proposals from the final
-    review queue. Ambiguous, cross-type, code-reuse and cyclic events are
-    excluded by the same guards used for deduction planning.
+    review queue.  Ambiguous, cross-type and cyclic events are excluded by
+    the same guards used for deduction planning; an INSEE code reused after
+    an interruption never excludes an event.
     """
 
     events = _event_groups(catalog)
