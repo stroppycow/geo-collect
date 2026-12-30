@@ -27,9 +27,12 @@ from ..metadata import (
 )
 from .deduction import (
     DEDUCTION_EVIDENCE_METHODS,
+    DEPARTMENT_COMMUNE_UNION_METHOD,
     DERIVED_MATCH_METHODS,
     DERIVED_SOURCE,
     apply_historical_deductions,
+    department_commune_union_targets,
+    plan_department_commune_unions,
     plan_historical_deductions,
 )
 from .entities import (
@@ -474,6 +477,27 @@ def compute_assignments(
             # candidate and an exact, compatible, valid method.  Any other
             # usable alternative—even a fuzzy one—keeps the entity in review;
             # empty placeholders remain visible as review evidence instead.
+            # Rule R6 is the single documented exception: the deterministic
+            # department-commune union supersedes competing review-grade
+            # candidates (fuzzy, graph clones, unvalidated partitions) of the
+            # same historical department row, which stay visible as
+            # non-selected alternatives.  It never supersedes an exact
+            # automatic method or another deduction: two deterministic
+            # derivations of the same row remain a genuine review question.
+            union_candidate: Mapping[str, Any] | None = None
+            if len(active) > 1:
+                union_group = [
+                    candidate
+                    for candidate in active
+                    if candidate.get("match_method")
+                    == DEPARTMENT_COMMUNE_UNION_METHOD
+                ]
+                if len(union_group) == 1 and all(
+                    other.get("match_method") not in AUTO_MATCH_METHODS
+                    for other in active
+                    if other is not union_group[0]
+                ):
+                    union_candidate = union_group[0]
             if len(active) == 1:
                 candidate = active[0]
                 if (
@@ -488,6 +512,14 @@ def compute_assignments(
                 ):
                     selected = candidate
                     selected_decision = "auto_accept"
+            elif (
+                union_candidate is not None
+                and union_candidate.get("status") in {"proposed", "validated"}
+                and _geometry_ok(union_candidate)
+                and _provenance_ok(union_candidate)
+            ):
+                selected = union_candidate
+                selected_decision = "auto_accept"
             if selected is None:
                 if len(active) > 1:
                     reason = "multiple possible contour candidates"
@@ -1171,8 +1203,17 @@ def _derivation_blocked_targets(
     candidate_info: Iterable[Mapping[str, Any]],
     computation: AssignmentComputation,
     decisions: Iterable[Mapping[str, Any]],
+    *,
+    exempt: Iterable[str] = (),
 ) -> set[str]:
-    """Protect explicit human review and already ambiguous direct evidence."""
+    """Protect explicit human review and already ambiguous direct evidence.
+
+    Entities listed in ``exempt`` are rule R6 targets: competing review-grade
+    direct candidates (fuzzy, graph clones, ambiguous evidence) no longer
+    block their deduction planning, because the deterministic department
+    union supersedes them at acceptance time.  Explicit human decisions still
+    block every entity, exempt or not.
+    """
 
     rows = {row["entity_key"]: row for row in catalog.rows}
     decision_uris = {
@@ -1183,6 +1224,7 @@ def _derivation_blocked_targets(
     blocked = {
         key for key, row in rows.items() if row.get("entity_uri") in decision_uris
     }
+    exempt_keys = set(exempt)
     groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for candidate in candidate_info:
         entity_key = candidate.get("entity_key")
@@ -1194,6 +1236,8 @@ def _derivation_blocked_targets(
             groups[entity_key].append(candidate)
     for entity_key, group in groups.items():
         if entity_key in computation.resolved:
+            continue
+        if entity_key in exempt_keys:
             continue
         usable = [
             candidate
@@ -1316,6 +1360,43 @@ def resolve_contour_candidates(
             computation = updated
             break
         computation = updated
+
+    # Rule R6 — historical metropolitan department rows that the event-driven
+    # rules R0–R5 could not settle derive their contour from the union of
+    # their member communes (COG ``parent_uri`` membership with period
+    # overlap, completed through the resolved commune successor frontier).
+    # Its sources are already-resolved commune contours, so one pass is
+    # enough; a department whose membership cannot be completed stays review
+    # evidence.  Competing review-grade direct candidates are exempted from
+    # the derivation block for these targets only: the union candidate takes
+    # precedence at acceptance time and the alternatives stay visible.
+    union_targets = department_commune_union_targets(catalog) - set(
+        computation.resolved
+    )
+    if union_targets:
+        union_blocked = _derivation_blocked_targets(
+            catalog, candidate_info, computation, decisions, exempt=union_targets
+        )
+        specs = plan_department_commune_unions(
+            catalog,
+            candidate_info,
+            computation.resolved,
+            blocked_targets=union_blocked,
+        )
+        if specs:
+            inserted = apply_historical_deductions(duckdb_connection, specs)
+            if inserted:
+                canonicalize_candidate_table(duckdb_connection, "contour_candidates")
+                validate_candidate_geometries(duckdb_connection)
+                candidate_info = load_candidate_info(duckdb_connection)
+                computation = compute_assignments(
+                    catalog,
+                    candidate_info,
+                    decisions=decisions,
+                    rules_version=rules_version,
+                    previous_candidate_hashes=previous_candidate_hashes,
+                    check_missing_decisions=False,
+                )
 
     candidate_path = write_candidate_parquet(
         duckdb_connection, output_dir / "contour_candidates.parquet", "contour_candidates"

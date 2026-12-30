@@ -14,6 +14,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Any
 
 import duckdb
@@ -28,9 +29,18 @@ DERIVED_SOURCE = "cog_deduction"
 # candidates.  ``associated_predecessor`` is rule R1 of the recursive contour
 # plan; the ``*_difference`` rules are R2, the ``*_union`` rules are R3 and
 # the recursive Voronoi partition (R4) is produced by the orchestration phase
-# before step 16.
+# before step 16.  ``department_commune_union`` is rule R6: a historical
+# metropolitan department contour derived from the union of its member
+# communes, planned once the event-driven rules R0–R5 stayed unresolved.
 RULE_ASSOCIATED_PREDECESSOR = "associated_predecessor"
 RULE_RECURSIVE_VORONOI = "recursive_voronoi"
+RULE_DEPARTMENT_COMMUNE_UNION = "department_commune_union"
+
+# Candidate method of rule R6.  It is an exact derived method like R1–R4, but
+# the assignment engine gives it precedence over competing review-grade
+# candidates (fuzzy, graph clones, unvalidated partitions) of the same
+# historical department row.
+DEPARTMENT_COMMUNE_UNION_METHOD = "cog_department_commune_union"
 
 DERIVED_MATCH_METHODS = frozenset(
     {
@@ -46,6 +56,10 @@ DERIVED_MATCH_METHODS = frozenset(
         # and exact coverage; the raw step-09 ``osm_voronoi_approx`` method
         # stays a human-review candidate.
         "cog_osm_voronoi",
+        # Rule R6: union of the resolved member-commune contours of a
+        # historical metropolitan department row (COG ``parent_uri``
+        # membership completed through the commune successor frontier).
+        DEPARTMENT_COMMUNE_UNION_METHOD,
     }
 )
 
@@ -95,6 +109,12 @@ class DeductionSpec:
     approximation: bool
     source_entity_key: str
     coverage_candidate_id: str | None = None
+    # Rule R6 inserts review evidence for incomplete membership: the union
+    # of the available terminals is exported with status ``incomplete`` so it
+    # never reaches automatic acceptance, and ``review_reason`` names the
+    # missing branches in the quality report.
+    status: str = "proposed"
+    review_reason: str | None = None
 
 
 def _missing(value: Any) -> bool:
@@ -105,6 +125,34 @@ def _date_text(value: Any) -> str:
     if hasattr(value, "isoformat"):
         return str(value.isoformat())[:10]
     return str(value)[:10]
+
+
+def _as_date(value: Any) -> date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _is_metropolitan(value: Any) -> bool:
+    """Whether a COG department row is flagged metropolitan France.
+
+    The production registry types ``is_france_metropolitaine`` as BOOLEAN;
+    the string form is accepted defensively so a text-typed input cannot
+    silently widen or shrink the rule R6 scope.
+    """
+
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in {"true", "t", "1", "oui"}
 
 
 def _target_period(row: Mapping[str, Any]) -> tuple[str, Any, Any] | None:
@@ -230,6 +278,7 @@ def _match_method(rule: str, kind: str) -> str:
         "fusion_difference": "cog_fusion_difference",
         "division_union": "cog_division_union",
         "division_difference": "cog_division_difference",
+        RULE_DEPARTMENT_COMMUNE_UNION: DEPARTMENT_COMMUNE_UNION_METHOD,
     }[rule]
 
 
@@ -257,6 +306,9 @@ def _make_spec(
     base: Mapping[str, Any] | None = None,
     coverage: Mapping[str, Any] | None = None,
     consistency: bool = False,
+    extra: Mapping[str, Any] | None = None,
+    status: str = "proposed",
+    review_reason: str | None = None,
 ) -> DeductionSpec | None:
     period = _target_period(target)
     if period is None or not sources:
@@ -315,6 +367,8 @@ def _make_spec(
         derivation_payload["coverage_candidate_id"] = str(coverage["candidate_id"])
     if consistency:
         derivation_payload["consistency_check"] = True
+    if extra:
+        derivation_payload.update(extra)
     derivation = json.dumps(
         derivation_payload,
         ensure_ascii=False,
@@ -352,6 +406,8 @@ def _make_spec(
         coverage_candidate_id=(
             str(coverage["candidate_id"]) if coverage is not None else None
         ),
+        status=status,
+        review_reason=review_reason,
     )
 
 
@@ -622,6 +678,237 @@ def plan_historical_deductions(
     )
 
 
+def department_commune_union_targets(catalog: EntityCatalog) -> set[str]:
+    """Entity keys of the historical metropolitan department rows in scope.
+
+    Rule R6 targets closed (historical) ``insee_departements`` rows flagged
+    ``is_france_metropolitaine``.  Algeria (covered by the step-13 external
+    partition), Guadeloupe, Saint-Pierre-et-Miquelon and every active row
+    are deliberately out of scope: an active metropolitan department keeps
+    its exact Admin Express contour, and the non-metropolitan historical
+    rows have no complete metropolitan commune membership.
+    """
+
+    return {
+        row["entity_key"]
+        for row in catalog.rows
+        if row.get("registry_key") == "insee_departements"
+        and _is_metropolitan(row.get("is_france_metropolitaine"))
+        and not _missing(row.get("end_date"))
+    }
+
+
+def _member_overlap(row: Mapping[str, Any], start: date, end: date) -> bool:
+    """Whether a commune COG row overlaps the end-exclusive department
+    period ``[start, end)``.  A row without a start date cannot be placed
+    in time and never becomes a member.
+    """
+
+    row_start = _as_date(row.get("start_date"))
+    if row_start is None:
+        return False
+    if row_start >= end:
+        return False
+    row_end = _as_date(row.get("end_date"))
+    return row_end is None or row_end > start
+
+
+def _commune_successors(catalog: EntityCatalog) -> dict[str, set[str]]:
+    """Qualified commune-to-commune succession edges.
+
+    Only same-type qualified events (see :func:`_event_groups`) outside the
+    ambiguous and cyclic keys contribute edges: a member whose branch relies
+    on an unqualified event stays incomplete instead of guessing a
+    successor.
+    """
+
+    events = _event_groups(catalog)
+    blocked = _ambiguous_keys(catalog) | _cyclic_keys(events)
+    successors: dict[str, set[str]] = defaultdict(set)
+    for event in events:
+        if event.ending[0].get("entity_type") != "communes":
+            continue
+        if {row["entity_key"] for row in (*event.ending, *event.starting)} & blocked:
+            continue
+        for source, target in event.edges:
+            successors[source].add(target)
+    return successors
+
+
+def _branch_terminals(
+    member_key: str,
+    resolved: Mapping[str, str],
+    successors: Mapping[str, set[str]],
+) -> tuple[set[str], bool]:
+    """Resolved terminal candidate IDs reachable from one member commune.
+
+    The member's own resolved contour wins.  Otherwise the branch follows
+    the qualified succession graph until every path reaches a resolved
+    entity: a historical member without a contour is completed by its
+    resolved successors (typically the active communes its fusions created,
+    which are all resolved in metropolitan France).  A path that dead-ends
+    or loops without a resolved entity marks the branch incomplete: the
+    union of the available terminals then stays review evidence instead of
+    an invented hole-free contour.
+    """
+
+    if member_key in resolved:
+        return {str(resolved[member_key])}, False
+    terminals: set[str] = set()
+    visited = {member_key}
+    stack = [member_key]
+    incomplete = False
+    while stack:
+        key = stack.pop()
+        if key in resolved:
+            terminals.add(str(resolved[key]))
+            continue
+        targets = sorted(successors.get(key, ()))
+        if not targets:
+            incomplete = True
+            continue
+        for target in targets:
+            if target not in visited:
+                visited.add(target)
+                stack.append(target)
+    if not terminals:
+        incomplete = True
+    return terminals, incomplete
+
+
+def plan_department_commune_unions(
+    catalog: EntityCatalog,
+    candidate_info: Iterable[Mapping[str, Any]],
+    resolved: Mapping[str, str],
+    *,
+    blocked_targets: Iterable[str] = (),
+    attempted: Iterable[str] = (),
+) -> list[DeductionSpec]:
+    """Plan rule R6: historical metropolitan department contours as unions
+    of their member communes.
+
+    Members are ``insee_communes`` rows whose ``parent_uri`` contains the
+    department URI and whose period overlaps the department row (end-
+    exclusive COG convention).  Each member contributes its own resolved
+    contour when it has one, otherwise the resolved terminals of its
+    succession branch.  The union is computed by
+    :func:`apply_historical_deductions` under the same validity, CRS84 and
+    polygonal guards as the other rules; the result carries the target row's
+    period and is always marked as an approximation.
+
+    A branch that cannot reach any resolved contour does not block the other
+    members: the spec is still planned with the available terminals, but its
+    status is ``incomplete`` and its derivation lists the missing members,
+    so the assignment engine keeps the entity in review instead of accepting
+    a partial union.  A department without any resolvable member is not
+    planned at all.
+    """
+
+    candidates = [dict(candidate) for candidate in candidate_info]
+    by_id = {
+        str(candidate["candidate_id"]): candidate
+        for candidate in candidates
+        if candidate.get("candidate_id") is not None
+    }
+    departments = {
+        row["entity_key"]: row
+        for row in catalog.rows
+        if row.get("registry_key") == "insee_departements"
+    }
+    blocked = set(blocked_targets) | _ambiguous_keys(catalog)
+    seen = set(attempted)
+    successors = _commune_successors(catalog)
+
+    members_by_uri: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in catalog.rows:
+        if row.get("registry_key") != "insee_communes":
+            continue
+        parent = row.get("parent_uri")
+        if not isinstance(parent, str) or not parent:
+            continue
+        for uri in parent.split("|"):
+            if uri:
+                members_by_uri[uri].append(row)
+
+    specs: list[DeductionSpec] = []
+    for entity_key in sorted(department_commune_union_targets(catalog)):
+        if entity_key in resolved or entity_key in blocked or entity_key in seen:
+            continue
+        department = departments[entity_key]
+        start = _as_date(department.get("start_date"))
+        end = _as_date(department.get("end_date"))
+        if start is None or end is None:
+            continue
+        members = [
+            row
+            for row in members_by_uri.get(department["entity_uri"], ())
+            if _member_overlap(row, start, end)
+        ]
+        if not members:
+            continue
+        terminals: set[str] = set()
+        incomplete: list[str] = []
+        pairs: list[tuple[str, str]] = []
+        for member in sorted(members, key=lambda row: str(row["entity_key"])):
+            member_key = str(member["entity_key"])
+            branch, branch_incomplete = _branch_terminals(
+                member_key, resolved, successors
+            )
+            terminals.update(branch)
+            if branch_incomplete:
+                incomplete.append(member_key)
+            for candidate_id in sorted(branch):
+                candidate = by_id.get(candidate_id)
+                if candidate is not None:
+                    pairs.append((member_key, str(candidate["entity_key"])))
+        if not terminals:
+            continue
+        if any(candidate_id not in by_id for candidate_id in terminals):
+            # A resolved terminal without candidate metadata cannot be bound
+            # into the union: refuse the deduction rather than plan a
+            # silently partial one.
+            continue
+        sources: list[Mapping[str, Any]] = [
+            by_id[candidate_id] for candidate_id in sorted(terminals)
+        ]
+        event_uri = (
+            department.get("end_event_uri")
+            or department.get("start_event_uri")
+            or f"department-commune-union:{entity_key}"
+        )
+        event = _Event(
+            uri=str(event_uri),
+            operation=RULE_DEPARTMENT_COMMUNE_UNION,
+            ending=(department,),
+            starting=(department,),
+            edges=tuple(pairs),
+        )
+        extra: dict[str, Any] = {"member_count": len(members)}
+        status = "proposed"
+        review_reason = None
+        if incomplete:
+            extra["incomplete_members"] = incomplete
+            status = "incomplete"
+            review_reason = (
+                f"{RULE_DEPARTMENT_COMMUNE_UNION}: {len(incomplete)} member"
+                " commune(s) without a resolved successor contour"
+            )
+        spec = _make_spec(
+            event,
+            rule=RULE_DEPARTMENT_COMMUNE_UNION,
+            kind="union",
+            target=department,
+            sources=sources,
+            extra=extra,
+            status=status,
+            review_reason=review_reason,
+        )
+        if spec is not None and spec.spec_id not in seen:
+            seen.add(spec.spec_id)
+            specs.append(spec)
+    return specs
+
+
 def completed_event_uris(
     catalog: EntityCatalog, resolved: Mapping[str, str]
 ) -> set[str]:
@@ -690,7 +977,9 @@ def apply_historical_deductions(
             source_start_date DATE,
             source_end_date DATE,
             approximation BOOLEAN,
-            source_entity_key VARCHAR
+            source_entity_key VARCHAR,
+            status VARCHAR,
+            review_reason VARCHAR
         )
         """
     )
@@ -704,7 +993,7 @@ def apply_historical_deductions(
     )
     try:
         connection.executemany(
-            "INSERT INTO historical_deduction_specs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO historical_deduction_specs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     spec.spec_id,
@@ -724,6 +1013,8 @@ def apply_historical_deductions(
                     spec.source_end_date,
                     spec.approximation,
                     spec.source_entity_key,
+                    spec.status,
+                    spec.review_reason,
                 )
                 for spec in spec_list
             ],
@@ -859,7 +1150,7 @@ def apply_historical_deductions(
             s.source_period,
             s.match_method,
             1.0 AS match_score,
-            'proposed' AS status,
+            s.status,
             c.computed_geometry AS geometry,
             c.geometry_hash AS geometry_hash,
             s.derivation,
@@ -869,7 +1160,7 @@ def apply_historical_deductions(
             s.source_snapshot,
             s.source_hash,
             CAST(NULL AS VARCHAR) AS candidate_hash,
-            CAST(NULL AS VARCHAR) AS review_reason,
+            s.review_reason,
             s.approximation,
             'cog_deduction:' || s.spec_id AS component_id,
             s.source_start_date,

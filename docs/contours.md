@@ -15,7 +15,7 @@ resolution, historical proposals, human review and validated materialisation.
 | 10 | Shared geoBoundaries acquisition | Hashed raw releases, manifests and boundary GeoParquet tables |
 | 11–14 | Morocco, Tunisia, Algeria and former-colonies approximate partitions | Candidate partitions and quality reports |
 | 15 | Pays/territoires candidate normalization from CShapes, geoBoundaries, OHM/OSM and curated inputs | `foreign_territories_1943_current` candidate partition |
-| 16 | Network-free candidate assembly, qualified historical deductions and automatic resolution | `contour_candidates`, `contour_assignments`, `contour_provenance`, initial review/quality/delta reports |
+| 16 | Network-free candidate assembly, qualified historical deductions (rules R0–R6, including the R6 department–commune unions) and automatic resolution | `contour_candidates`, `contour_assignments`, `contour_provenance`, initial review/quality/delta reports |
 | 17 | Global COG event graph and proposals for the remaining unresolved frontiers | `historical_contour_proposals.parquet`, proposal candidates and review findings |
 | External | Human review of ambiguous, incomplete, fuzzy, multiple, cross-type or historical cases | Versioned JSON decision sidecar |
 | 18 | Apply valid automatic assignments and exact human decisions; export and validate | Final per-type GeoParquet, reports and `manifest.json` |
@@ -165,8 +165,14 @@ Automatic acceptance is limited to one active, valid, CRS84 candidate with a
 complete provenance binding, compatible entity type and period, and an exact
 stable matching method — the derived `cog_deduction` methods (`cog_continuity`,
 `cog_associated_predecessor`, `cog_fusion_union`, `cog_fusion_difference`,
-`cog_division_union`, `cog_division_difference` and the R4 `cog_osm_voronoi`)
-qualify as exact stable methods. A previous valid annual decision can also be
+`cog_division_union`, `cog_division_difference`, the R4 `cog_osm_voronoi` and
+the R6 `cog_department_commune_union`) qualify as exact stable methods. The
+single exception to the one-candidate rule is R6: when a historical
+metropolitan department row carries exactly one `cog_department_commune_union`
+candidate and every other active candidate is review-grade (fuzzy, graph
+clone or unvalidated partition), the deterministic union is auto-accepted and
+the alternatives stay visible as non-selected rows. It never supersedes an
+exact automatic method or another deduction. A previous valid annual decision can also be
 reused when every binding is unchanged. A historical partition is auto-acceptable
 only when its machine-readable `gates.json` shows every blocking gate passed,
 its row is not marked `needs_review`, and its specification, curated-input,
@@ -191,7 +197,7 @@ and a reason. It does not block other entities. Invalid final geometry or
 missing final provenance is a BLOQUANT error and prevents the final registry
 from being repointed.
 
-### Recursive contour resolution (rules R0–R5)
+### Recursive contour resolution (rules R0–R6)
 
 Step 16 closes the historical contour graph deterministically, from the
 active terminals inward. Every deduction carries its rule identifier in the
@@ -229,10 +235,15 @@ candidate derivation and provenance:
   surviving candidate's derivation (`consistency` entries). A divergent
   deduction is inserted so the assignment engine routes the entity to human
   review ("multiple possible contour candidates").
+- **R6 — department–commune union (`department_commune_union`,
+  `cog_department_commune_union`)**: historical metropolitan department rows
+  that R0–R5 could not settle derive their contour from the union of their
+  member communes, planned once after the fixed point (see below).
 
 The rules use only qualified, same-type events and never use an ambiguous
 candidate as a source. R1–R3 are iterated to a fixed point inside step 16,
-so a contour derived in one pass feeds the next link of a chain. A difference
+so a contour derived in one pass feeds the next link of a chain; R6 runs
+once afterwards, from the already-resolved commune terminals. A difference
 is inserted only when the known parent contour covers the union of its known
 siblings, and an adoption only when the terminal contour covers it. Invalid,
 empty, non-CRS84 or non-polygonal results are not accepted. Cycles, duplicate
@@ -289,6 +300,41 @@ missing, ambiguous or failed seed acquisition leaves the plan incomplete
 (see `mode`/`reason` in `recursive_voronoi_report.csv`) and its entities in
 the step-16 review queue — never an invented contour. R4 cells are
 approximations and never replace a deterministic rule result.
+
+#### Rule R6 — historical department–commune unions
+
+Step 16 plans rule R6 once, after the R0–R5 fixed point, for the historical
+(ended) `insee_departements` rows flagged `is_france_metropolitaine` that
+still have no resolved contour. Algeria (covered by the step-13 external
+partition), Guadeloupe, Saint-Pierre-et-Miquelon and every active department
+are out of scope: an active metropolitan department keeps its exact Admin
+Express contour.
+
+Members are the `insee_communes` rows whose COG `parent_uri` contains the
+department URI and whose period overlaps the department row (end-exclusive:
+`commune.start < department.end AND (commune.end IS NULL OR commune.end >
+department.start)`; a commune without a start date is never a member). Each
+member contributes its own resolved contour when it has one; a historical
+member without a contour is completed by the resolved terminals of its
+qualified same-type successor branch (typically the active communes its
+fusions created). The union is computed under the same validity, CRS84 and
+polygonal guards as the other rules, carries the target row's period and is
+always marked `approximation=true`; the derivation records the member count,
+the sorted member terminals with their candidate IDs, geometry hashes and
+periods, and the member→terminal pairs.
+
+Because the union supersedes them at acceptance time, competing review-grade
+direct candidates (fuzzy matches, graph clones, ambiguous evidence) do not
+block R6 planning for these targets; explicit human decisions still block
+every entity.
+
+An incomplete succession branch never becomes an accepted contour: when a
+member branch dead-ends or loops without reaching a resolved contour, the
+spec is still planned with the available terminals but inserted with status
+`incomplete`, so it is excluded from automatic acceptance; the derivation
+lists the missing members (`incomplete_members`) and the quality report
+surfaces the reason. A department without any resolvable member is not
+planned at all and keeps its review rows.
 
 The historical graph also records direct and terminal successor frontiers for
 the cases that remain unresolved. It never turns `finants × commençants`

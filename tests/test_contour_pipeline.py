@@ -67,13 +67,15 @@ def make_registry(
     root: Path,
     connection: duckdb.DuckDBPyConnection,
     *,
-    commune_rows: list[dict[str, str | None]] | None = None,
-    department_rows: list[dict[str, str | None]] | None = None,
-    pays_rows: list[dict[str, str | None]] | None = None,
+    commune_rows: list[dict[str, Any]] | None = None,
+    department_rows: list[dict[str, Any]] | None = None,
+    pays_rows: list[dict[str, Any]] | None = None,
     missing_uris: set[str] | None = None,
+    extra_columns: dict[str, list[Any]] | None = None,
 ) -> InfoCurrentStoredData:
     registry = InfoCurrentStoredData()
     missing_uris = missing_uris or set()
+    extra_columns = extra_columns or {}
     for index, key in enumerate((*CHAIN_KEYS, *IDENTITY_KEYS)):
         path = root / f"{key}.csv"
         if key == "insee_communes" and commune_rows is not None:
@@ -84,11 +86,6 @@ def make_registry(
             rows = pays_rows
         else:
             rows = [row(f"uri/{index}", f"{index:03d}", "2020-01-01")]
-        with path.open("w", encoding="utf-8", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(COLUMNS)
-            for item in rows:
-                writer.writerow([item[column] for column in COLUMNS])
         columns = [
             StringColumnDataType("uri"),
             StringColumnDataType("insee_code"),
@@ -97,7 +94,16 @@ def make_registry(
             DateColumnDataType("end_date", "%Y-%m-%d"),
             StringColumnDataType("start_event_uri"),
             StringColumnDataType("end_event_uri"),
+            # Rule R6 needs the COG membership flags (``parent_uri`` on
+            # communes, ``is_france_metropolitaine`` on departments).
+            *extra_columns.get(key, []),
         ]
+        names = [column.name for column in columns]
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(names)
+            for item in rows:
+                writer.writerow([item.get(name) for name in names])
         metadata = GeoCSVFileMetadata(path, True, ",", "utf-8", columns)
         registry.add_data(key, metadata)
         registry.add_data(f"cog_input_{key}", metadata)

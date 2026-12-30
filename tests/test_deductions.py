@@ -3,14 +3,19 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
 from rnipp_geo_data_collector.contours.deduction import (
+    DEPARTMENT_COMMUNE_UNION_METHOD,
     DERIVED_SOURCE,
     RULE_ASSOCIATED_PREDECESSOR,
+    RULE_DEPARTMENT_COMMUNE_UNION,
     apply_historical_deductions,
     completed_event_uris,
+    department_commune_union_targets,
+    plan_department_commune_unions,
     plan_historical_deductions,
 )
 from rnipp_geo_data_collector.contours.entities import (
@@ -20,7 +25,11 @@ from rnipp_geo_data_collector.contours.entities import (
 )
 from rnipp_geo_data_collector.contours.history import build_historical_contour_proposals
 from rnipp_geo_data_collector.contours.materialize import materialize_validated_contours
-from rnipp_geo_data_collector.contours.model import make_candidate, stable_hash
+from rnipp_geo_data_collector.contours.model import (
+    DEFAULT_RULES_VERSION,
+    make_candidate,
+    stable_hash,
+)
 from rnipp_geo_data_collector.contours.resolution import (
     _derivation_blocked_targets,
     compute_assignments,
@@ -34,7 +43,11 @@ from rnipp_geo_data_collector.contours.store import (
     insert_candidates,
     write_candidate_parquet,
 )
-from rnipp_geo_data_collector.metadata import GeoParquetFileMetadata
+from rnipp_geo_data_collector.metadata import (
+    BooleanColumnDataType,
+    GeoParquetFileMetadata,
+    StringListColumnDataType,
+)
 from tests.test_contour_pipeline import make_registry
 
 LEFT = "POLYGON((0 0,1 0,1 1,0 1,0 0))"
@@ -46,14 +59,15 @@ OUTSIDE = "POLYGON((10 10,11 10,11 11,10 11,10 10))"
 def row(
     key: str,
     code: str,
-    start: str,
+    start: str | None,
     end: str | None = None,
     *,
     start_event: str | None = None,
     end_event: str | None = None,
     entity_type: str = "communes",
+    **extra: Any,
 ) -> dict:
-    return {
+    result = {
         "registry_key": f"insee_{entity_type}",
         "entity_type": entity_type,
         "entity_uri": f"uri/{key}",
@@ -67,6 +81,11 @@ def row(
         "cog_row_hash": f"hash/{key}",
         "source_path": "test",
     }
+    # Rule R6 tests attach COG-only fields (``parent_uri`` on communes,
+    # ``is_france_metropolitaine`` on departments) without changing the
+    # shared helper signature of every other test.
+    result.update(extra)
+    return result
 
 
 def known_candidate(
@@ -984,6 +1003,525 @@ class DeductionTests(unittest.TestCase):
             ).fetchall()
             self.assertEqual(len(final_rows), 3)
             self.assertTrue(all(item[1] and item[2] == "validated" for item in final_rows))
+
+    # Rule R6 — department_commune_union.
+
+    def test_department_union_scope_membership_and_period(self) -> None:
+        dep = row(
+            "dep",
+            "01",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="dep-end",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        overseas = row(
+            "overseas",
+            "02",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="overseas-end",
+            entity_type="departements",
+            is_france_metropolitaine=False,
+        )
+        active = row(
+            "active",
+            "03",
+            "1943-01-01",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        # Members of the target department: one closed historical row and one
+        # open row whose ``parent_uri`` also lists another department.
+        c1 = row("c1", "01001", "1943-01-01", "1960-01-01", parent_uri="uri/dep")
+        c2 = row("c2", "01002", "1950-01-01", parent_uri="uri/dep|uri/other")
+        # Out of the end-exclusive department period, undated, or unrelated.
+        after = row("after", "01003", "1975-01-01", parent_uri="uri/dep")
+        undated = row("undated", "01004", None, parent_uri="uri/dep")
+        orphan = row("orphan", "01005", "1943-01-01", "1960-01-01")
+        catalog, info, resolved = self._setup(
+            (dep, overseas, active, c1, c2, after, undated, orphan),
+            [(c1, LEFT), (c2, RIGHT)],
+        )
+        # Only the historical metropolitan department row is in scope.
+        self.assertEqual(department_commune_union_targets(catalog), {"dep"})
+        specs = plan_department_commune_unions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        spec = specs[0]
+        self.assertEqual(spec.target_key, "dep")
+        self.assertEqual(spec.rule, RULE_DEPARTMENT_COMMUNE_UNION)
+        self.assertEqual(spec.kind, "union")
+        self.assertEqual(spec.match_method, DEPARTMENT_COMMUNE_UNION_METHOD)
+        self.assertEqual(spec.event_uri, "dep-end")
+        self.assertEqual(spec.source_period, "1943-01-01/1970-01-01")
+        self.assertTrue(spec.approximation)
+        self.assertEqual(spec.status, "proposed")
+        self.assertIsNone(spec.review_reason)
+        derivation = json.loads(spec.derivation)
+        self.assertEqual(derivation["member_count"], 2)
+        self.assertEqual(
+            {item["entity_key"] for item in derivation["sources"]}, {"c1", "c2"}
+        )
+        self.assertEqual(
+            set(spec.source_candidate_ids), {resolved["c1"], resolved["c2"]}
+        )
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 1)
+        derived = self.connection.execute(
+            "SELECT ST_Area(geometry), approximation, match_method, source_period"
+            " FROM contour_candidates WHERE source=? AND entity_key='dep'",
+            [DERIVED_SOURCE],
+        ).fetchone()
+        assert derived is not None
+        self.assertEqual(derived[0], 2.0)
+        self.assertTrue(derived[1])
+        self.assertEqual(derived[2], DEPARTMENT_COMMUNE_UNION_METHOD)
+        self.assertEqual(derived[3], "1943-01-01/1970-01-01")
+
+    def test_department_union_substitutes_resolved_successor_terminals(self) -> None:
+        dep = row(
+            "dep",
+            "01",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="dep-end",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        c1 = row(
+            "c1", "01001", "1943-01-01", "1960-01-01", end_event="fus",
+            parent_uri="uri/dep",
+        )
+        c2 = row(
+            "c2", "01002", "1943-01-01", "1960-01-01", end_event="fus",
+            parent_uri="uri/dep",
+        )
+        c3 = row("c3", "01003", "1960-01-01", start_event="fus")
+        catalog, info, resolved = self._setup(
+            (dep, c1, c2, c3), [(c2, RIGHT), (c3, LEFT)]
+        )
+        specs = plan_department_commune_unions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        spec = specs[0]
+        # c1 has no contour of its own: its branch follows the qualified
+        # fusion into the resolved c3 contour.
+        self.assertEqual(
+            set(spec.source_candidate_ids), {resolved["c2"], resolved["c3"]}
+        )
+        self.assertEqual(spec.status, "proposed")
+        derivation = json.loads(spec.derivation)
+        self.assertEqual(derivation["member_count"], 2)
+        self.assertNotIn("incomplete_members", derivation)
+        graph = json.loads(spec.graph_path)
+        self.assertIn(["c1", "c3"], graph)
+        self.assertIn(["c2", "c2"], graph)
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 1)
+        canonicalize_candidate_table(self.connection)
+        derived = self.connection.execute(
+            "SELECT ST_Area(geometry), match_method FROM contour_candidates"
+            " WHERE source=? AND entity_key='dep'",
+            [DERIVED_SOURCE],
+        ).fetchone()
+        assert derived is not None
+        self.assertEqual(derived[0], 2.0)
+        self.assertEqual(derived[1], DEPARTMENT_COMMUNE_UNION_METHOD)
+
+    def test_department_union_incomplete_branch_stays_review_evidence(self) -> None:
+        dep = row(
+            "dep",
+            "01",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="dep-end",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        c1 = row("c1", "01001", "1943-01-01", "1960-01-01", parent_uri="uri/dep")
+        # c4 dead-ends: no candidate and no qualified successor event.
+        c4 = row("c4", "01004", "1943-01-01", "1960-01-01", parent_uri="uri/dep")
+        catalog, info, resolved = self._setup((dep, c1, c4), [(c1, LEFT)])
+        specs = plan_department_commune_unions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        spec = specs[0]
+        # The union of the available terminals is exported as review evidence,
+        # never as an auto-acceptable contour.
+        self.assertEqual(spec.status, "incomplete")
+        review_reason = spec.review_reason
+        assert isinstance(review_reason, str)
+        self.assertIn(RULE_DEPARTMENT_COMMUNE_UNION, review_reason)
+        derivation = json.loads(spec.derivation)
+        self.assertEqual(derivation["member_count"], 2)
+        self.assertEqual(derivation["incomplete_members"], ["c4"])
+        self.assertEqual(set(spec.source_candidate_ids), {resolved["c1"]})
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 1)
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        result = compute_assignments(catalog, info)
+        self.assertNotIn("dep", result.resolved)
+        incomplete = [
+            issue
+            for issue in result.quality_issues
+            if issue["code"] == "incomplete_candidate"
+        ]
+        self.assertEqual(len(incomplete), 1)
+        self.assertIn(RULE_DEPARTMENT_COMMUNE_UNION, incomplete[0]["message"])
+        self.assertTrue(
+            any(item["entity_key"] == "dep" for item in result.review_queue)
+        )
+
+    def test_department_union_without_resolvable_member_is_not_planned(self) -> None:
+        dep = row(
+            "dep",
+            "01",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="dep-end",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        c5 = row("c5", "01005", "1943-01-01", "1960-01-01", parent_uri="uri/dep")
+        catalog, info, resolved = self._setup((dep, c5), [])
+        specs = plan_department_commune_unions(catalog, info, resolved)
+        self.assertEqual(specs, [])
+
+    def test_department_union_supersedes_review_grade_candidates(self) -> None:
+        dep = row(
+            "dep",
+            "01",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="dep-end",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        c1 = row("c1", "01001", "1943-01-01", "1960-01-01", parent_uri="uri/dep")
+        catalog, info, resolved = self._setup((dep, c1), [(c1, LEFT)])
+        fuzzy = known_candidate(
+            dep, RIGHT, "fuzzy/dep", match_method="ohm_name_fuzzy"
+        )
+        insert_candidates(self.connection, [fuzzy])
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs = plan_department_commune_unions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 1)
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        result = compute_assignments(catalog, info)
+        # The deterministic union wins over the fuzzy alternative, which
+        # stays visible as a non-selected candidate.
+        self.assertIn("dep", result.resolved)
+        department_assignments = [
+            item
+            for item in result.assignments
+            if item["entity_key"] == "dep"
+        ]
+        selected = [
+            item
+            for item in department_assignments
+            if item["decision"] == "auto_accept"
+        ]
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["candidate_id"], result.resolved["dep"])
+        alternatives = [
+            item
+            for item in department_assignments
+            if item["decision"] == "needs_review"
+        ]
+        self.assertEqual(len(alternatives), 1)
+        # Canonicalization re-binds the candidate identity, so the fuzzy
+        # alternative is looked up by method rather than by its pre-insert
+        # candidate_id.
+        fuzzy_in_table = next(
+            item
+            for item in info
+            if item["entity_key"] == "dep"
+            and item["match_method"] == "ohm_name_fuzzy"
+        )
+        self.assertEqual(alternatives[0]["candidate_id"], fuzzy_in_table["candidate_id"])
+        self.assertEqual(alternatives[0]["reason"], "not selected")
+
+    def test_department_union_does_not_supersede_exact_candidates(self) -> None:
+        dep = row(
+            "dep",
+            "01",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="dep-end",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        c1 = row("c1", "01001", "1943-01-01", "1960-01-01", parent_uri="uri/dep")
+        catalog, info, resolved = self._setup((dep, c1), [(c1, LEFT)])
+        exact = known_candidate(dep, RIGHT, "exact/dep")
+        insert_candidates(self.connection, [exact])
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        specs = plan_department_commune_unions(catalog, info, resolved)
+        self.assertEqual(len(specs), 1)
+        inserted = apply_historical_deductions(self.connection, specs)
+        self.assertEqual(inserted, 1)
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        result = compute_assignments(catalog, info)
+        # Two deterministic derivations of the same row remain a genuine
+        # review question: the union never supersedes an exact candidate.
+        self.assertNotIn("dep", result.resolved)
+        self.assertTrue(
+            any(
+                item["entity_key"] == "dep"
+                and item["reason"] == "multiple possible contour candidates"
+                for item in result.review_queue
+            )
+        )
+
+    def test_derivation_block_exempts_r6_targets_but_not_human_decisions(
+        self,
+    ) -> None:
+        dep = row(
+            "dep",
+            "01",
+            "1943-01-01",
+            "1970-01-01",
+            end_event="dep-end",
+            entity_type="departements",
+            is_france_metropolitaine=True,
+        )
+        c1 = row("c1", "01001", "1943-01-01", "1960-01-01", parent_uri="uri/dep")
+        catalog, info, _resolved = self._setup((dep, c1), [(c1, LEFT)])
+        # Two review-grade direct candidates: ambiguous direct evidence
+        # blocks derivation planning by default.
+        insert_candidates(
+            self.connection,
+            [
+                known_candidate(
+                    dep, RIGHT, "fuzzy/dep", match_method="ohm_name_fuzzy"
+                ),
+                known_candidate(
+                    dep,
+                    LEFT,
+                    "graph/dep",
+                    match_method="cog_graph",
+                    status="needs_review",
+                ),
+            ],
+        )
+        canonicalize_candidate_table(self.connection)
+        info = load_candidate_info(self.connection)
+        computation = compute_assignments(catalog, info)
+        blocked = _derivation_blocked_targets(catalog, info, computation, [])
+        self.assertIn("dep", blocked)
+        blocked = _derivation_blocked_targets(
+            catalog, info, computation, [], exempt={"dep"}
+        )
+        self.assertNotIn("dep", blocked)
+        # An explicit human decision still blocks every entity, exempt or not.
+        fuzzy = next(
+            item
+            for item in info
+            if item["entity_key"] == "dep"
+            and item["match_method"] == "ohm_name_fuzzy"
+        )
+        decision = {
+            "entity_uri": dep["entity_uri"],
+            "cog_row_hash": dep["cog_row_hash"],
+            "candidate_id": fuzzy["candidate_id"],
+            "candidate_hash": fuzzy["candidate_hash"],
+            "rules_version": DEFAULT_RULES_VERSION,
+            "decision": "accept",
+            "note": "reviewed",
+            "reviewer": "reviewer",
+            "decided_at": "2026-01-01T00:00:00Z",
+        }
+        blocked = _derivation_blocked_targets(
+            catalog, info, computation, [decision], exempt={"dep"}
+        )
+        self.assertIn("dep", blocked)
+
+    def test_department_union_through_resolution_pipeline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def pipeline(item: dict, **extra: Any) -> dict:
+                result = {
+                    "uri": item["entity_uri"],
+                    "insee_code": item["insee_code"],
+                    "label": item["label"],
+                    "start_date": item["start_date"],
+                    "end_date": item["end_date"],
+                    "start_event_uri": item["start_event_uri"],
+                    "end_event_uri": item["end_event_uri"],
+                }
+                result.update(extra)
+                return result
+
+            department_rows = [
+                pipeline(
+                    row(
+                        "dep",
+                        "01",
+                        "1943-01-01",
+                        "1970-01-01",
+                        end_event="dep-end",
+                        entity_type="departements",
+                    ),
+                    is_france_metropolitaine=True,
+                ),
+                pipeline(
+                    row(
+                        "dep-inc",
+                        "02",
+                        "1943-01-01",
+                        "1970-01-01",
+                        end_event="dep-inc-end",
+                        entity_type="departements",
+                    ),
+                    is_france_metropolitaine=True,
+                ),
+            ]
+            commune_items = [
+                row("c1", "01001", "1943-01-01", "1960-01-01", end_event="fus"),
+                row("c2", "01002", "1943-01-01", "1960-01-01", end_event="fus"),
+                row("c3", "01003", "1960-01-01", start_event="fus"),
+                row("c5", "01005", "1943-01-01", "1960-01-01"),
+                row("c6", "01006", "1943-01-01", "1960-01-01"),
+            ]
+            parents = {
+                "uri/c1": "uri/dep",
+                "uri/c2": "uri/dep",
+                "uri/c3": "uri/dep2",
+                "uri/c5": "uri/dep-inc",
+                "uri/c6": "uri/dep-inc",
+            }
+            commune_rows = [
+                pipeline(item, parent_uri=parents[item["entity_uri"]])
+                for item in commune_items
+            ]
+            registry = make_registry(
+                root,
+                self.connection,
+                commune_rows=commune_rows,
+                department_rows=department_rows,
+                missing_uris={item["uri"] for item in (*commune_rows, *department_rows)},
+                extra_columns={
+                    "insee_communes": [
+                        StringListColumnDataType(name="parent_uri", sep="|")
+                    ],
+                    "insee_departements": [
+                        BooleanColumnDataType(name="is_france_metropolitaine")
+                    ],
+                },
+            )
+            catalog = load_entity_catalog(self.connection, registry)
+            by_uri = {item["entity_uri"]: item for item in catalog.rows}
+            create_candidate_table(self.connection, "custom_candidates")
+            insert_candidates(
+                self.connection,
+                [
+                    known_candidate(by_uri["uri/c2"], RIGHT, "known/c2"),
+                    known_candidate(by_uri["uri/c3"], LEFT, "known/c3"),
+                    known_candidate(by_uri["uri/c5"], LEFT, "known/c5"),
+                    known_candidate(
+                        by_uri["uri/dep"],
+                        RIGHT,
+                        "fuzzy/dep",
+                        match_method="ohm_name_fuzzy",
+                    ),
+                ],
+                table_name="custom_candidates",
+            )
+            canonicalize_candidate_table(self.connection, "custom_candidates")
+            candidate_path = write_candidate_parquet(
+                self.connection, root / "custom_ohm.parquet", "custom_candidates"
+            )
+            registry.add_data(
+                "contour_candidates_ohm",
+                GeoParquetFileMetadata(candidate_path, candidate_colnames()),
+            )
+
+            result = resolve_contour_candidates(
+                self.connection, registry, root / "16_processing"
+            )
+            dep_key = "insee_departements|uri/dep"
+            dep_inc_key = "insee_departements|uri/dep-inc"
+            # The complete membership resolves; the fuzzy alternative stays
+            # a non-selected candidate of the accepted union.
+            self.assertIn(dep_key, result.computation.resolved)
+            derived = self.connection.execute(
+                "SELECT match_method, ST_Area(geometry), approximation, status"
+                " FROM contour_candidates WHERE source=? AND entity_key=?",
+                [DERIVED_SOURCE, dep_key],
+            ).fetchone()
+            assert derived is not None
+            self.assertEqual(derived[0], DEPARTMENT_COMMUNE_UNION_METHOD)
+            self.assertEqual(derived[1], 2.0)
+            self.assertTrue(derived[2])
+            self.assertEqual(derived[3], "proposed")
+            fuzzy_id = next(
+                item["candidate_id"]
+                for item in result.computation.assignments
+                if item["entity_key"] == dep_key
+                and item["decision"] == "needs_review"
+            )
+            fuzzy_row = next(
+                item
+                for item in self.connection.execute(
+                    "SELECT match_method FROM contour_candidates WHERE candidate_id=?",
+                    [fuzzy_id],
+                ).fetchall()
+            )
+            self.assertEqual(fuzzy_row[0], "ohm_name_fuzzy")
+            # The department with a dead-end member stays review evidence:
+            # the partial union is incomplete, never accepted.
+            self.assertNotIn(dep_inc_key, result.computation.resolved)
+            incomplete = self.connection.execute(
+                "SELECT status, review_reason FROM contour_candidates"
+                " WHERE source=? AND entity_key=?",
+                [DERIVED_SOURCE, dep_inc_key],
+            ).fetchone()
+            assert incomplete is not None
+            self.assertEqual(incomplete[0], "incomplete")
+            incomplete_reason = incomplete[1]
+            assert isinstance(incomplete_reason, str)
+            self.assertIn(RULE_DEPARTMENT_COMMUNE_UNION, incomplete_reason)
+            self.assertTrue(
+                any(item["entity_key"] == dep_inc_key for item in result.computation.review_queue)
+            )
+            self.assertFalse(
+                any(item["entity_key"] == dep_key for item in result.computation.review_queue)
+            )
+
+            build_historical_contour_proposals(
+                self.connection, registry, root / "17_processing"
+            )
+            final = materialize_validated_contours(
+                self.connection, registry, root / "18_processing"
+            )
+            with (root / "18_processing" / "review_queue.csv").open(
+                encoding="utf-8", newline=""
+            ) as stream:
+                review = list(csv.DictReader(stream))
+            self.assertFalse(
+                any(item["entity_uri"] == "uri/dep" for item in review)
+            )
+            self.assertTrue(
+                any(item["entity_uri"] == "uri/dep-inc" for item in review)
+            )
+            department_state = self.connection.execute(
+                f"SELECT uri, geometry IS NOT NULL, geometry_source, review_status"
+                f" FROM read_parquet('{final['insee_departements']}') ORDER BY uri"
+            ).fetchall()
+            self.assertEqual(
+                department_state,
+                [
+                    ("uri/dep", True, "cog_deduction", "validated"),
+                    ("uri/dep-inc", False, None, "needs_review"),
+                ],
+            )
 
 
 if __name__ == "__main__":
