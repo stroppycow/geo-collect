@@ -1,8 +1,10 @@
 """Global COG event graph and historical contour proposals (step 17).
 
 An event is evidence of a possible relationship, not proof of territorial
-filiation.  In particular, this module never creates the old ``finants ×
-commençants`` edges as automatic geometry deductions.
+filiation.  Events may group several entity types, but a COG event never
+filiates entities of different types: graph edges are restricted to the
+same entity type.  In particular, this module never creates the old
+``finants × commençants`` edges as automatic geometry deductions.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -77,14 +79,40 @@ class EventModel:
     issues: list[dict[str, str]]
     by_source: dict[str, list[EventEdge]]
     rows: dict[str, dict[str, Any]]
+    # Cross-type event relations are not graph edges.  They are kept only as
+    # unqualified proposal context when an event has no same-type successor.
+    context_edges: list[EventEdge] = field(default_factory=list)
+    context_by_source: dict[str, list[EventEdge]] = field(default_factory=dict)
 
 
 def _issue(code: str, message: str, *, entity_uri: str = "", severity: str = "REVUE") -> dict[str, str]:
     return {"severity": severity, "code": code, "entity_uri": entity_uri, "candidate_id": "", "message": message}
 
 
+def _same_type_operation(
+    ending: list[dict[str, Any]],
+    starting: list[dict[str, Any]],
+) -> tuple[str, bool]:
+    """Classify one entity-type slice of a COG event.
+
+    COG events can group communes with department period changes.  The
+    department rows describe an administrative consequence of a movement; they
+    do not make the commune rows ambiguous and they do not filiate a commune to
+    a department.  Qualification is therefore evaluated separately for each
+    entity type present on both sides of the event.
+    """
+
+    if len(ending) > 1 and len(starting) > 1:
+        return "unknown", False
+    if len(ending) == 1 and len(starting) == 1:
+        return ("renaming" if ending[0]["insee_code"] != starting[0]["insee_code"] else "continuity"), True
+    if len(ending) == 1:
+        return "division", True
+    return "fusion", True
+
+
 def build_event_model(catalog: EntityCatalog) -> EventModel:
-    """Build qualified event edges and explicitly flag ambiguous events."""
+    """Build same-type qualified event edges and flag ambiguous events."""
 
     rows = {row["entity_key"]: row for row in catalog.rows}
     events: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: {"ending": [], "starting": []})
@@ -95,6 +123,7 @@ def build_event_model(catalog: EntityCatalog) -> EventModel:
             events[row["start_event_uri"]]["starting"].append(row)
 
     edges: list[EventEdge] = []
+    context_edges: list[EventEdge] = []
     issues: list[dict[str, str]] = []
     for event_uri in sorted(events):
         ending = sorted(events[event_uri]["ending"], key=lambda row: row["entity_key"])
@@ -102,30 +131,72 @@ def build_event_model(catalog: EntityCatalog) -> EventModel:
         if not ending or not starting:
             issues.append(_issue("event_rupture", f"Event {event_uri} has only one side", entity_uri=event_uri))
             continue
-        many_to_many = len(ending) > 1 and len(starting) > 1
-        cross_type = any(left["entity_type"] != right["entity_type"] for left in ending for right in starting)
-        if many_to_many:
-            operation = "unknown"
-            qualified = False
-            issues.append(_issue("ambiguous_event", f"Many-to-many event {event_uri} requires qualification", entity_uri=event_uri))
-        elif cross_type:
-            operation = "changement_de_statut"
-            qualified = False
-            issues.append(_issue("inter_type_event", f"Cross-type event {event_uri} is not an automatic filiation", entity_uri=event_uri))
-        elif len(ending) == 1 and len(starting) == 1:
-            operation = "renaming" if ending[0]["insee_code"] != starting[0]["insee_code"] else "continuity"
-            qualified = True
-        elif len(ending) == 1:
-            operation = "division"
-            qualified = True
-        else:
-            operation = "fusion"
-            qualified = True
-        # Even an unqualified event retains its complete frontier for human
-        # review; it simply cannot become an automatic proof edge.
+
+        ending_by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        starting_by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in ending:
+            ending_by_type[row["entity_type"]].append(row)
+        for row in starting:
+            starting_by_type[row["entity_type"]].append(row)
+
+        operations: dict[str, tuple[str, bool]] = {}
+        for entity_type in sorted(ending_by_type.keys() & starting_by_type.keys()):
+            operation, qualified = _same_type_operation(
+                ending_by_type[entity_type],
+                starting_by_type[entity_type],
+            )
+            operations[entity_type] = (operation, qualified)
+            if not qualified:
+                issues.append(
+                    _issue(
+                        "ambiguous_event",
+                        f"Many-to-many {entity_type} event {event_uri} requires qualification",
+                        entity_uri=event_uri,
+                    )
+                )
+
+        entity_types = set(ending_by_type) | set(starting_by_type)
+        if len(entity_types) > 1:
+            issues.append(
+                _issue(
+                    "inter_type_event",
+                    f"Cross-type event {event_uri} is not an automatic filiation",
+                    entity_uri=event_uri,
+                )
+            )
+            context_operation = "unknown" if len(ending) > 1 and len(starting) > 1 else "changement_de_statut"
+            for source in ending:
+                for target in starting:
+                    if source["entity_type"] != target["entity_type"]:
+                        context_edges.append(
+                            EventEdge(
+                                event_uri,
+                                source["entity_key"],
+                                target["entity_key"],
+                                context_operation,
+                                False,
+                            )
+                        )
+            if not operations and context_operation == "unknown":
+                issues.append(
+                    _issue(
+                        "ambiguous_event",
+                        f"Many-to-many event {event_uri} requires qualification",
+                        entity_uri=event_uri,
+                    )
+                )
+
+        # Only same-type endpoints can filiate.  A department period change
+        # grouped with a commune movement therefore leaves the commune edge
+        # intact without creating a commune-to-department graph edge.
         for source in ending:
+            classified = operations.get(source["entity_type"])
+            if classified is None:
+                continue
+            operation, qualified = classified
             for target in starting:
-                edges.append(EventEdge(event_uri, source["entity_key"], target["entity_key"], operation, qualified))
+                if target["entity_type"] == source["entity_type"]:
+                    edges.append(EventEdge(event_uri, source["entity_key"], target["entity_key"], operation, qualified))
 
     # Detect code reuse, overlaps and cycles without using codes as proof.
     by_code: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -144,6 +215,9 @@ def build_event_model(catalog: EntityCatalog) -> EventModel:
     by_source: dict[str, list[EventEdge]] = defaultdict(list)
     for edge in edges:
         by_source[edge.source_key].append(edge)
+    context_by_source: dict[str, list[EventEdge]] = defaultdict(list)
+    for edge in context_edges:
+        context_by_source[edge.source_key].append(edge)
     # Cycle detection on the directed graph.  Cross-product edges are not used
     # to infer anything; they are only traversed to warn about ambiguous input.
     visiting: set[str] = set()
@@ -166,7 +240,14 @@ def build_event_model(catalog: EntityCatalog) -> EventModel:
     issues.extend(validate_catalog(catalog))
     # Stable de-duplication of identical diagnostics.
     unique = {(row["severity"], row["code"], row["entity_uri"], row["message"]): row for row in issues}
-    return EventModel(edges, [unique[key] for key in sorted(unique)], dict(by_source), rows)
+    return EventModel(
+        edges,
+        [unique[key] for key in sorted(unique)],
+        dict(by_source),
+        rows,
+        context_edges,
+        dict(context_by_source),
+    )
 
 
 def _geometry_available(candidate_rows: list[dict[str, Any]]) -> bool:
@@ -293,11 +374,20 @@ def make_historical_proposals(
         if row.get("end_date") is None:
             continue
         outgoing = model.by_source.get(entity_key, [])
-        event_uris = sorted({edge.event_uri for edge in outgoing})
+        context_outgoing = model.context_by_source.get(entity_key, [])
+        event_uris = sorted(
+            {edge.event_uri for edge in outgoing}
+            | {edge.event_uri for edge in context_outgoing}
+        )
         if not event_uris:
             event_uris = [None]
         for event_uri in event_uris:
             direct_edges = [edge for edge in outgoing if edge.event_uri == event_uri]
+            if not direct_edges:
+                # Cross-type relations never become graph edges.  They are only
+                # proposal context for a historical entity that has no
+                # same-type successor in the event.
+                direct_edges = [edge for edge in context_outgoing if edge.event_uri == event_uri]
             direct_keys = sorted({edge.target_key for edge in direct_edges})
             commune_fusion = _is_commune_fusion(row, direct_edges, model)
             direct_candidates = [

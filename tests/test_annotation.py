@@ -546,6 +546,31 @@ class GraphComponentTests(unittest.TestCase):
             build_component_payload(graph, mode="all", entity_key="a")["component_id"],
         )
 
+    def test_edge_payload_exposes_department_change_without_mixed_edge(self) -> None:
+        source = {
+            "entity_type": "communes",
+            "parent_uri": "http://id.insee.fr/geo/departement/44",
+            "start_date": "1943-01-01",
+        }
+        target = {
+            "entity_type": "communes",
+            "parent_uri": "http://id.insee.fr/geo/departement/49",
+            "start_date": "2015-12-31",
+        }
+        rows = {"source": source, "target": target}
+        rows_by_uri = {
+            "http://id.insee.fr/geo/departement/44": {"entity_type": "departements", "insee_code": "44"},
+            "http://id.insee.fr/geo/departement/49": {"entity_type": "departements", "insee_code": "49"},
+        }
+        edge = EventEdge("event", "source", "target", "renaming", True)
+        payload = _edge_payload(edge, 0, rows, rows_by_uri)
+        self.assertEqual(payload["department_change"], "44 → 49")
+        self.assertEqual(payload["source"], "source")
+        self.assertEqual(payload["target"], "target")
+
+        same_department = dict(target, parent_uri="http://id.insee.fr/geo/departement/44")
+        self.assertIsNone(_edge_payload(edge, 0, dict(rows, target=same_department), rows_by_uri)["department_change"])
+
     def test_component_payload_is_bounded(self) -> None:
         edge = EventEdge("event", "a", "b", "continuity", True)
         rows = {"a": {"start_date": "2000-01-01"}, "b": {"start_date": "2001-01-01"}}

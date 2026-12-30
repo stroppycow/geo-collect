@@ -2,8 +2,11 @@
 
 The graph is evidence for human review, not a proof of territorial filiation.
 ``qualified`` components use only edges accepted by the contour rules.  The
-``all`` view additionally exposes ambiguous and cross-type event edges so a
-reviewer can inspect why a case is difficult.
+``all`` view additionally exposes ambiguous event edges so a reviewer can
+inspect why a case is difficult.  COG events grouping communes with
+department period changes remain same-type edges; the department movement is
+exposed as metadata on the affected commune edge instead of creating a mixed
+Commune/Department edge.
 """
 
 from __future__ import annotations
@@ -111,8 +114,48 @@ def _component_index(
     return {"components": components, "by_entity": by_entity}
 
 
-def _edge_payload(edge: EventEdge, index: int, rows: Mapping[str, Any]) -> dict[str, Any]:
+def _department_codes(row: Mapping[str, Any], rows_by_uri: Mapping[str, Any]) -> list[str]:
+    codes: set[str] = set()
+    for uri in filter(None, str(row.get("parent_uri") or "").split("|")):
+        parent = rows_by_uri.get(uri)
+        if parent and parent.get("entity_type") == "departements":
+            code = _text(parent.get("insee_code"))
+            if code:
+                codes.add(code)
+    return sorted(codes)
+
+
+def _department_change(
+    source: Mapping[str, Any],
+    target: Mapping[str, Any],
+    rows_by_uri: Mapping[str, Any],
+) -> str | None:
+    """Describe a department transfer carried by a same-type edge."""
+
+    if source.get("entity_type") != "communes" or target.get("entity_type") != "communes":
+        return None
+    source_departments = _department_codes(source, rows_by_uri)
+    target_departments = _department_codes(target, rows_by_uri)
+    if not source_departments or not target_departments:
+        return None
+    if source_departments == target_departments:
+        return None
+    return ", ".join(source_departments) + " → " + ", ".join(target_departments)
+
+
+def _edge_payload(
+    edge: EventEdge,
+    index: int,
+    rows: Mapping[str, Any],
+    rows_by_uri: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    source = rows.get(edge.source_key, {})
     target = rows.get(edge.target_key, {})
+    department_change = (
+        _department_change(source, target, rows_by_uri or {})
+        if edge.qualified
+        else None
+    )
     return {
         "id": stable_hash(
             {
@@ -123,6 +166,7 @@ def _edge_payload(edge: EventEdge, index: int, rows: Mapping[str, Any]) -> dict[
                 "event_uri": edge.event_uri,
                 "operation": edge.operation,
                 "qualified": edge.qualified,
+                "department_change": department_change,
             }
         ),
         "source": edge.source_key,
@@ -131,6 +175,7 @@ def _edge_payload(edge: EventEdge, index: int, rows: Mapping[str, Any]) -> dict[
         "operation": edge.operation,
         "qualified": edge.qualified,
         "date": target.get("start_date"),
+        "department_change": department_change,
     }
 
 
@@ -157,6 +202,7 @@ def load_annotation_graph(
     model = build_event_model(catalog)
     keys = sorted(model.rows)
     row_by_key = {key: model.rows[key] for key in keys}
+    rows_by_uri = {row["entity_uri"]: row for row in model.rows.values()}
     nodes = {
         key: {
             "id": key,
@@ -175,7 +221,7 @@ def load_annotation_graph(
         for key in keys
     }
     edges = [
-        _edge_payload(edge, index, row_by_key)
+        _edge_payload(edge, index, row_by_key, rows_by_uri)
         for index, edge in enumerate(model.edges)
     ]
     qualified_edges = [edge for edge in model.edges if edge.qualified]

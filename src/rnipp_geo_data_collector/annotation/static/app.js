@@ -899,7 +899,7 @@
       arrows: 'to',
       label: edge.qualified ? '' : `${edge.operation || 'ambigu'} · ${edge.date || ''}`,
       font: { size: 10, color: edge.qualified ? '#68778c' : '#9d2030' },
-      title: `<strong>${esc(edge.operation || 'événement')}</strong><br>${esc(edge.date || 'date inconnue')}<br><code>${esc(edge.event_uri || '')}</code><br>${edge.qualified ? 'qualifiée' : 'ambiguë / non probante'}`,
+      title: `<strong>${esc(edge.operation || 'événement')}</strong><br>${esc(edge.date || 'date inconnue')}<br>${edge.department_change ? `Transfert interdépartemental : ${esc(edge.department_change)}<br>` : ''}<code>${esc(edge.event_uri || '')}</code><br>${edge.qualified ? 'qualifiée' : 'ambiguë / non probante'}`,
     }));
     state.network.setOptions(graphOptions());
     state.network.setData({ nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) });

@@ -15,7 +15,10 @@ from rnipp_geo_data_collector.contours.acquisition import (
     write_response_manifest,
 )
 from rnipp_geo_data_collector.contours.entities import EntityCatalog
-from rnipp_geo_data_collector.contours.history import make_historical_proposals
+from rnipp_geo_data_collector.contours.history import (
+    build_event_model,
+    make_historical_proposals,
+)
 from rnipp_geo_data_collector.contours.model import (
     DEFAULT_RULES_VERSION,
     cog_row_hash,
@@ -561,18 +564,58 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(proposal["evidence_level"], "none")
         self.assertEqual(json.loads(proposal["candidate_ids"]), [])
 
-    def test_cross_type_and_many_to_many_are_not_proofs(self) -> None:
+    def test_cross_type_events_do_not_create_mixed_edges(self) -> None:
         source = entity("source", end="2001-01-01", end_event="event")
         target = entity("target", entity_type="departements", start="2001-01-01", start_event="event")
         catalog = EntityCatalog(rows=(source, target), metadata={})
+        model = build_event_model(catalog)
+        self.assertEqual(model.edges, [])
+        self.assertTrue(any(issue["code"] == "inter_type_event" for issue in model.issues))
+
         proposals, _ = make_historical_proposals(catalog, [])
         proposal = next(row for row in proposals if row["entity_key"] == "source")
         self.assertEqual(proposal["operation"], "changement_de_statut")
         self.assertEqual(proposal["status"], "needs_review")
 
-        other = entity("other", start="2001-01-01", start_event="event")
+    def test_mixed_event_keeps_qualified_same_type_edges(self) -> None:
+        former = entity("former", code="44060", end="2001-01-01", end_event="event")
+        successor = entity("successor", code="49382", start="2001-01-01", start_event="event")
+        old_department = entity(
+            "old_department",
+            entity_type="departements",
+            code="44",
+            end="2001-01-01",
+            end_event="event",
+        )
+        new_department = entity(
+            "new_department",
+            entity_type="departements",
+            code="44",
+            start="2001-01-01",
+            start_event="event",
+        )
+        catalog = EntityCatalog(rows=(former, successor, old_department, new_department), metadata={})
+        model = build_event_model(catalog)
+        self.assertEqual(
+            [(edge.source_key, edge.target_key, edge.operation, edge.qualified) for edge in model.edges],
+            [
+                ("former", "successor", "renaming", True),
+                ("old_department", "new_department", "continuity", True),
+            ],
+        )
+        self.assertTrue(all(edge.source_key.startswith(("former", "old_department")) for edge in model.edges))
+
+    def test_many_to_many_same_type_events_are_not_proofs(self) -> None:
+        source = entity("source", end="2001-01-01", end_event="event")
         second_source = entity("source2", end="2001-01-01", end_event="event")
+        target = entity("target", start="2001-01-01", start_event="event")
+        other = entity("other", start="2001-01-01", start_event="event")
         catalog = EntityCatalog(rows=(source, second_source, target, other), metadata={})
+        model = build_event_model(catalog)
+        self.assertEqual(len(model.edges), 4)
+        self.assertTrue(all(edge.operation == "unknown" and not edge.qualified for edge in model.edges))
+        self.assertTrue(any(issue["code"] == "ambiguous_event" for issue in model.issues))
+
         proposals, issues = make_historical_proposals(catalog, [])
         proposal = next(row for row in proposals if row["entity_key"] == "source")
         self.assertEqual(proposal["operation"], "unknown")
