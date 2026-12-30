@@ -14,6 +14,21 @@ python -m pip install --upgrade pip
 python -m pip install poetry
 poetry install
 
+# Pré-installer les extensions DuckDB chargées par utils/duckdb.py
+# (icu, json, spatial). `poetry run python` garantit d'utiliser la version
+# de DuckDB installée par Poetry ; DuckDB stocke alors les binaires dans
+# ~/.duckdb/extensions/v<version>/<plateforme>/, compatibles avec cette version.
+poetry run python - <<'PY' || exit 1
+import duckdb
+
+print(f"Installation des extensions DuckDB pour la version {duckdb.__version__}")
+con = duckdb.connect()
+for extension in ("icu", "json", "spatial"):
+    con.install_extension(extension)
+    con.load_extension(extension)
+con.close()
+PY
+
 mkdir -p ./raw-data
 aws s3 cp --recursive s3://shz42c/geo/cache/ ./raw-data/
 
