@@ -21,6 +21,14 @@ SOURCE_STEP_RAW_DIRS = {
     "geoboundaries": "10_processing/raw",
 }
 
+# Derived, content-addressed caches produced during a run (geometry checks,
+# ...), kept apart from the raw acquisition directories.  ``collect`` writes
+# them below ``_derived_cache/`` inside the working directory; the ``cache``
+# command exports that directory as ``derived/`` inside the cache; a later
+# ``collect`` run reads them back from ``<offline-data-directory>/derived/``.
+DERIVED_CACHE_SUBDIR = Path("_derived_cache")
+DERIVED_CACHE_EXPORT_DIR = Path("derived")
+
 
 class _OutputPathsWithRaw(Protocol):
     @property

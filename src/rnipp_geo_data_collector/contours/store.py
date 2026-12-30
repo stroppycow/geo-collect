@@ -46,6 +46,7 @@ def create_candidate_table(
 
     table = _identifier(table_name)
     connection.execute(f"DROP TABLE IF EXISTS {table}")
+    connection.execute(f"DROP TABLE IF EXISTS {_canonical_seen_table(table)}")
     connection.execute(
         f"""
         CREATE TABLE {table} (
@@ -162,6 +163,12 @@ def insert_candidate_rows_sql(
     )
 
 
+def _canonical_seen_table(table: str) -> str:
+    """Name of the per-table bookkeeping table of canonicalized identities."""
+
+    return f"{table}_canonical_seen"
+
+
 def canonicalize_candidate_table(
     connection: duckdb.DuckDBPyConnection,
     table_name: str = "contour_candidates",
@@ -173,6 +180,21 @@ def canonicalize_candidate_table(
     representations would make the same contour produce different IDs.
     Recompute the binary hash and the deterministic candidate bindings in a
     single idempotent pass before writing the candidate table.
+
+    The pass is incremental: a bookkeeping table (``<table>_canonical_seen``,
+    dropped and rebuilt with the candidate table) remembers, for every
+    candidate identity already canonicalized, the ``derivation`` and
+    ``geometry_hash`` it was computed from.  Only rows whose identity may
+    have changed are recomputed — new rows, rows whose ``derivation`` was
+    rewritten in place (historical deductions), rows whose ``geometry_hash``
+    changed, rows still missing a default (``status``/``approximation``/
+    ``candidate_hash``) and rows never seen.  ``derivation`` is the only
+    identity field the pipeline mutates in place; every other identity
+    change goes through INSERT/DELETE, and a new row is always recomputed.
+    The recomputation itself is unchanged: the same deterministic
+    ``make_candidate`` bindings, with the same exact-duplicate removal, and
+    the updates are applied as one batched statement instead of one
+    ``UPDATE`` per row.
     """
 
     table = _identifier(table_name)
@@ -182,15 +204,32 @@ def canonicalize_candidate_table(
     if is_table is None or not is_table[0]:
         return
     non_geometry = [name for name in CANDIDATE_FIELD_NAMES if name != "geometry"]
+    seen = _canonical_seen_table(table)
+    connection.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {seen} (
+            candidate_id VARCHAR PRIMARY KEY,
+            derivation VARCHAR,
+            geometry_hash VARCHAR
+        )
+        """
+    )
     result = connection.execute(
         f"""
         SELECT
-            rowid,
-            {', '.join(non_geometry)},
-            CASE WHEN geometry IS NULL THEN NULL
-                 ELSE sha256(ST_AsBinary(geometry)) END AS canonical_geometry_hash
-        FROM {table}
-        ORDER BY rowid
+            c.rowid,
+            {", ".join(f"c.{name}" for name in non_geometry)},
+            CASE WHEN c.geometry IS NULL THEN NULL
+                 ELSE sha256(ST_AsBinary(c.geometry)) END AS canonical_geometry_hash
+        FROM {table} c
+        LEFT JOIN {seen} s ON s.candidate_id = c.candidate_id
+        WHERE c.candidate_hash IS NULL
+           OR s.candidate_id IS NULL
+           OR s.derivation IS DISTINCT FROM c.derivation
+           OR s.geometry_hash IS DISTINCT FROM c.geometry_hash
+           OR c.status IS NULL
+           OR c.approximation IS NULL
+        ORDER BY c.rowid
         """
     )
     names = ["rowid", *non_geometry, "canonical_geometry_hash"]
@@ -202,7 +241,7 @@ def canonicalize_candidate_table(
         "approximation",
     )
     updates: list[list[Any]] = []
-    duplicate_rowids: list[list[Any]] = []
+    duplicate_rowids: list[int] = []
     seen_ids: set[str] = set()
     for values in result.fetchall():
         row = dict(zip(names, values, strict=True))
@@ -214,25 +253,83 @@ def canonicalize_candidate_table(
         if candidate_id in seen_ids:
             # Exact duplicate identities are the same candidate, not two
             # geometries to be silently merged.
-            duplicate_rowids.append([rowid])
+            duplicate_rowids.append(int(rowid))
             continue
         seen_ids.add(candidate_id)
         updates.append(
-            [canonical.get(name) for name in identity_columns] + [rowid]
+            [canonical.get(name) for name in identity_columns]
+            + [rowid, row.get("derivation")]
         )
     if updates:
-        connection.executemany(
+        stage = f"{table}_canonical_stage"
+        connection.execute(f"DROP TABLE IF EXISTS {stage}")
+        connection.execute(
+            f"""
+            CREATE TEMPORARY TABLE {stage} (
+                rowid BIGINT,
+                geometry_hash VARCHAR,
+                candidate_id VARCHAR,
+                candidate_hash VARCHAR,
+                status VARCHAR,
+                approximation BOOLEAN,
+                derivation VARCHAR
+            )
+            """
+        )
+        # One batched INSERT (parallel UNNEST of the column lists) instead of
+        # one prepared statement per row: the per-row executemany dominated
+        # the canonicalization cost on large candidate tables.
+        # Each staged row holds the identity columns, then the rowid and the
+        # derivation the bindings were canonicalized from.
+        identity_count = len(identity_columns)
+        staged: list[list[Any]] = (
+            [[update[identity_count] for update in updates]]
+            + [
+                [update[column] for update in updates]
+                for column in range(identity_count)
+            ]
+            + [[update[identity_count + 1] for update in updates]]
+        )
+        connection.execute(
+            f"""
+            INSERT INTO {stage}
+            SELECT
+                UNNEST($1::BIGINT[]),
+                UNNEST($2::VARCHAR[]),
+                UNNEST($3::VARCHAR[]),
+                UNNEST($4::VARCHAR[]),
+                UNNEST($5::VARCHAR[]),
+                UNNEST($6::BOOLEAN[]),
+                UNNEST($7::VARCHAR[])
+            """,
+            staged,
+        )
+        connection.execute(
             f"""
             UPDATE {table}
-            SET geometry_hash = ?, candidate_id = ?, candidate_hash = ?,
-                status = ?, approximation = ?
-            WHERE rowid = ?
-            """,
-            updates,
+            SET geometry_hash = {stage}.geometry_hash,
+                candidate_id = {stage}.candidate_id,
+                candidate_hash = {stage}.candidate_hash,
+                status = {stage}.status,
+                approximation = {stage}.approximation
+            FROM {stage}
+            WHERE {table}.rowid = {stage}.rowid
+            """
         )
+        connection.execute(
+            f"DELETE FROM {seen} WHERE candidate_id IN (SELECT candidate_id FROM {stage})"
+        )
+        connection.execute(
+            f"""
+            INSERT INTO {seen}
+            SELECT candidate_id, derivation, geometry_hash FROM {stage}
+            """
+        )
+        connection.execute(f"DROP TABLE IF EXISTS {stage}")
     if duplicate_rowids:
-        connection.executemany(
-            f"DELETE FROM {table} WHERE rowid = ?", duplicate_rowids
+        connection.execute(
+            f"DELETE FROM {table} WHERE rowid IN (SELECT UNNEST($1::BIGINT[]))",
+            [duplicate_rowids],
         )
 
 

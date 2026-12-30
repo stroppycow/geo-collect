@@ -7,6 +7,11 @@ import duckdb
 
 from .acquisition.config import AcquisitionConfig, ErrorHandlerConfig
 from .contours.entities import CHAIN_REGISTRY_KEYS, IDENTITY_REGISTRY_KEYS
+from .contours.geometry_checks import (
+    GEOMETRY_CHECKS_CACHE_SUBDIR,
+    preload_geometry_check_cache,
+    save_geometry_check_cache,
+)
 from .contours.history import build_historical_contour_proposals
 from .contours.materialize import materialize_validated_contours
 from .contours.model import DEFAULT_RULES_VERSION, file_hash, stable_hash
@@ -43,7 +48,11 @@ from .processings.tunisia_protectorate_geometries import (
 )
 from .utils.duckdb import init_duckdb_connection
 from .utils.logging import configure_logging
-from .utils.offline import SOURCE_STEP_RAW_DIRS
+from .utils.offline import (
+    DERIVED_CACHE_EXPORT_DIR,
+    DERIVED_CACHE_SUBDIR,
+    SOURCE_STEP_RAW_DIRS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -642,6 +651,18 @@ def collect_geo_data(
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build the foreign-territories candidates: {e}")
 
+    # The derived geometry-checks cache is read-only input for the contour
+    # steps: a missing, stale or corrupt cache is simply recomputed (never
+    # an error, even in strict offline mode).  The cache updated by this run
+    # is exported below the working directory for the ``cache`` command.
+    if offline_data_directory_path is not None:
+        preload_geometry_check_cache(
+            duckdb_connection,
+            offline_data_directory_path
+            / DERIVED_CACHE_EXPORT_DIR
+            / GEOMETRY_CHECKS_CACHE_SUBDIR,
+        )
+
     # Step 09b — recursive Voronoi orchestration (rule R4).  It closes the
     # deterministic rules in memory, acquires the OSM seeds for the remaining
     # historical fusions and exports rule candidates for step 16.  It is an
@@ -730,6 +751,18 @@ def collect_geo_data(
         _close_duckdb_connection(duckdb_connection)
         logger.error(f"Failed to materialize validated contours: {e}")
         raise RuntimeError(f"Failed to materialize validated contours: {e}") from e
+
+    # Export the geometry-checks cache of this run for the ``cache`` command,
+    # which archives it under <cache>/derived/ for the next offline run.  A
+    # cache export problem must never fail the run: the next run simply
+    # recomputes the checks it is missing.
+    try:
+        cache_directory = (
+            working_directory_path / DERIVED_CACHE_SUBDIR / GEOMETRY_CHECKS_CACHE_SUBDIR
+        )
+        save_geometry_check_cache(duckdb_connection, cache_directory)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Derived geometry-checks cache was not exported: {e}")
 
     try:
         duckdb_connection.close()

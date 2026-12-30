@@ -131,7 +131,10 @@ sources (not after the processing order):
 │                  # (older caches keep them under overpass/)
 ├── openhistoricalmap/
 │                  # <request-hash>.json + <request-hash>.manifest.json
-└── geoboundaries/ # geoBoundaries-<ISO3>-<LEVEL>.geojson (MAR ADM0 + ADM2, TUN ADM0, DZA ADM0)
+├── geoboundaries/ # geoBoundaries-<ISO3>-<LEVEL>.geojson (MAR ADM0 + ADM2, TUN ADM0, DZA ADM0)
+└── derived/       # run-derived caches (optional): contours/geometry_checks/
+                   # (manifest.json + geometry_checks.parquet), read back by the
+                   # contour steps; versioned, ignored and recomputed when stale
 ```
 
 **2. Pipeline layout** — the working directory shape produced by `collect`:
@@ -280,9 +283,14 @@ INSEE, 02 LaPoste, 06 Admin Express, 08 Overpass, 09 OHM, 10 geoBoundaries) — 
 `<dest>/overpass/`, `<dest>/qlever/`, `<dest>/openhistoricalmap/`,
 `<dest>/geoboundaries/`). The QLever fallback responses cached in
 `08_processing/raw/` are exported under `<dest>/qlever/`, apart from the
-Overpass ones. Intermediate
-computation artefacts are **not** stored: the cache is small and feeds the
-[offline mode](#offline-mode) directly. The backend is chosen by the
+Overpass ones. The run-derived caches of the working directory's
+`_derived_cache/` (the versioned geometry-checks metadata the contour steps
+reuse — not acquisition responses, not intermediate computation artefacts)
+are exported under `<dest>/derived/` when present, so replacing a cache
+never drops them; a later `collect` run reads them back through
+`--offline-data-directory` and ignores (recomputes) one written by another
+DuckDB/spatial build or one that fails its manifest hash. The cache feeds
+the [offline mode](#offline-mode) directly. The backend is chosen by the
 `--destination` scheme: a plain path is local, `s3://bucket/prefix` targets
 S3 (or any S3-compatible store via `--s3-endpoint-url`). Sources whose raw
 directory is missing or empty are skipped (logged); a working directory

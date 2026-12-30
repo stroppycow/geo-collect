@@ -736,8 +736,11 @@ def build_recursive_commune_contours(
         duckdb_connection, current_stored_data, "contour_candidates_french_communes"
     )
     _ingest_partitions(duckdb_connection, current_stored_data)
-    validate_candidate_geometries(duckdb_connection)
+    # Canonicalize before validating so the geometry hashes key the
+    # geometry-checks cache (see resolution.validate_candidate_geometries);
+    # the two orders are equivalent for the resulting table state.
     canonicalize_candidate_table(duckdb_connection, CANDIDATE_TABLE)
+    validate_candidate_geometries(duckdb_connection)
     decisions = list(
         merge_review_decisions(
             load_review_decisions(review_file, rules_version=rules_version),

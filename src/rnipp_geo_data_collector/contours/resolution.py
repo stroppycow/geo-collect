@@ -39,6 +39,7 @@ from .entities import (
     load_entity_catalog,
     validate_catalog,
 )
+from .geometry_checks import CHECKS_TABLE, ensure_geometry_checks
 from .model import (
     CANDIDATE_FIELD_NAMES,
     DEFAULT_RULES_VERSION,
@@ -934,33 +935,83 @@ def _ingest_partitions(
 
 
 def validate_candidate_geometries(connection: duckdb.DuckDBPyConnection) -> None:
-    """Mark invalid candidates for review; never repair them silently."""
+    """Mark invalid candidates for review; never repair them silently.
 
+    The validity checks come from the content-addressed geometry-checks
+    cache (see :mod:`rnipp_geo_data_collector.contours.geometry_checks`):
+    ``ST_IsValid``/``ST_IsEmpty`` are computed once per distinct geometry
+    and reused across passes and runs.  Rows without a geometry hash —
+    not canonicalized yet — fall back to the direct checks.  The UPDATE is
+    issued unconditionally on every call, appending the review reason again
+    on rows a previous call already flagged: the historical semantics, kept
+    so the review reports stay byte-identical.
+    """
+
+    ensure_geometry_checks(connection)
+    connection.execute(
+        f"""
+        UPDATE contour_candidates
+        SET status = 'invalid',
+            review_reason = concat_ws('; ', review_reason, 'invalid or empty OGC geometry')
+        FROM {CHECKS_TABLE} checks
+        WHERE checks.geometry_hash = contour_candidates.geometry_hash
+          AND contour_candidates.geometry IS NOT NULL
+          AND NOT (checks.is_valid AND NOT checks.is_empty)
+        """
+    )
     connection.execute(
         """
         UPDATE contour_candidates
         SET status = 'invalid',
             review_reason = concat_ws('; ', review_reason, 'invalid or empty OGC geometry')
         WHERE geometry IS NOT NULL
+          AND geometry_hash IS NULL
           AND (NOT ST_IsValid(geometry) OR ST_IsEmpty(geometry))
         """
     )
 
 
 def load_candidate_info(connection: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
-    """Read candidate metadata and spatial checks without fetching geometries."""
+    """Read candidate metadata and spatial checks without fetching geometries.
 
+    The spatial checks are read from the content-addressed geometry-checks
+    cache (see :mod:`rnipp_geo_data_collector.contours.geometry_checks`)
+    instead of being recomputed on every call; rows without a geometry hash
+    fall back to the direct checks, so the result is identical to computing
+    ``ST_IsValid``/``ST_IsEmpty``/``ST_CRS``/``ST_GeometryType`` per row.
+    """
+
+    ensure_geometry_checks(connection)
     columns = [name for name in CANDIDATE_FIELD_NAMES if name != "geometry"]
+    selected = ", ".join(f"contour_candidates.{name}" for name in columns)
     result = connection.execute(
         f"""
         SELECT
-            {', '.join(columns)},
-            geometry IS NOT NULL AS geometry_present,
-            CASE WHEN geometry IS NULL THEN NULL ELSE ST_IsValid(geometry) END AS geometry_valid,
-            CASE WHEN geometry IS NULL THEN NULL ELSE ST_IsEmpty(geometry) END AS geometry_empty,
-            CASE WHEN geometry IS NULL THEN NULL ELSE ST_CRS(geometry) END AS crs,
-            CASE WHEN geometry IS NULL THEN NULL ELSE ST_GeometryType(geometry) END AS geometry_type
+            {selected},
+            contour_candidates.geometry IS NOT NULL AS geometry_present,
+            CASE
+                WHEN contour_candidates.geometry IS NULL THEN NULL
+                WHEN contour_candidates.geometry_hash IS NOT NULL THEN checks.is_valid
+                ELSE ST_IsValid(contour_candidates.geometry)
+            END AS geometry_valid,
+            CASE
+                WHEN contour_candidates.geometry IS NULL THEN NULL
+                WHEN contour_candidates.geometry_hash IS NOT NULL THEN checks.is_empty
+                ELSE ST_IsEmpty(contour_candidates.geometry)
+            END AS geometry_empty,
+            CASE
+                WHEN contour_candidates.geometry IS NULL THEN NULL
+                WHEN contour_candidates.geometry_hash IS NOT NULL THEN checks.crs
+                ELSE ST_CRS(contour_candidates.geometry)
+            END AS crs,
+            CASE
+                WHEN contour_candidates.geometry IS NULL THEN NULL
+                WHEN contour_candidates.geometry_hash IS NOT NULL THEN checks.geometry_type
+                ELSE ST_GeometryType(contour_candidates.geometry)
+            END AS geometry_type
         FROM contour_candidates
+        LEFT JOIN {CHECKS_TABLE} checks
+            ON checks.geometry_hash = contour_candidates.geometry_hash
         ORDER BY candidate_id
         """
     )
@@ -1198,8 +1249,13 @@ def resolve_contour_candidates(
         "contour_candidates_recursive_voronoi",
     )
     _ingest_partitions(duckdb_connection, current_stored_data)
-    validate_candidate_geometries(duckdb_connection)
+    # Canonicalize before validating: the canonicalization fills the
+    # geometry hashes the geometry-checks cache is keyed by, so the
+    # validation reads the checks instead of recomputing ST_IsValid on the
+    # whole table.  The two orders are equivalent — make_candidate keeps an
+    # existing status, and the validation only ever sets 'invalid'.
     canonicalize_candidate_table(duckdb_connection, "contour_candidates")
+    validate_candidate_geometries(duckdb_connection)
     current_decisions = load_review_decisions(
         review_file, rules_version=rules_version
     )

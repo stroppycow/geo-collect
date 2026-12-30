@@ -292,16 +292,30 @@ raw-data/
 ├── openhistoricalmap/                  # OHM responses and manifests (optional)
 │   └── <request-hash>.json
 │   └── <request-hash>.manifest.json
-└── geoboundaries/                      # geoBoundaries releases (optional)
-    ├── geoBoundaries-MAR-ADM0.geojson
-    ├── geoBoundaries-MAR-ADM2.geojson
-    └── geoBoundaries-TUN-ADM0.geojson
+├── geoboundaries/                      # geoBoundaries releases (optional)
+│   ├── geoBoundaries-MAR-ADM0.geojson
+│   ├── geoBoundaries-MAR-ADM2.geojson
+│   └── geoBoundaries-TUN-ADM0.geojson
+└── derived/                            # run-derived caches (optional)
+    └── contours/
+        └── geometry_checks/            # versioned geometry-check metadata
+            ├── manifest.json
+            └── geometry_checks.parquet
 ```
 
 French-commune `place_seed` responses also use `08_processing/raw/` in the
 pipeline layout. A `raw-data` directory is reusable only when the request,
 target and COG hashes match a valid manifest; otherwise strict offline mode
 records an acquisition error instead of inventing a contour.
+
+The optional `derived/` directory holds **run-derived caches** — today the
+geometry-checks metadata the contour steps (09b, 16, 17, 18) reuse to avoid
+recomputing `ST_IsValid`/`ST_IsEmpty` on every pass. It is written by the
+`cache` command from the working directory's `_derived_cache/`, read back by
+`collect` through `--offline-data-directory`, and versioned: a cache written
+by another DuckDB/spatial build is ignored and recomputed. A missing or
+corrupt `derived/` directory is never an error — the checks are simply
+recomputed.
 
 **2. Pipeline layout** — the working-directory shape produced by `collect`:
 `01_processing/raw/` feeds `insee`, `02_processing/raw/` feeds `laposte`,
@@ -551,8 +565,11 @@ including response manifests) — to a
 (`<dest>/insee/`, `<dest>/laposte/`, `<dest>/adminexpress/`,
 `<dest>/overpass/`, `<dest>/qlever/`, `<dest>/openhistoricalmap/`,
 `<dest>/geoboundaries/`). The QLever fallback responses of step 08 are
-exported under `<dest>/qlever/`, apart from the Overpass ones. Intermediate
-computation artefacts are **not** stored: the cache is small and feeds the
+exported under `<dest>/qlever/`, apart from the Overpass ones. The
+run-derived caches of the working directory's `_derived_cache/` (the
+versioned geometry-checks metadata — not acquisition responses, not
+intermediate computation artefacts) are exported under `<dest>/derived/`, so
+replacing a cache never drops them. The cache feeds the
 [offline mode](#offline-mode) directly:
 
 ```bash
@@ -589,6 +606,10 @@ geo_data_collector cache \
   file) are **not** exported — a cache never propagates a failure. Offline
   replay reports a plain cache miss for those requests (same outcome as
   before); cache-first or online mode simply retries them.
+- **Derived caches**: `_derived_cache/` is exported under `<dest>/derived/`
+  when present (a working directory without one simply exports nothing
+  extra). A later `collect --offline-data-directory <dest>` reads it back;
+  a stale or corrupt derived cache is ignored and recomputed.
 
 The cache feeds the offline mode as-is:
 

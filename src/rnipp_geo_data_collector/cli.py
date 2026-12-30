@@ -170,8 +170,9 @@ def cmd_cache(
         "('s3://bucket/prefix'). The raw files of each source (steps 01, 02, "
         "06, 08, 09, 10) are exported in the canonical offline layout "
         "(<dest>/insee/, <dest>/laposte/, <dest>/adminexpress/, "
-        "<dest>/overpass/, <dest>/openhistoricalmap/, <dest>/geoboundaries/), ready for "
-        "--offline-data-directory. Failed acquisitions (error response "
+        "<dest>/overpass/, <dest>/openhistoricalmap/, <dest>/geoboundaries/), "
+        "together with the run-derived caches under <dest>/derived/, ready "
+        "for --offline-data-directory. Failed acquisitions (error response "
         "manifests and their raw file) are not exported. Existing content "
         "is completely removed and replaced (confirmation prompt unless "
         "--force)",

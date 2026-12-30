@@ -8,7 +8,10 @@ bucket/prefix (``s3://bucket/prefix``), in the canonical offline layout
 (``<dest>/insee/``, ``<dest>/laposte/``, ``<dest>/adminexpress/``,
 ``<dest>/overpass/``, ``<dest>/qlever/`` (the OSM fallback responses, kept
 apart from the Overpass ones), ``<dest>/openhistoricalmap/``,
-``<dest>/geoboundaries/``). The result can be fed back
+``<dest>/geoboundaries/``). The run-derived caches of ``_derived_cache/``
+(the versioned geometry-checks metadata, not acquisition responses) are
+exported under ``<dest>/derived/`` so that ``cache --force`` never drops
+them. The result can be fed back
 to ``collect`` through ``--offline-data-directory`` as-is. The
 :func:`restore_cache` entry point does the reverse for an S3 cache: it
 materialises it into a local directory.
@@ -34,7 +37,11 @@ from typing import Any
 import typer
 
 from ..utils.logging import configure_logging
-from ..utils.offline import SOURCE_STEP_RAW_DIRS
+from ..utils.offline import (
+    DERIVED_CACHE_EXPORT_DIR,
+    DERIVED_CACHE_SUBDIR,
+    SOURCE_STEP_RAW_DIRS,
+)
 from .content import ContentSummary, RawFile, format_size
 from .local import LocalDestination, copy_local_tree
 from .s3 import S3Destination
@@ -256,6 +263,34 @@ def _route_raw_files(
     return routed
 
 
+def _collect_derived_files(working_directory: Path) -> list[RawFile]:
+    """Collect the run-derived cache files of the working directory.
+
+    The derived caches (``_derived_cache/``: geometry-checks metadata, …)
+    are exported under ``derived/`` inside the cache, apart from the raw
+    acquisition directories, and read back by a later ``collect`` run
+    through ``--offline-data-directory``.  A working directory without a
+    derived cache simply exports nothing extra.
+    """
+
+    derived_dir = working_directory / DERIVED_CACHE_SUBDIR
+    if not derived_dir.is_dir():
+        return []
+    derived_files = sorted(path for path in derived_dir.rglob("*") if path.is_file())
+    if not derived_files:
+        return []
+    logger.info(
+        f"Derived cache: exporting {len(derived_files)} file(s) from {derived_dir}"
+    )
+    return [
+        (
+            path,
+            f"{DERIVED_CACHE_EXPORT_DIR}/{path.relative_to(derived_dir).as_posix()}",
+        )
+        for path in derived_files
+    ]
+
+
 def _collect_raw_files(working_directory: Path) -> list[RawFile]:
     """Collect the raw files of every present acquisition source.
 
@@ -268,7 +303,8 @@ def _collect_raw_files(working_directory: Path) -> list[RawFile]:
     Returns ``(file, relative path)`` pairs in the canonical offline layout
     (``<source>/<filename>``).  The ``overpass`` step is the exception: its
     QLever fallback responses are exported under ``qlever/`` and the Overpass
-    ones under ``overpass/``.
+    ones under ``overpass/``.  The run-derived caches of ``_derived_cache/``
+    are appended under ``derived/`` (absent when the run produced none).
     """
     files: list[RawFile] = []
     for source, step_raw in SOURCE_STEP_RAW_DIRS.items():
@@ -315,6 +351,7 @@ def _collect_raw_files(working_directory: Path) -> list[RawFile]:
             + ", ".join(SOURCE_STEP_RAW_DIRS.values())
             + ")"
         )
+    files.extend(_collect_derived_files(working_directory))
     return files
 
 
@@ -342,7 +379,9 @@ def cache_raw_data(
     ``<destination>/geoboundaries/``), ready to be fed back to ``collect``
     through ``--offline-data-directory``. The QLever fallback responses of
     step 08 are exported under ``<destination>/qlever/``, apart from the
-    Overpass ones. Failed acquisitions are not
+    Overpass ones. The run-derived caches of ``_derived_cache/`` (versioned
+    geometry-checks metadata) are exported under ``<destination>/derived/``,
+    so replacing the cache never drops them. Failed acquisitions are not
     exported: response manifests carrying a non-empty ``error`` field (and
     their paired raw response file) are left behind, so the cache never
     propagates a failure.
