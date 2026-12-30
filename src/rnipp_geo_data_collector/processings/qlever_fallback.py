@@ -180,7 +180,11 @@ def build_qlever_place_query(names: list[str]) -> str:
     """SPARQL equivalent of the French-commune place-seed query: the
     ``place=city|town|village|hamlet|quarter`` nodes whose ``name`` matches
     one of the label spellings.  The target-commune bbox is applied
-    client-side on the returned POINT WKT (see :func:`convert_place_response`)."""
+    client-side on the returned POINT WKT (see :func:`convert_place_response`).
+
+    The node geometry is selected through its own predicate (``?wkt`` must be
+    bound in the WHERE clause, or every row comes back without coordinates
+    and the converter drops the whole response)."""
     variants = set().union(*(_name_query_variants(name) for name in names))
     return (
         f"{_SPARQL_PREFIXES}\n"
@@ -190,6 +194,7 @@ def build_qlever_place_query(names: list[str]) -> str:
         "        osmkey:place ?place ;\n"
         f"        a <{_OSM_NODE_CLASS}> .\n"
         "  OPTIONAL { ?node osmkey:ref:INSEE ?insee }\n"
+        "  OPTIONAL { ?node geo:hasGeometry/geo:asWKT ?wkt }\n"
         '  FILTER(?place IN ("city", "town", "village", "hamlet", "quarter"))\n'
         "}"
     )

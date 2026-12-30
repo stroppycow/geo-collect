@@ -104,6 +104,14 @@ class QueryBuilderTests(unittest.TestCase):
         self.assertIn("a <https://www.openstreetmap.org/node>", query)
         self.assertIn('FILTER(?place IN ("city", "town", "village", "hamlet", "quarter"))', query)
 
+    def test_place_query_binds_the_node_geometry(self) -> None:
+        # Regression: an unbound ?wkt makes every row come back without
+        # coordinates, and convert_place_response then drops the whole
+        # place-seed response (Sailly-Achâtel Voronoi seeds).
+        query = build_qlever_place_query(["Sailly", "Achâtel"])
+        self.assertIn("OPTIONAL { ?node geo:hasGeometry/geo:asWKT ?wkt }", query)
+        self.assertIn("SELECT ?node ?name ?place ?insee ?wkt", query)
+
     def test_string_literals_are_escaped(self) -> None:
         query = build_qlever_ref_insee_query(['01"001\\'])
         self.assertIn('"01\\"001\\\\"', query)
