@@ -13,14 +13,23 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Callable
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
 from ..acquisition.config import AcquisitionConfig
+from ..contours.deduction import (
+    ASSOCIATED_GAP_TOLERANCE,
+    _event_groups,
+    _target_period,
+)
 from ..contours.entities import (
     EntityCatalog,
     create_entity_table,
@@ -39,9 +48,23 @@ from ..contours.store import (
 )
 from ..metadata import GeoParquetFileMetadata, InfoCurrentStoredData
 from ..utils.labels import normalize_label
+from .cadastre_contours import (
+    CADASTRE_MATCH_METHOD,
+    CADASTRE_MATCH_SCORE,
+    CADASTRE_SEED_SOURCE,
+    CadastrePlan,
+    CadastreSections,
+    CommuneLineage,
+    build_cadastre_partitions,
+    use_cadastre_cells,
+)
 from .osm_candidates import _load_or_fetch_response
 from .osm_geometry_merge import _escape_regex, _name_query_variants, _new_session
-from .qlever_fallback import QleverRequest, build_qlever_place_query
+from .qlever_fallback import (
+    QleverRequest,
+    build_qlever_place_query,
+    build_qlever_place_supplement_query,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +77,10 @@ ALLOWED_CRS = {4326, "4326", "EPSG:4326", "OGC:CRS84"}
 VORONOI_AREA_TOLERANCE_M2 = 1.0
 VORONOI_AREA_RELATIVE_TOLERANCE = 1e-6
 VORONOI_OVERLAP_TOLERANCE_M2 = 1.0
+PRIMARY_PLACE_TYPES = ("city", "town", "village", "hamlet", "quarter")
+# Lesser places, searched only by the supplementary request and used only when
+# no primary place matches: a former seat may survive as a mere locality.
+MINOR_PLACE_TYPES = ("suburb", "neighbourhood", "isolated_dwelling", "locality")
 
 
 @dataclass(frozen=True)
@@ -84,6 +111,20 @@ class GroupPlan:
     ambiguous_sources: tuple[str, ...]
     mode: str
     reason: str
+    # Associated contours exported as rule-R1 evidence (entity key -> cleabs).
+    # They are carved out of the Voronoi target instead of being partitioned.
+    reserved: dict[str, str] = field(default_factory=dict)
+    # Associated contours of the communes a predecessor absorbed before this
+    # fusion (entity key -> cleabs), completing its own associated contour.
+    absorbed: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def unknown_sources(self) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            source
+            for source in self.sources
+            if source["entity_key"] not in self.reserved
+        )
 
 
 @dataclass(frozen=True)
@@ -96,12 +137,15 @@ class PlaceSeedRequest:
     a resolved historical target contour (the recursive rule R4).  ``None``
     means no target contour exists, and the request is skipped without a
     network attempt.  ``sources`` carry ``entity_key`` and ``label``: OSM node
-    names are matched against those labels.
+    names are matched against those labels.  ``target_code`` is the INSEE code
+    whose OSM relation provides the ``admin_centre`` of the supplementary
+    request.
     """
 
     plan_id: str
     target_geometry_sql: str | None
     sources: tuple[dict[str, Any], ...]
+    target_code: str | None = None
 
 
 def _fusion_groups(catalog: EntityCatalog) -> list[FusionGroup]:
@@ -332,7 +376,99 @@ def _plan_groups(
                 reason=reason,
             )
         )
+    for (plan_id, entity_key), cleabs in _absorbed_matches(
+        catalog, plans, associated
+    ).items():
+        next(p for p in plans if p.group.plan_id == plan_id).absorbed[entity_key] = cleabs
     return plans
+
+
+def _absorbed_matches(
+    catalog: EntityCatalog, plans: list[GroupPlan], associated: list[dict[str, Any]]
+) -> dict[tuple[str, str], list[str]]:
+    """Associated contours of the communes a predecessor absorbed earlier.
+
+    Admin Express attaches every associated commune to the current one.  When
+    a commune merged after having absorbed others, its own associated contour
+    is only its former seat: the contours of the absorbed communes complete
+    it.  Returns their ``cleabs`` by (plan, predecessor); communes that two
+    predecessors could claim are left out.
+    """
+
+    before: dict[str, set[str]] = defaultdict(set)
+    for event in _event_groups(catalog):
+        if event.operation == "division" or event.ending[0]["entity_type"] != "communes":
+            continue
+        for old, new in event.edges:
+            before[new].add(old)
+    rows = {row["entity_key"]: row for row in catalog.rows}
+    attached: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    for row in associated:
+        attached[row.get("code_insee_de_la_commune_de_rattach")].append(row)
+
+    def absorbed(key: str) -> set[tuple[str, str]]:
+        seen = {key}
+        stack = [key]
+        while stack:
+            for other in before.get(stack.pop(), set()) - seen:
+                seen.add(other)
+                stack.append(other)
+        return {
+            (str(rows[k]["insee_code"]), normalize_label(str(rows[k].get("label") or "")))
+            for k in seen
+        }
+
+    found: dict[tuple[str, str], list[str]] = {}
+    for plan in plans:
+        if plan.mode != "exact":
+            continue
+        used = {str(match["cleabs"]) for match in plan.matches.values()}
+        claims: dict[str, list[str]] = defaultdict(list)
+        for source in plan.sources:
+            identities = absorbed(source["entity_key"])
+            for row in attached[plan.target.get("insee_code")]:
+                if (
+                    str(row["cleabs"]) not in used
+                    and (
+                        str(row.get("code_insee")),
+                        normalize_label(str(row.get("nom_officiel") or "")),
+                    )
+                    in identities
+                    and _geometry_ok(row)
+                ):
+                    claims[str(row["cleabs"])].append(source["entity_key"])
+        for cleabs, keys in sorted(claims.items()):
+            if len(keys) == 1:
+                found.setdefault((plan.group.plan_id, keys[0]), []).append(cleabs)
+    return found
+
+
+def _completes_target(
+    connection: duckdb.DuckDBPyConnection, target_cleabs: str, cleabs: list[str]
+) -> bool:
+    """Whether surveyed contours tile the merged commune, within 1%."""
+
+    values = ", ".join(sql_string(value) for value in sorted(cleabs))
+    row = connection.execute(
+        f"""
+        SELECT
+            ST_Area(ST_Intersection(t.g, a.g)) / ST_Area(t.g),
+            a.total / ST_Area(t.g)
+        FROM (
+            SELECT any_value(geometrie) AS g FROM fc_communes
+            WHERE cleabs = {sql_string(target_cleabs)}
+        ) t, (
+            SELECT ST_Union_Agg(geometrie) AS g, sum(ST_Area(geometrie)) AS total
+            FROM fc_associated WHERE cleabs IN ({values})
+        ) a
+        """
+    ).fetchone()
+    return (
+        row is not None
+        and row[0] is not None
+        and row[0] >= 1 - ASSOCIATED_GAP_TOLERANCE
+        and row[1] <= 1 + ASSOCIATED_GAP_TOLERANCE
+    )
 
 
 def _candidate_count(connection: duckdb.DuckDBPyConnection) -> int:
@@ -376,10 +512,12 @@ def _insert_candidate(
     status: str = "needs_review",
     match_score: float = 1.0,
     coverage_cleabs: str | None = None,
+    period: tuple[str, Any, Any] = ("current", None, None),
 ) -> bool:
     """Insert one native-geometry candidate and report whether it was valid."""
 
     before = _candidate_count(connection)
+    source_period, source_start, source_end = period
     columns = ", ".join(CANDIDATE_FIELD_NAMES)
     graph_path = json.dumps(
         [source["entity_key"], plan.group.target_key], ensure_ascii=False
@@ -390,12 +528,16 @@ def _insert_candidate(
     # condition is re-checked with the resolved terminal contour at step 16.
     coverage_condition = ""
     if coverage_cleabs is not None:
+        target = _commune_geometry_sql(coverage_cleabs)
         coverage_condition = f"""
-          AND ST_Covers(
-                (SELECT CAST(t.geometrie AS GEOMETRY('OGC:CRS84'))
-                 FROM fc_communes t
-                 WHERE t.cleabs = {sql_string(coverage_cleabs)}),
-                g.geometry)"""
+          AND ST_Covers({target}, g.geometry)"""
+        if len(plan.sources) > 1:
+            # Admin Express sometimes repeats the merged commune's contour as
+            # its associated commune: it leaves no room for the other
+            # predecessors, so it cannot describe one of them.
+            coverage_condition += f"""
+          AND ST_Area(ST_Difference({target}, g.geometry))
+              > {VORONOI_AREA_RELATIVE_TOLERANCE} * ST_Area({target})"""
     connection.execute(
         f"""
         INSERT INTO {FRENCH_COMMUNE_CANDIDATE_TABLE} ({columns})
@@ -418,7 +560,7 @@ def _insert_candidate(
             g.cog_row_hash,
             {sql_string(source_name)} AS source,
             {sql_string(source_id)} AS source_id,
-            'current' AS source_period,
+            {sql_string(source_period)} AS source_period,
             {sql_string(match_method)} AS match_method,
             {match_score} AS match_score,
             {sql_string(status)} AS status,
@@ -434,8 +576,8 @@ def _insert_candidate(
             {sql_string(review_reason)} AS review_reason,
             {str(approximation).upper()} AS approximation,
             {sql_string(component_id)} AS component_id,
-            NULL AS source_start_date,
-            NULL AS source_end_date
+            {_date_sql(source_start)} AS source_start_date,
+            {_date_sql(source_end)} AS source_end_date
         FROM g
         WHERE g.geometry IS NOT NULL
           AND ST_IsValid(g.geometry)
@@ -447,11 +589,28 @@ def _insert_candidate(
     return after > before
 
 
+def _date_sql(value: Any) -> str:
+    if value is None or value == "":
+        return "NULL"
+    return f"CAST({sql_string(str(value)[:10])} AS DATE)"
+
+
 def _direct_geometry(cleabs: str) -> str:
     return f"""(
         SELECT CAST(a.geometrie AS GEOMETRY('OGC:CRS84'))
         FROM fc_associated a
         WHERE a.cleabs = {sql_string(cleabs)}
+    )"""
+
+
+def _associated_union(cleabs: list[str]) -> str:
+    if len(cleabs) == 1:
+        return _direct_geometry(cleabs[0])
+    values = ", ".join(sql_string(value) for value in cleabs)
+    return f"""(
+        SELECT ST_Union_Agg(CAST(a.geometrie AS GEOMETRY('OGC:CRS84')))
+        FROM fc_associated a
+        WHERE a.cleabs IN ({values})
     )"""
 
 
@@ -484,20 +643,33 @@ def _write_exact_candidates(
     report: list[dict[str, Any]] = []
     for plan in plans:
         before = _candidate_count(connection)
+        absorbed = plan.absorbed
+        if absorbed and not _completes_target(
+            connection,
+            str(plan.target_match["cleabs"]) if plan.target_match else "",
+            [str(match["cleabs"]) for match in plan.matches.values()]
+            + [value for values in absorbed.values() for value in values],
+        ):
+            absorbed = {}
         for source in plan.sources:
             match = plan.matches.get(source["entity_key"])
             if match is None:
                 continue
             cleabs = str(match["cleabs"])
-            _insert_candidate(
+            parts = [cleabs, *absorbed.get(source["entity_key"], [])]
+            associated_inserted = _insert_candidate(
                 connection,
                 plan=plan,
                 source=source,
                 source_name="adminexpress_associee_ou_deleguee",
-                source_id=cleabs,
+                source_id=",".join(parts),
                 match_method="adminexpress_associated_exact",
-                derivation="adminexpress_associated_current",
-                geometry_sql=_direct_geometry(cleabs),
+                derivation=(
+                    "adminexpress_associated_current"
+                    if len(parts) == 1
+                    else "adminexpress_associated_with_absorbed_communes"
+                ),
+                geometry_sql=_associated_union(parts),
                 source_snapshot=associated_hash,
                 source_hash=associated_hash,
                 approximation=False,
@@ -516,6 +688,8 @@ def _write_exact_candidates(
                     else None
                 ),
             )
+            if associated_inserted:
+                plan.reserved[source["entity_key"]] = cleabs
         if plan.mode == "difference" and plan.target_match is not None:
             unresolved = [
                 source
@@ -608,12 +782,71 @@ def _place_query(
     )
 
 
+def _supplementary_name_variants(label: str) -> set[str]:
+    """Spellings missing from the first request, which only knows the label's
+    own punctuation: OSM often drops the COG hyphens ("Berny sur Noye")."""
+
+    spellings = {label}
+    for old, new in (("-", " "), (" ", "-"), ("'", "\u2019"), ("\u0153", "oe")):
+        spellings |= {value.replace(old, new) for value in spellings}
+    spellings |= {
+        "".join(
+            char
+            for char in unicodedata.normalize("NFD", value)
+            if unicodedata.category(char) != "Mn"
+        )
+        for value in spellings
+    }
+    return spellings.union(*(_name_query_variants(value) for value in spellings))
+
+
+def _supplementary_place_query(
+    variants: set[str],
+    query_timeout: int,
+    bbox: tuple[float, float, float, float],
+    target_code: str | None,
+) -> str:
+    """Overpass query completing the seeds of an incomplete plan: more
+    spellings, minor places, and the ``admin_centre`` of the target commune."""
+
+    names_regex = "|".join(_escape_regex(name) for name in sorted(variants))
+    places = "|".join((*PRIMARY_PLACE_TYPES, *MINOR_PLACE_TYPES))
+    south, west, north, east = bbox
+    query = (
+        f"[out:json][timeout:{query_timeout}];"
+        f'node["place"~"^({places})$"]["name"~"^({names_regex})$"]'
+        f"({south},{west},{north},{east});out body;"
+    )
+    if target_code:
+        query += (
+            'relation["boundary"="administrative"]'
+            f'["ref:INSEE"="{_escape_regex(target_code)}"]->.c;'
+            '.c out body;node(r.c:"admin_centre");out body;'
+        )
+    return query
+
+
 def _commune_geometry_sql(cleabs: str) -> str:
     """Return a single-row CRS84 geometry expression for an Admin Express commune."""
 
     return (
         "(SELECT CAST(t.geometrie AS GEOMETRY('OGC:CRS84')) FROM fc_communes t "
         f"WHERE t.cleabs = {sql_string(cleabs)})"
+    )
+
+
+def _partition_geometry_sql(plan: GroupPlan) -> str:
+    """Geometry the Voronoi cells must tile: the new commune minus the
+    reserved associated contours, as rule R4 does."""
+
+    target = _commune_geometry_sql(str(plan.target_match["cleabs"]))  # type: ignore[index]
+    if not plan.reserved:
+        return target
+    values = ", ".join(sql_string(value) for value in sorted(plan.reserved.values()))
+    return (
+        f"(SELECT ST_CollectionExtract(ST_Difference({target}, "
+        "ST_Union_Agg(CAST(a.geometrie AS GEOMETRY('OGC:CRS84')))), 3) "
+        f"FROM fc_associated a WHERE a.cleabs IN ({values}))"
     )
 
 
@@ -649,6 +882,115 @@ def _target_bbox(
     return _geometry_bbox(connection, _commune_geometry_sql(cleabs))
 
 
+def _ensure_supplementary_tables(connection: duckdb.DuckDBPyConnection) -> None:
+    """Create the tables only the supplementary request fills."""
+
+    connection.execute(
+        """
+        CREATE TEMPORARY TABLE IF NOT EXISTS fc_minor_place_candidates (
+            plan_id VARCHAR,
+            source_key VARCHAR,
+            node_id BIGINT,
+            name VARCHAR,
+            ref_insee VARCHAR,
+            lon DOUBLE,
+            lat DOUBLE,
+            response_hash VARCHAR
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TEMPORARY TABLE IF NOT EXISTS fc_admin_centres (
+            plan_id VARCHAR,
+            node_id BIGINT,
+            lon DOUBLE,
+            lat DOUBLE,
+            response_hash VARCHAR
+        )
+        """
+    )
+
+
+def _index_place_response(
+    connection: duckdb.DuckDBPyConnection,
+    request: PlaceSeedRequest,
+    payload: dict[str, Any],
+    response_hash: str,
+) -> None:
+    """Index the place nodes and ``admin_centre`` members of one response."""
+
+    elements = payload.get("elements", [])
+    centre_ids = {
+        member.get("ref")
+        for element in elements
+        if element.get("type") == "relation"
+        for member in element.get("members") or []
+        if member.get("type") == "node" and member.get("role") == "admin_centre"
+    }
+    # A node can be returned twice by a response, or by both requests: a
+    # duplicate must not look like an ambiguous homonym.
+    seen = {
+        (row[0], row[1])
+        for row in connection.execute(
+            "SELECT source_key, node_id FROM fc_place_candidates WHERE plan_id = ?",
+            [request.plan_id],
+        ).fetchall()
+    }
+    rows: dict[str, list[tuple[Any, ...]]] = {
+        "fc_place_candidates": [],
+        "fc_minor_place_candidates": [],
+    }
+    centres: dict[Any, tuple[Any, ...]] = {}
+    for element in elements:
+        if element.get("type") != "node":
+            continue
+        node_id, lon, lat = element.get("id"), element.get("lon"), element.get("lat")
+        if lon is None or lat is None:
+            continue
+        if node_id in centre_ids:
+            centres[node_id] = (request.plan_id, node_id, lon, lat, response_hash)
+        tags = element.get("tags") or {}
+        name = tags.get("name")
+        if tags.get("place") in PRIMARY_PLACE_TYPES:
+            table = "fc_place_candidates"
+        elif tags.get("place") in MINOR_PLACE_TYPES:
+            table = "fc_minor_place_candidates"
+        else:
+            continue
+        if not name:
+            continue
+        normalized = normalize_label(str(name).replace("\u2019", "'"))
+        for source in request.sources:
+            if normalized != normalize_label(str(source.get("label") or "")):
+                continue
+            if (source["entity_key"], node_id) in seen:
+                continue
+            seen.add((source["entity_key"], node_id))
+            rows[table].append(
+                (
+                    request.plan_id,
+                    source["entity_key"],
+                    node_id,
+                    str(name),
+                    tags.get("ref:INSEE"),
+                    lon,
+                    lat,
+                    response_hash,
+                )
+            )
+    for table, values in rows.items():
+        if values:
+            connection.executemany(
+                f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?, ?, ?, ?)", values
+            )
+    if centres:
+        connection.executemany(
+            "INSERT INTO fc_admin_centres VALUES (?, ?, ?, ?, ?)",
+            list(centres.values()),
+        )
+
+
 def _acquire_place_candidates(
     connection: duckdb.DuckDBPyConnection,
     catalog: EntityCatalog,
@@ -662,8 +1004,14 @@ def _acquire_place_candidates(
     qlever_cache_first: bool = False,
     qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
+    supplementary: bool = False,
 ) -> dict[str, str]:
     """Acquire and index OSM place nodes for the seed requests.
+
+    With ``supplementary``, the responses complete the tables of a previous
+    call: the requests are the plans it left without a full seed set.  The
+    broader query is a separate request so the cached first-pass responses
+    stay valid.
 
     One request per plan, restricted to the target envelope: each cache
     identity depends on a single request, so adding, removing or changing
@@ -678,21 +1026,25 @@ def _acquire_place_candidates(
     the remaining requests (the Overpass cache is still consulted first).
     """
 
-    connection.execute("DROP TABLE IF EXISTS fc_place_candidates")
-    connection.execute(
-        """
-        CREATE TEMPORARY TABLE fc_place_candidates (
-            plan_id VARCHAR,
-            source_key VARCHAR,
-            node_id BIGINT,
-            name VARCHAR,
-            ref_insee VARCHAR,
-            lon DOUBLE,
-            lat DOUBLE,
-            response_hash VARCHAR
-        )
-        """
-    )
+    if not supplementary:
+        for table in ("fc_place_candidates", "fc_minor_place_candidates"):
+            connection.execute(
+                f"""
+                CREATE OR REPLACE TEMPORARY TABLE {table} (
+                    plan_id VARCHAR,
+                    source_key VARCHAR,
+                    node_id BIGINT,
+                    name VARCHAR,
+                    ref_insee VARCHAR,
+                    lon DOUBLE,
+                    lat DOUBLE,
+                    response_hash VARCHAR
+                )
+                """
+            )
+        connection.execute("DROP TABLE IF EXISTS fc_admin_centres")
+    _ensure_supplementary_tables(connection)
+    request_kind = "place_seed_supplement" if supplementary else "place_seed"
     raw_dir.mkdir(parents=True, exist_ok=True)
     config = acquisition_config.overpass
     qlever_config = (
@@ -725,17 +1077,34 @@ def _acquire_place_candidates(
             if bbox is None:
                 skipped += 1
                 continue
-            query = _place_query(names, config.query_timeout, bbox)
-            identities = [
-                {
-                    "plan_id": request.plan_id,
-                    "labels": names,
-                }
-            ]
+            if supplementary:
+                variants = set().union(
+                    *(_supplementary_name_variants(name) for name in names)
+                )
+                query = _supplementary_place_query(
+                    variants, config.query_timeout, bbox, request.target_code
+                )
+                # No plan identifier: step 09 and rule R4 ask the same
+                # question under different plans and share the response.
+                identities = [{"insee_code": request.target_code, "labels": names}]
+                sparql = build_qlever_place_supplement_query(
+                    variants,
+                    (*PRIMARY_PLACE_TYPES, *MINOR_PLACE_TYPES),
+                    request.target_code,
+                )
+            else:
+                query = _place_query(names, config.query_timeout, bbox)
+                identities = [
+                    {
+                        "plan_id": request.plan_id,
+                        "labels": names,
+                    }
+                ]
+                sparql = build_qlever_place_query(names)
             qlever_request = (
                 QleverRequest(
-                    kind="place_seed",
-                    query=build_qlever_place_query(names),
+                    kind=request_kind,
+                    query=sparql,
                     bbox=bbox,
                 )
                 if qlever_config is not None
@@ -760,7 +1129,7 @@ def _acquire_place_candidates(
                 qlever_cache_first=qlever_cache_first,
                 qlever_offline_raw_dir=qlever_offline_raw_dir,
                 retry_failed_errors=retry_failed_errors,
-                request_kind="place_seed",
+                request_kind=request_kind,
                 source="osm",
                 qlever_config=qlever_config,
                 qlever_request=qlever_request,
@@ -783,43 +1152,9 @@ def _acquire_place_candidates(
                     break
                 continue
             resolved += 1
-            rows: list[tuple[Any, ...]] = []
-            for element in payload.get("elements", []):
-                if element.get("type") != "node":
-                    continue
-                tags = element.get("tags") or {}
-                if tags.get("place") not in {
-                    "city",
-                    "town",
-                    "village",
-                    "hamlet",
-                    "quarter",
-                }:
-                    continue
-                name = tags.get("name")
-                if not name or element.get("lon") is None or element.get("lat") is None:
-                    continue
-                normalized = normalize_label(str(name))
-                for source in request.sources:
-                    if normalized != normalize_label(str(source.get("label") or "")):
-                        continue
-                    rows.append(
-                        (
-                            request.plan_id,
-                            source["entity_key"],
-                            element.get("id"),
-                            str(name),
-                            tags.get("ref:INSEE"),
-                            element.get("lon"),
-                            element.get("lat"),
-                            response_hash or "unknown",
-                        )
-                    )
-            if rows:
-                connection.executemany(
-                    "INSERT INTO fc_place_candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    rows,
-                )
+            _index_place_response(
+                connection, request, payload, response_hash or "unknown"
+            )
             if position % 50 == 0 or position == len(requests):
                 logger.info(
                     "French commune Voronoi seed requests: %d/%d processed, "
@@ -854,24 +1189,30 @@ def _select_place_seed_for_target(
     ``target_geometry_sql`` is a single-row CRS84 geometry expression, so the
     test serves an active Admin Express commune and a resolved historical
     contour alike.  A unique ``ref:INSEE`` match wins over homonymous nodes;
-    still ambiguous or empty selections return ``None``.
+    minor places are considered only when no primary place matches; still
+    ambiguous or empty selections return ``None``.
     """
 
-    rows = fetch_dictionary_rows(
-        connection,
-        f"""
-        SELECT
-            n.*,
-            ST_Intersects(
-                ({target_geometry_sql}),
-                ST_Point(n.lon, n.lat)
-            ) AS inside
-        FROM fc_place_candidates n
-        WHERE n.plan_id = {sql_string(plan_id)}
-          AND n.source_key = {sql_string(entity_key)}
-        """,
-    )
-    rows = [row for row in rows if row.get("inside") is True]
+    _ensure_supplementary_tables(connection)
+    rows: list[dict[str, Any]] = []
+    for table in ("fc_place_candidates", "fc_minor_place_candidates"):
+        rows = fetch_dictionary_rows(
+            connection,
+            f"""
+            SELECT
+                n.*,
+                ST_Intersects(
+                    ({target_geometry_sql}),
+                    ST_Point(n.lon, n.lat)
+                ) AS inside
+            FROM {table} n
+            WHERE n.plan_id = {sql_string(plan_id)}
+              AND n.source_key = {sql_string(entity_key)}
+            """,
+        )
+        rows = [row for row in rows if row.get("inside") is True]
+        if rows:
+            break
     code_matches = [row for row in rows if row.get("ref_insee") == insee_code]
     if code_matches:
         rows = code_matches
@@ -892,7 +1233,7 @@ def _select_place_seed(
         plan.group.plan_id,
         str(source["entity_key"]),
         source.get("insee_code"),
-        _commune_geometry_sql(str(plan.target_match["cleabs"])),
+        _partition_geometry_sql(plan),
     )
 
 
@@ -912,13 +1253,62 @@ def _insert_osm_seed(
             'osm_place',
             'node/' || CAST(node_id AS VARCHAR),
             response_hash
-        FROM fc_place_candidates
+        FROM (
+            SELECT * FROM fc_place_candidates
+            UNION ALL
+            SELECT * FROM fc_minor_place_candidates
+        )
         WHERE plan_id = {sql_string(plan_id)}
           AND source_key = {sql_string(entity_key)}
           AND node_id = ?
         """,
         [node["node_id"]],
     )
+
+
+def _insert_admin_centre_seed(
+    connection: duckdb.DuckDBPyConnection,
+    plan_id: str,
+    source: dict[str, Any],
+    target_code: str | None,
+    target_geometry_sql: str,
+) -> bool:
+    """Seed the only unlocated predecessor with the target's ``admin_centre``.
+
+    The caller guarantees that every other predecessor is located.  The
+    predecessor must share the target's INSEE code: that code follows the
+    seat of the merged commune, so the centre cannot belong to a sibling.
+    The centre must be unique, inside the geometry to partition, and not
+    already used as a sibling's seed.
+    """
+
+    if not target_code or source.get("insee_code") != target_code:
+        return False
+    _ensure_supplementary_tables(connection)
+    nodes = connection.execute(
+        f"""
+        SELECT DISTINCT node_id, lon, lat, response_hash
+        FROM fc_admin_centres
+        WHERE plan_id = {sql_string(plan_id)}
+          AND ST_Intersects(({target_geometry_sql}), ST_Point(lon, lat))
+          AND 'node/' || CAST(node_id AS VARCHAR) NOT IN (
+              SELECT seed_id FROM fc_voronoi_seeds
+              WHERE plan_id = {sql_string(plan_id)}
+          )
+        """
+    ).fetchall()
+    if len(nodes) != 1:
+        return False
+    node_id, lon, lat, response_hash = nodes[0]
+    connection.execute(
+        """
+        INSERT INTO fc_voronoi_seeds
+        SELECT ?, ?, CAST(ST_Point(?, ?) AS GEOMETRY('OGC:CRS84')),
+               'osm_admin_centre', ?, ?
+        """,
+        [plan_id, source["entity_key"], lon, lat, f"node/{node_id}", response_hash],
+    )
+    return True
 
 
 def _insert_admin_seed(
@@ -980,8 +1370,8 @@ def _prepare_voronoi_seeds(
                 }
             )
             continue
-        missing: list[str] = []
-        for source in plan.sources:
+        missing: list[dict[str, Any]] = []
+        for source in plan.unknown_sources:
             node = _select_place_seed(connection, plan, source)
             if node is not None:
                 _insert_osm_seed(
@@ -1000,9 +1390,19 @@ def _prepare_voronoi_seeds(
                     associated_hash,
                 )
                 continue
-            missing.append(str(source.get("label") or source["entity_key"]))
+            missing.append(source)
+        if len(missing) == 1 and _insert_admin_centre_seed(
+            connection,
+            plan.group.plan_id,
+            missing[0],
+            plan.target.get("insee_code"),
+            _partition_geometry_sql(plan),
+        ):
+            missing = []
         if missing:
-            reason = "missing or ambiguous OSM place seeds for: " + ", ".join(missing)
+            reason = "missing or ambiguous OSM place seeds for: " + ", ".join(
+                str(source.get("label") or source["entity_key"]) for source in missing
+            )
             if plan.group.plan_id in acquisition_errors:
                 reason += "; " + acquisition_errors[plan.group.plan_id]
             report.append(
@@ -1018,6 +1418,35 @@ def _prepare_voronoi_seeds(
             continue
         ready.append(plan)
     return ready, report
+
+
+def _acquire_and_prepare_seeds[Plan](
+    requests: list[PlaceSeedRequest],
+    *,
+    acquire: Callable[..., dict[str, str]],
+    prepare: Callable[[dict[str, str]], tuple[list[Plan], list[dict[str, Any]]]],
+) -> tuple[list[Plan], list[dict[str, Any]]]:
+    """Seed the plans, retrying the incomplete ones with a broader request.
+
+    A plan whose first request failed is not retried: the circuit breaker and
+    the negative cache already decided that no network attempt is due.
+    """
+
+    errors = acquire(requests)
+    ready, report = prepare(errors)
+    incomplete = {
+        row["plan_id"] for row in report if row["mode"] == "voronoi_incomplete"
+    }
+    retried = [
+        request
+        for request in requests
+        if request.plan_id in incomplete and request.plan_id not in errors
+    ]
+    if not retried:
+        return ready, report
+    logger.info("Supplementary OSM place-seed requests: %d plans", len(retried))
+    errors = {**errors, **acquire(retried, supplementary=True)}
+    return prepare(errors)
 
 
 def _metric_crs_for_geometry(
@@ -1039,14 +1468,6 @@ def _metric_crs_for_geometry(
     return f"EPSG:{32600 + zone if latitude >= 0 else 32700 + zone}"
 
 
-def _metric_crs(
-    connection: duckdb.DuckDBPyConnection, target_cleabs: str
-) -> str:
-    return _metric_crs_for_geometry(
-        connection, _commune_geometry_sql(target_cleabs)
-    )
-
-
 def _compute_voronoi_cells(
     connection: duckdb.DuckDBPyConnection,
     plan: GroupPlan,
@@ -1057,7 +1478,7 @@ def _compute_voronoi_cells(
     _compute_voronoi_cells_for_target(
         connection,
         plan.group.plan_id,
-        _commune_geometry_sql(str(plan.target_match["cleabs"])),  # type: ignore[index]
+        _partition_geometry_sql(plan),
         metric_crs,
     )
 
@@ -1341,8 +1762,14 @@ def _insert_voronoi_candidates(
     plans: list[GroupPlan],
     commune_path: Path,
     associated_path: Path,
+    cadastre_plans: AbstractSet[str] = frozenset(),
 ) -> list[dict[str, Any]]:
-    """Validate and write Voronoi candidates for complete seed sets."""
+    """Validate and write the cells of complete seed sets.
+
+    The plans listed in ``cadastre_plans`` already own surveyed cells; the
+    others are partitioned by a Voronoi diagram.  Both pass the same coverage
+    and overlap validation.
+    """
 
     commune_hash = file_hash(commune_path)
     associated_hash = file_hash(associated_path)
@@ -1350,10 +1777,13 @@ def _insert_voronoi_candidates(
     for plan in plans:
         before = _candidate_count(connection)
         try:
-            metric_crs = _metric_crs(
-                connection, str(plan.target_match["cleabs"])  # type: ignore[index]
-            )
-            _compute_voronoi_cells(connection, plan, metric_crs)
+            if plan.group.plan_id in cadastre_plans:
+                use_cadastre_cells(connection, plan.group.plan_id)
+            else:
+                metric_crs = _metric_crs_for_geometry(
+                    connection, _partition_geometry_sql(plan)
+                )
+                _compute_voronoi_cells(connection, plan, metric_crs)
         except (duckdb.Error, ValueError) as error:
             report.append(
                 {
@@ -1378,7 +1808,7 @@ def _insert_voronoi_candidates(
             WHERE plan_id = {sql_string(plan.group.plan_id)}
             """,
         )
-        expected = {source["entity_key"] for source in plan.sources}
+        expected = {source["entity_key"] for source in plan.unknown_sources}
         valid = (
             {row["source_key"] for row in cells} == expected
             and len(cells) == len(expected)
@@ -1403,8 +1833,7 @@ def _insert_voronoi_candidates(
             continue
         try:
             quality = _voronoi_quality_metrics(
-                connection,
-                _commune_geometry_sql(str(plan.target_match["cleabs"])),  # type: ignore[index]
+                connection, _partition_geometry_sql(plan)
             )
         except duckdb.Error as error:
             report.append(
@@ -1446,7 +1875,7 @@ def _insert_voronoi_candidates(
         seed_rows = fetch_dictionary_rows(
             connection,
             f"""
-            SELECT source_key, seed_id, response_hash
+            SELECT source_key, seed_source, seed_id, response_hash
             FROM fc_voronoi_seeds
             WHERE plan_id = {sql_string(plan.group.plan_id)}
             """,
@@ -1460,18 +1889,31 @@ def _insert_voronoi_candidates(
                 "seeds": seed_hashes,
             }
         )
-        for source in plan.sources:
+        for source in plan.unknown_sources:
             seed = seeds_by_source.get(source["entity_key"])
             if seed is None:
                 continue
+            # The cell is an assertion about the COG row, so it carries the
+            # row's own period, like the R1-R4 candidates.  Without a start
+            # date the period stays "current" and the case goes to review.
+            period = _target_period(source)
+            surveyed = seed["seed_source"] == CADASTRE_SEED_SOURCE
             _insert_candidate(
                 connection,
                 plan=plan,
                 source=source,
-                source_name="osm_voronoi",
-                source_id=f"voronoi:{plan.group.plan_id}:{source['entity_key']}:{seed['seed_id']}",
-                match_method="osm_voronoi_approx",
-                derivation="osm_place_voronoi_with_coverage_anchors",
+                source_name="cadastre" if surveyed else "osm_voronoi",
+                source_id=f"{'cadastre' if surveyed else 'voronoi'}:{plan.group.plan_id}:{source['entity_key']}:{seed['seed_id']}",
+                match_method=(
+                    CADASTRE_MATCH_METHOD if surveyed else "osm_voronoi_approx"
+                ),
+                derivation=(
+                    "cadastre_section_prefix_partition"
+                    if surveyed
+                    else "osm_admin_centre_voronoi_with_coverage_anchors"
+                    if seed["seed_source"] == "osm_admin_centre"
+                    else "osm_place_voronoi_with_coverage_anchors"
+                ),
                 geometry_sql=f"""(
                     SELECT geometry FROM fc_voronoi_cells
                     WHERE plan_id = {sql_string(plan.group.plan_id)}
@@ -1480,8 +1922,14 @@ def _insert_voronoi_candidates(
                 source_snapshot=snapshot,
                 source_hash=snapshot,
                 approximation=True,
-                review_reason="Voronoi approximation with bounding-box coverage anchors, clipped to the new Admin Express commune; historical review required",
-                match_score=0.25,
+                status="proposed",
+                review_reason=(
+                    "Cadastral sections grouped by former-commune prefix, clipped to the new Admin Express commune"
+                    if surveyed
+                    else "Voronoi approximation with bounding-box coverage anchors, clipped to the new Admin Express commune"
+                ),
+                match_score=CADASTRE_MATCH_SCORE if surveyed else 0.25,
+                period=period or ("current", None, None),
             )
         after = _candidate_count(connection)
         report.append(
@@ -1489,8 +1937,12 @@ def _insert_voronoi_candidates(
                 "plan_id": plan.group.plan_id,
                 "event_uri": plan.group.event_uri,
                 "target_entity_key": plan.group.target_key,
-                "mode": "voronoi",
-                "reason": "Voronoi cells clipped to the new commune using OSM place seeds and bounding-box coverage anchors; CRS84 coverage/overlap validated",
+                "mode": (
+                    "cadastre" if plan.group.plan_id in cadastre_plans else "voronoi"
+                ),
+                "reason": "Cadastral sections grouped by former-commune prefix; CRS84 coverage/overlap validated"
+                if plan.group.plan_id in cadastre_plans
+                else "Voronoi cells clipped to the new commune using OSM place seeds and bounding-box coverage anchors; CRS84 coverage/overlap validated",
                 "candidates": after - before,
             }
         )
@@ -1509,6 +1961,7 @@ def build_french_commune_candidates(
     qlever_cache_first: bool = False,
     qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
+    cadastre_sections: CadastreSections | None = None,
 ) -> Path:
     """Build historical French-commune candidates without using OHM.
 
@@ -1518,9 +1971,13 @@ def build_french_commune_candidates(
     new commune.  Four bounding-box corners are assigned to the nearest natural
     seed solely to make the diagram cover the complete commune; cells belonging
     to those anchors are merged back into that seed's cell.  Coverage and
-    pairwise overlap are validated before export.  Every generated historical
-    candidate remains subject to the normal provenance, period and human-review
-    controls.
+    pairwise overlap are validated before export.  A validated cell carries the
+    period of its COG row and is accepted automatically when it is the only
+    usable candidate of the entity.
+
+    With ``cadastre_sections``, a fusion whose predecessors are all identified
+    by cadastral section prefixes gets these surveyed contours instead of
+    Voronoi cells (see ``cadastre_contours``).
     """
 
     if qlever_cache_first and (
@@ -1558,32 +2015,52 @@ def build_french_commune_candidates(
                     else None
                 ),
                 sources=plan.sources,
+                target_code=plan.target.get("insee_code"),
             )
             for plan in fallback
         ]
-        acquisition_errors = _acquire_place_candidates(
-            duckdb_connection,
-            catalog,
+        ready, seed_report = _acquire_and_prepare_seeds(
             seed_requests,
-            acquisition_config,
-            raw_dir=output_dir.parent / "08_processing" / "raw",
-            offline_raw_dir=offline_raw_dir,
-            offline=offline,
-            cache_first=cache_first,
-            qlever_cache_first=qlever_cache_first,
-            qlever_offline_raw_dir=qlever_offline_raw_dir,
-            retry_failed_errors=retry_failed_errors,
+            acquire=partial(
+                _acquire_place_candidates,
+                duckdb_connection,
+                catalog,
+                acquisition_config=acquisition_config,
+                raw_dir=output_dir.parent / "08_processing" / "raw",
+                offline_raw_dir=offline_raw_dir,
+                offline=offline,
+                cache_first=cache_first,
+                qlever_cache_first=qlever_cache_first,
+                qlever_offline_raw_dir=qlever_offline_raw_dir,
+                retry_failed_errors=retry_failed_errors,
+            ),
+            prepare=lambda errors: _prepare_voronoi_seeds(
+                duckdb_connection, fallback, file_hash(associated_path), errors
+            ),
         )
-        ready, seed_report = _prepare_voronoi_seeds(
+        seedable = [plan for plan in fallback if plan.target_match is not None]
+        surveyed = build_cadastre_partitions(
             duckdb_connection,
-            fallback,
-            file_hash(associated_path),
-            acquisition_errors,
+            cadastre_sections,
+            CommuneLineage(catalog) if cadastre_sections is not None else None,
+            [
+                CadastrePlan(
+                    plan.group.plan_id,
+                    _partition_geometry_sql(plan),
+                    plan.unknown_sources,
+                )
+                for plan in seedable
+            ],
         )
-        report.extend(seed_report)
+        report.extend(row for row in seed_report if row["plan_id"] not in surveyed)
+        located = {plan.group.plan_id for plan in ready} | surveyed
         report.extend(
             _insert_voronoi_candidates(
-                duckdb_connection, ready, commune_path, associated_path
+                duckdb_connection,
+                [plan for plan in seedable if plan.group.plan_id in located],
+                commune_path,
+                associated_path,
+                surveyed,
             )
         )
     else:

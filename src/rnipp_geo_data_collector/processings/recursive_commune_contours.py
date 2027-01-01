@@ -22,7 +22,9 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,7 @@ import duckdb
 from ..acquisition.config import AcquisitionConfig
 from ..contours.deduction import (
     DERIVED_SOURCE,
+    RULE_CADASTRE_PARTITION,
     RULE_RECURSIVE_VORONOI,
     _ambiguous_keys,
     _cyclic_keys,
@@ -71,10 +74,22 @@ from ..contours.store import (
     sql_string,
 )
 from ..metadata import InfoCurrentStoredData
+from .cadastre_contours import (
+    CADASTRE_DERIVED_MATCH_METHOD,
+    CADASTRE_MATCH_SCORE,
+    CADASTRE_SEED_SOURCE,
+    CadastrePlan,
+    CadastreSections,
+    CommuneLineage,
+    build_cadastre_partitions,
+    use_cadastre_cells,
+)
 from .french_commune_candidates import (
     PlaceSeedRequest,
+    _acquire_and_prepare_seeds,
     _acquire_place_candidates,
     _compute_voronoi_cells_for_target,
+    _insert_admin_centre_seed,
     _insert_osm_seed,
     _metric_crs_for_geometry,
     _select_place_seed_for_target,
@@ -109,6 +124,7 @@ class RecursiveVoronoiPlan:
     plan_id: str
     event_uri: str
     target_key: str
+    target_code: str | None
     target_candidate_id: str
     target_geometry_hash: str
     unknown_sources: tuple[dict[str, Any], ...]
@@ -311,6 +327,7 @@ def _plan_recursive_voronoi(
                 plan_id=plan_id,
                 event_uri=event.uri,
                 target_key=target_key,
+                target_code=target.get("insee_code"),
                 target_candidate_id=str(resolved[target_key]),
                 target_geometry_hash=str(
                     target_candidate.get("geometry_hash") or ""
@@ -347,7 +364,7 @@ def _prepare_recursive_seeds(
     report: list[dict[str, Any]] = []
     for plan in plans:
         partition_sql = _partition_target_sql(plan)
-        missing: list[str] = []
+        missing: list[dict[str, Any]] = []
         for source in plan.unknown_sources:
             node = _select_place_seed_for_target(
                 connection,
@@ -361,9 +378,15 @@ def _prepare_recursive_seeds(
                     connection, plan.plan_id, str(source["entity_key"]), node
                 )
                 continue
-            missing.append(str(source.get("label") or source["entity_key"]))
+            missing.append(source)
+        if len(missing) == 1 and _insert_admin_centre_seed(
+            connection, plan.plan_id, missing[0], plan.target_code, partition_sql
+        ):
+            missing = []
         if missing:
-            reason = "missing or ambiguous OSM place seeds for: " + ", ".join(missing)
+            reason = "missing or ambiguous OSM place seeds for: " + ", ".join(
+                str(source.get("label") or source["entity_key"]) for source in missing
+            )
             if plan.plan_id in acquisition_errors:
                 reason += "; " + acquisition_errors[plan.plan_id]
             report.append(
@@ -384,8 +407,12 @@ def _prepare_recursive_seeds(
 def _insert_recursive_voronoi_candidates(
     connection: duckdb.DuckDBPyConnection,
     plans: list[RecursiveVoronoiPlan],
+    cadastre_plans: AbstractSet[str] = frozenset(),
 ) -> tuple[int, list[dict[str, Any]]]:
-    """Validate each partition and insert its cells as rule candidates."""
+    """Validate each partition and insert its cells as rule candidates.
+
+    The plans listed in ``cadastre_plans`` already own surveyed cells.
+    """
 
     from ..contours.model import CANDIDATE_FIELD_NAMES
 
@@ -398,14 +425,17 @@ def _insert_recursive_voronoi_candidates(
     for plan in plans:
         partition_sql = _partition_target_sql(plan)
         try:
-            metric_crs = _metric_crs_for_geometry(connection, partition_sql)
-            _compute_voronoi_cells_for_target(
-                connection,
-                plan.plan_id,
-                partition_sql,
-                metric_crs,
-                clip_margin_m=RECURSIVE_VORONOI_CLIP_MARGIN_M,
-            )
+            if plan.plan_id in cadastre_plans:
+                use_cadastre_cells(connection, plan.plan_id)
+            else:
+                metric_crs = _metric_crs_for_geometry(connection, partition_sql)
+                _compute_voronoi_cells_for_target(
+                    connection,
+                    plan.plan_id,
+                    partition_sql,
+                    metric_crs,
+                    clip_margin_m=RECURSIVE_VORONOI_CLIP_MARGIN_M,
+                )
         except (duckdb.Error, ValueError) as error:
             report.append(
                 {
@@ -531,6 +561,16 @@ def _insert_recursive_voronoi_candidates(
             if seed is None or period is None:
                 continue
             source_period, source_start, source_end = period
+            surveyed = seed["seed_source"] == CADASTRE_SEED_SOURCE
+            match_method = (
+                CADASTRE_DERIVED_MATCH_METHOD
+                if surveyed
+                else RECURSIVE_VORONOI_MATCH_METHOD
+            )
+            match_score = (
+                CADASTRE_MATCH_SCORE if surveyed else RECURSIVE_VORONOI_MATCH_SCORE
+            )
+            rule = RULE_CADASTRE_PARTITION if surveyed else RULE_RECURSIVE_VORONOI
             seed_identity = {
                 "entity_key": entity_key,
                 "seed_source": str(seed["seed_source"]),
@@ -539,7 +579,7 @@ def _insert_recursive_voronoi_candidates(
             }
             derivation = json.dumps(
                 {
-                    "rule": RULE_RECURSIVE_VORONOI,
+                    "rule": rule,
                     "event_uri": plan.event_uri,
                     "target_entity_key": plan.target_key,
                     "target_period": source_period,
@@ -554,7 +594,7 @@ def _insert_recursive_voronoi_candidates(
                 {
                     "namespace": "recursive-voronoi-snapshot-v1",
                     "event_uri": plan.event_uri,
-                    "rule": RULE_RECURSIVE_VORONOI,
+                    "rule": rule,
                     "target_candidate_id": plan.target_candidate_id,
                     "target_geometry_hash": plan.target_geometry_hash,
                     "seeds": [seed_identity],
@@ -582,8 +622,8 @@ def _insert_recursive_voronoi_candidates(
                     {sql_string(DERIVED_SOURCE)} AS source,
                     {sql_string(f"recursive-voronoi:{plan.plan_id}:{entity_key}:{seed['seed_id']}")} AS source_id,
                     {sql_string(source_period)} AS source_period,
-                    {sql_string(RECURSIVE_VORONOI_MATCH_METHOD)} AS match_method,
-                    {RECURSIVE_VORONOI_MATCH_SCORE} AS match_score,
+                    {sql_string(match_method)} AS match_method,
+                    {match_score} AS match_score,
                     'proposed' AS status,
                     cell.geometry AS geometry,
                     sha256(ST_AsBinary(cell.geometry)) AS geometry_hash,
@@ -616,9 +656,14 @@ def _insert_recursive_voronoi_candidates(
                 "plan_id": plan.plan_id,
                 "event_uri": plan.event_uri,
                 "target_entity_key": plan.target_key,
-                "mode": "voronoi",
+                "mode": (
+                    "cadastre" if plan.plan_id in cadastre_plans else "voronoi"
+                ),
                 "reason": (
-                    "Voronoi cells clipped to the resolved target contour "
+                    "Cadastral sections grouped by former-commune prefix; "
+                    "CRS84 coverage/overlap validated"
+                    if plan.plan_id in cadastre_plans
+                    else "Voronoi cells clipped to the resolved target contour "
                     "using unique OSM place seeds; CRS84 coverage/overlap "
                     "validated"
                 ),
@@ -661,7 +706,10 @@ def _write_recursive_parquet(
         f"""
         COPY (
             SELECT * FROM {CANDIDATE_TABLE}
-            WHERE match_method = {sql_string(RECURSIVE_VORONOI_MATCH_METHOD)}
+            WHERE match_method IN (
+                {sql_string(RECURSIVE_VORONOI_MATCH_METHOD)},
+                {sql_string(CADASTRE_DERIVED_MATCH_METHOD)}
+            )
             ORDER BY candidate_id
         )
         TO '{destination.resolve()}'
@@ -674,6 +722,8 @@ def _write_recursive_parquet(
 def _drop_temporary_tables(connection: duckdb.DuckDBPyConnection) -> None:
     for table in (
         "fc_place_candidates",
+        "fc_minor_place_candidates",
+        "fc_admin_centres",
         "fc_voronoi_seeds",
         "fc_voronoi_target_m",
         "fc_voronoi_clip_m",
@@ -700,6 +750,7 @@ def build_recursive_commune_contours(
     review_file: str | Path | None = None,
     rules_version: str = DEFAULT_RULES_VERSION,
     previous_manifest: Mapping[str, Any] | None = None,
+    cadastre_sections: CadastreSections | None = None,
 ) -> Path:
     """Step 09b — recursive Voronoi orchestration for French communes.
 
@@ -709,6 +760,8 @@ def build_recursive_commune_contours(
     repeats until a fixed point.  The rule candidates are exported for step
     16, which remains the single network-free resolution authority.  An
     acquisition failure only leaves its own plan in the step-16 review queue.
+    With ``cadastre_sections``, the cadastral prefixes are preferred to the
+    Voronoi cells whenever they determine every unknown predecessor.
     """
 
     if qlever_cache_first and (
@@ -753,6 +806,7 @@ def build_recursive_commune_contours(
         else None
     )
 
+    lineage = CommuneLineage(catalog) if cadastre_sections is not None else None
     attempted: set[str] = set()
     planned: set[str] = set()
     report: list[dict[str, Any]] = []
@@ -799,28 +853,46 @@ def build_recursive_commune_contours(
                         {"entity_key": source["entity_key"], "label": source.get("label")}
                         for source in plan.unknown_sources
                     ),
+                    target_code=plan.target_code,
                 )
                 for plan in plans
             ]
-            acquisition_errors = _acquire_place_candidates(
-                duckdb_connection,
-                catalog,
+            ready, seed_report = _acquire_and_prepare_seeds(
                 requests,
-                acquisition_config,
-                raw_dir=output_dir.parent / "08_processing" / "raw",
-                offline_raw_dir=offline_raw_dir,
-                offline=offline,
-                cache_first=cache_first,
-                qlever_cache_first=qlever_cache_first,
-                qlever_offline_raw_dir=qlever_offline_raw_dir,
-                retry_failed_errors=retry_failed_errors,
+                acquire=partial(
+                    _acquire_place_candidates,
+                    duckdb_connection,
+                    catalog,
+                    acquisition_config=acquisition_config,
+                    raw_dir=output_dir.parent / "08_processing" / "raw",
+                    offline_raw_dir=offline_raw_dir,
+                    offline=offline,
+                    cache_first=cache_first,
+                    qlever_cache_first=qlever_cache_first,
+                    qlever_offline_raw_dir=qlever_offline_raw_dir,
+                    retry_failed_errors=retry_failed_errors,
+                ),
+                prepare=partial(_prepare_recursive_seeds, duckdb_connection, plans),
             )
-            ready, seed_report = _prepare_recursive_seeds(
-                duckdb_connection, plans, acquisition_errors
+            surveyed = build_cadastre_partitions(
+                duckdb_connection,
+                cadastre_sections,
+                lineage,
+                [
+                    CadastrePlan(
+                        plan.plan_id, _partition_target_sql(plan), plan.unknown_sources
+                    )
+                    for plan in plans
+                ],
             )
-            report.extend(seed_report)
+            report.extend(
+                row for row in seed_report if row["plan_id"] not in surveyed
+            )
+            located = {plan.plan_id for plan in ready} | surveyed
             _inserted, insert_report = _insert_recursive_voronoi_candidates(
-                duckdb_connection, ready
+                duckdb_connection,
+                [plan for plan in plans if plan.plan_id in located],
+                surveyed,
             )
             report.extend(insert_report)
             if _inserted == 0:
@@ -842,8 +914,8 @@ def build_recursive_commune_contours(
         sorted(report, key=lambda row: row["plan_id"]),
     )
     logger.info(
-        "Recursive commune contours: %d Voronoi plans, %d rule candidates",
+        "Recursive commune contours: %d partition plans, %d rule candidates",
         len(planned),
-        sum(row["candidates"] for row in report if row["mode"] == "voronoi"),
+        sum(row["candidates"] for row in report if row["mode"] in {"voronoi", "cadastre"}),
     )
     return candidate_path

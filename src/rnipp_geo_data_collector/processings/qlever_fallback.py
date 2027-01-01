@@ -94,9 +94,9 @@ class QleverRequest:
     cache needs beyond the query text.
 
     ``kind`` mirrors the Overpass request kind (``ref:insee``, ``name``,
-    ``element``, ``place_seed``).  ``element_type`` is the curated element
+    ``element``, ``place_seed``, ``place_seed_supplement``).  ``element_type`` is the curated element
     type (``way``/``relation``) for ``kind == "element"``; ``bbox`` is the
-    ``(south, west, north, east)`` envelope for ``kind == "place_seed"``
+    ``(south, west, north, east)`` envelope for the place-seed kinds
     (the SPARQL query is bbox-free, the filter is applied client-side on the
     POINT WKT).
     """
@@ -196,6 +196,47 @@ def build_qlever_place_query(names: list[str]) -> str:
         "  OPTIONAL { ?node osmkey:ref:INSEE ?insee }\n"
         "  OPTIONAL { ?node geo:hasGeometry/geo:asWKT ?wkt }\n"
         '  FILTER(?place IN ("city", "town", "village", "hamlet", "quarter"))\n'
+        "}"
+    )
+
+
+def build_qlever_place_supplement_query(
+    variants: set[str], place_types: tuple[str, ...], target_code: str | None
+) -> str:
+    """SPARQL equivalent of the supplementary place-seed query: the ``place``
+    nodes matching one of the spellings, plus the ``admin_centre`` members of
+    the administrative relation carrying the target INSEE code (rows with a
+    bound ``?rel``)."""
+    places = ", ".join(_sparql_string_literal(value) for value in place_types)
+    named = (
+        "  {\n"
+        f"    VALUES ?name {{ {_sparql_values_list(variants)} }}\n"
+        "    ?node osmkey:name ?name ;\n"
+        "          osmkey:place ?place .\n"
+        f"    FILTER(?place IN ({places}))\n"
+        "  }\n"
+    )
+    centre = ""
+    if target_code:
+        centre = (
+            "  UNION {\n"
+            f"    ?rel osmkey:ref:INSEE {_sparql_string_literal(target_code)} ;\n"
+            '         osmkey:boundary "administrative" ;\n'
+            "         osmrel:member ?member .\n"
+            "    ?member osmrel:member_id ?node ;\n"
+            '            osmrel:member_role "admin_centre" .\n'
+            "    OPTIONAL { ?node osmkey:name ?name }\n"
+            "    OPTIONAL { ?node osmkey:place ?place }\n"
+            "  }\n"
+        )
+    return (
+        f"{_SPARQL_PREFIXES}\n"
+        "PREFIX osmrel: <https://www.openstreetmap.org/relation/>\n"
+        "SELECT ?rel ?node ?name ?place ?insee ?wkt WHERE {\n"
+        f"{named}{centre}"
+        f"  ?node a <{_OSM_NODE_CLASS}> .\n"
+        "  OPTIONAL { ?node osmkey:ref:INSEE ?insee }\n"
+        "  OPTIONAL { ?node geo:hasGeometry/geo:asWKT ?wkt }\n"
         "}"
     )
 
@@ -419,11 +460,44 @@ def convert_place_response(
     return {"elements": elements}
 
 
+def convert_place_supplement_response(
+    parsed: dict,
+    *,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> dict:
+    """Convert a supplementary place-seed response: the nodes of
+    :func:`convert_place_response`, plus one relation element per boundary
+    whose only listed members are its ``admin_centre`` nodes (the shape the
+    Overpass query returns)."""
+    payload = convert_place_response(parsed, bbox=bbox)
+    centres: dict[int, set[int]] = {}
+    for row in _bindings(parsed):
+        relation = _uri_to_osm_ref(_binding_uri(row, "rel"))
+        node = _uri_to_osm_ref(_binding_uri(row, "node"))
+        if relation is None or node is None or node[0] != "node":
+            continue
+        centres.setdefault(relation[1], set()).add(node[1])
+    for relation_id, node_ids in sorted(centres.items()):
+        payload["elements"].append(
+            {
+                "type": "relation",
+                "id": relation_id,
+                "members": [
+                    {"type": "node", "ref": node_id, "role": "admin_centre"}
+                    for node_id in sorted(node_ids)
+                ],
+            }
+        )
+    return payload
+
+
 def convert_qlever_response(request: QleverRequest, parsed: dict) -> dict:
     """Convert a raw QLever response into the Overpass-style payload of the
     request kind."""
     if request.kind == "place_seed":
         return convert_place_response(parsed, bbox=request.bbox)
+    if request.kind == "place_seed_supplement":
+        return convert_place_supplement_response(parsed, bbox=request.bbox)
     return convert_boundary_response(
         parsed, element_type=request.element_type or "relation"
     )

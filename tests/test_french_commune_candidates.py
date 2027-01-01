@@ -40,6 +40,8 @@ from rnipp_geo_data_collector.processings.french_commune_candidates import (
     _create_input_tables,
     _fusion_groups,
     _place_query,
+    _supplementary_name_variants,
+    _supplementary_place_query,
     _target_bbox,
     build_french_commune_candidates,
 )
@@ -449,6 +451,199 @@ class FrenchCommuneCandidateTests(unittest.TestCase):
         assert union_area is not None
         self.assertAlmostEqual(union_area[0], 16.0, delta=0.02)
         self.assertTrue(list((self.root / "08_processing" / "raw").glob("*.manifest.json")))
+
+    def _run_two_pass(
+        self,
+        sources: list[tuple[str, str, str]],
+        first: list[dict[str, Any]],
+        supplement: list[dict[str, Any]],
+        associated: list[dict[str, str]] | None = None,
+    ) -> dict[str, tuple[Any, ...]]:
+        """Build candidates with one stubbed response per request kind."""
+
+        rows = [
+            cog_row(uri, code, label, "1943-01-01", "1973-01-01", "event/fusion")
+            for uri, code, label in sources
+        ]
+        rows.append(cog_row("uri/new", "N", "New", "1973-01-01", None, "event/fusion"))
+        registry = self._registry(
+            rows,
+            [
+                {
+                    "cleabs": "NEW",
+                    "code": "N",
+                    "label": "New",
+                    "wkt": "POLYGON((0 0,4 0,4 4,0 4,0 0))",
+                }
+            ],
+            associated or [],
+        )
+        self.kinds: list[str] = []
+
+        def load(**kwargs: Any) -> tuple[Any, ...]:
+            self.kinds.append(kwargs["request_kind"])
+            elements = first if kwargs["request_kind"] == "place_seed" else supplement
+            return {"elements": elements}, "hash", None, False, False
+
+        with patch(
+            "rnipp_geo_data_collector.processings.french_commune_candidates."
+            "_load_or_fetch_response",
+            load,
+        ):
+            output = build_french_commune_candidates(
+                self.connection,
+                registry,
+                self.root / "09_processing",
+                acquisition_config=AcquisitionConfig(),
+                offline=True,
+            )
+        path = str(output).replace("'", "''")
+        count = self.connection.execute(
+            f"SELECT count(*) FROM read_parquet('{path}')"
+        ).fetchone()
+        if count == (0,):
+            # An empty export has no geometry type to compute an area from.
+            return {}
+        found = self.connection.execute(
+            f"""
+            SELECT entity_uri, match_method, status, source_period, source_id,
+                   ST_Area(geometry)
+            FROM read_parquet('{path}')
+            """
+        ).fetchall()
+        return {row[0]: row[1:] for row in found}
+
+    @staticmethod
+    def _node(node_id: int, lon: float, name: str, place: str) -> dict[str, Any]:
+        return {
+            "type": "node",
+            "id": node_id,
+            "lon": lon,
+            "lat": 2.0,
+            "tags": {"place": place, "name": name},
+        }
+
+    @staticmethod
+    def _centre(node_id: int) -> dict[str, Any]:
+        return {
+            "type": "relation",
+            "id": 7,
+            "members": [{"type": "node", "ref": node_id, "role": "admin_centre"}],
+        }
+
+    def test_supplementary_request_finds_other_spellings(self) -> None:
+        # Ailly-sur-Noye: OSM spells the former communes without hyphens.
+        self.assertIn(
+            "Berny sur Noye", _supplementary_name_variants("Berny-sur-Noye")
+        )
+        query = _supplementary_place_query({"Acquin"}, 25, (50.0, 2.0, 51.0, 3.0), "62008")
+        self.assertIn('["ref:INSEE"="62008"]', query)
+        self.assertIn('node(r.c:"admin_centre")', query)
+        ailly = self._node(1, 1.0, "Ailly", "village")
+        found = self._run_two_pass(
+            [("uri/a", "N", "Ailly"), ("uri/b", "B", "Berny-sur-Noye")],
+            [ailly],
+            [ailly, self._node(2, 3.0, "Berny sur Noye", "hamlet"), self._centre(1)],
+        )
+        self.assertEqual(self.kinds, ["place_seed", "place_seed_supplement"])
+        self.assertEqual(set(found), {"uri/a", "uri/b"})
+        for method, status, period, _source_id, area in found.values():
+            self.assertEqual(method, "osm_voronoi_approx")
+            self.assertEqual(status, "proposed")
+            self.assertEqual(period, "1943-01-01/1973-01-01")
+            self.assertAlmostEqual(area, 8.0, delta=0.01)
+
+    def test_minor_place_never_competes_with_a_primary_place(self) -> None:
+        found = self._run_two_pass(
+            [("uri/a", "N", "Alpha"), ("uri/b", "B", "Beta")],
+            [self._node(1, 1.0, "Alpha", "village")],
+            [
+                self._node(3, 2.0, "Alpha", "locality"),
+                self._node(4, 3.0, "Beta", "locality"),
+            ],
+        )
+        self.assertTrue(found["uri/a"][3].endswith("node/1"))
+        self.assertTrue(found["uri/b"][3].endswith("node/4"))
+
+    def test_admin_centre_seeds_the_only_missing_predecessor(self) -> None:
+        found = self._run_two_pass(
+            [("uri/a", "N", "Acquin"), ("uri/b", "B", "Beta")],
+            [self._node(2, 3.0, "Beta", "hamlet")],
+            [self._node(9, 1.0, "New", "village"), self._centre(9)],
+        )
+        self.assertEqual(set(found), {"uri/a", "uri/b"})
+        self.assertTrue(found["uri/a"][3].endswith("node/9"))
+
+    def test_admin_centre_is_refused_when_it_cannot_be_the_missing_seat(self) -> None:
+        centre = [self._node(9, 1.0, "New", "village"), self._centre(9)]
+        beta = self._node(2, 3.0, "Beta", "hamlet")
+        cases = {
+            # The missing commune does not carry the code of the new one.
+            "other_code": ([("uri/a", "A", "Alpha"), ("uri/b", "N", "Beta")], [beta], centre),
+            # Two predecessors are missing.
+            "two_missing": ([("uri/a", "N", "Alpha"), ("uri/b", "B", "Beta")], [], centre),
+            # The centre already is the seed of the sibling.
+            "used": (
+                [("uri/a", "N", "Alpha"), ("uri/b", "B", "Beta")],
+                [beta],
+                [beta, self._centre(2)],
+            ),
+        }
+        for name, arguments in cases.items():
+            with self.subTest(name):
+                for table in ("current_source", "associated_source"):
+                    self.connection.execute(f"DROP TABLE IF EXISTS {table}")
+                self.assertEqual(self._run_two_pass(*arguments), {})
+
+    def test_voronoi_reserves_known_associated_contours(self) -> None:
+        # The exact contour of Gamma is left to rule R1: the cells of the two
+        # unknown communes tile the remainder without overlapping it.
+        found = self._run_two_pass(
+            [("uri/a", "N", "Alpha"), ("uri/b", "B", "Beta"), ("uri/g", "G", "Gamma")],
+            [
+                self._node(1, 1.5, "Alpha", "village"),
+                self._node(2, 3.5, "Beta", "village"),
+            ],
+            [],
+            [
+                {
+                    "cleabs": "ASSOC_G",
+                    "code": "G",
+                    "label": "Gamma",
+                    "parent": "N",
+                    "wkt": "POLYGON((0 0,1 0,1 4,0 4,0 0))",
+                }
+            ],
+        )
+        self.assertEqual(found["uri/g"][0], "adminexpress_associated_exact")
+        self.assertEqual(found["uri/a"][0], "osm_voronoi_approx")
+        self.assertAlmostEqual(
+            found["uri/a"][4] + found["uri/b"][4], 12.0, delta=0.01
+        )
+
+    def test_associated_contour_equal_to_the_merged_commune_is_ignored(self) -> None:
+        found = self._run_two_pass(
+            [("uri/a", "A", "Alpha"), ("uri/b", "B", "Beta"), ("uri/g", "G", "Gamma")],
+            [
+                self._node(1, 0.5, "Alpha", "village"),
+                self._node(2, 2.0, "Beta", "village"),
+                self._node(3, 3.5, "Gamma", "village"),
+            ],
+            [],
+            associated=[
+                {
+                    "cleabs": "ASSOC-G",
+                    "code": "G",
+                    "label": "Gamma",
+                    "parent": "NEW",
+                    "wkt": "POLYGON((0 0,4 0,4 4,0 4,0 0))",
+                }
+            ],
+        )
+
+        self.assertEqual({row[0] for row in found.values()}, {"osm_voronoi_approx"})
+        self.assertEqual(set(found), {"uri/a", "uri/b", "uri/g"})
+        self.assertAlmostEqual(sum(row[-1] for row in found.values()), 16.0)
 
     def test_voronoi_accepts_quarter_place_nodes_as_seeds(self) -> None:
         # The real Aigueblanche and Bellecombe seats are tagged

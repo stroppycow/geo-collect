@@ -770,3 +770,17 @@ geoboundaries:
   max_retries: 5
   connect_timeout: 20
   read_timeout: 120
+cadastre:
+  # Etalab cadastre (Licence Ouverte 2.0). The prefix of a cadastral section
+  # identifies the former commune it comes from: steps 09 and 09b use it for
+  # merged communes before falling back to OSM-seeded Voronoi cells. Only
+  # dated releases are reproducible; the site lists the available ones.
+  enabled: true
+  base_url: "https://cadastre.data.gouv.fr/data/etalab-cadastre"
+  snapshot: "2026-12-01"
+  user_agent: "rnipp-geo-data-collector/0.1"
+  connect_timeout: 20
+  read_timeout: 60
+  max_retries: 2
+  backoff_factor: 1.0
+  max_workers: 4

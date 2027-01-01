@@ -37,7 +37,7 @@ writes an inspectable numbered sub-directory (`01_processing` … `18_processing
 |---|---|---|
 | 01–07 | Existing COG and Admin Express chain | COG enrichment and step-07 geometry snapshots; these are inputs, not final validated contours |
 | 08 | OSM candidates | Raw Overpass responses, request/target manifests and normalized candidates, including place nodes for the French-commune Voronoi fallback; no final geometry merge |
-| 09 | Historical candidates | OHM for foreign/non-commune history; Admin Express exact/difference and OSM-seeded Voronoi candidates for French communes, cached and review-only |
+| 09 | Historical candidates | OHM for foreign/non-commune history; Admin Express exact/difference and OSM-seeded Voronoi candidates for French communes, cached; validated Voronoi cells are auto-acceptable |
 | 10 | Shared geoBoundaries acquisition | Hashed raw releases, manifests and boundary GeoParquet tables |
 | 11–14 | Historical approximate partitions | Morocco, Tunisia, Algeria and former-colonies candidate partitions with quality reports |
 | 15 | Pays/territoires candidates | CShapes, geoBoundaries, OHM/OSM and curated candidate normalization |
@@ -228,6 +228,7 @@ Offline mode works **per source**. Six sources are concerned:
 | `overpass` | 08 — OSM candidates and French-commune place seeds | `<directory>/overpass/` (hashed JSON responses and manifests) |
 | `openhistoricalmap` | 09 — OHM candidates | `<directory>/openhistoricalmap/` (JSON responses and manifests) |
 | `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (the GeoJSON files of the configured countries — today 200+ releases) |
+| `cadastre` | 09 — former-commune contours | `<directory>/cadastre/` (one Etalab section file per commune; always read cache-first, a missing file only falls back to Voronoi) |
 
 Two activation modes, **mutually exclusive**:
 
@@ -296,6 +297,9 @@ raw-data/
 │   ├── geoBoundaries-MAR-ADM0.geojson
 │   ├── geoBoundaries-MAR-ADM2.geojson
 │   └── geoBoundaries-TUN-ADM0.geojson
+├── cadastre/                           # Etalab cadastre sections (optional)
+│   ├── cadastre-<release>-<insee>-sections.json.gz
+│   └── cadastre-<release>-<insee>-sections.manifest.json
 └── derived/                            # run-derived caches (optional)
     └── contours/
         └── geometry_checks/            # versioned geometry-check metadata
@@ -680,7 +684,7 @@ Code structure:
 src/rnipp_geo_data_collector/
 ├── cli.py            # Typer interface
 ├── main.py           # Pipeline orchestration
-├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries)
+├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries, cadastre)
 │   └── suppliers/    #   Requests + quality checks per source
 ├── processings/      # The 14 pipeline steps
 ├── graph/            # Event graph (igraph)

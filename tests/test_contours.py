@@ -162,6 +162,22 @@ class AssignmentTests(unittest.TestCase):
         self.assertEqual(result.assignments[0]["decision"], "auto_accept")
         self.assertEqual(len(result.provenance), 1)
 
+    def test_step09_voronoi_cell_is_accepted_only_when_unique(self) -> None:
+        row = entity(end="1973-01-01")
+        catalog = EntityCatalog(rows=(row,), metadata={})
+        period = {
+            "source_period": f"{row['start_date']}/1973-01-01",
+            "source_start": row["start_date"],
+            "source_end": "1973-01-01",
+        }
+        cell = candidate(row, method="osm_voronoi_approx", **period)
+        rival = candidate(row, source_id="relation/2", method="name_fuzzy", **period)
+        self.assertEqual(
+            compute_assignments(catalog, [cell]).resolved,
+            {row["entity_key"]: cell["candidate_id"]},
+        )
+        self.assertEqual(compute_assignments(catalog, [cell, rival]).resolved, {})
+
     def test_multiple_candidates_are_not_collapsed(self) -> None:
         result = compute_assignments(
             self.catalog,

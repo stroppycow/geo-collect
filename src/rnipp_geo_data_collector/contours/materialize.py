@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ from .resolution import (
     load_candidate_info,
     write_assignment_tables,
 )
+from .spatial_quality import spatial_quality_issues
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ def _merge_reports(
     reviewed_proposal_ids: set[str],
     reviewed_proposal_reasons: set[tuple[str, str]],
     completed_events: set[str] | None = None,
+    spatial_issues: Sequence[dict[str, str]] = (),
 ) -> dict[str, Path]:
     """Build final reports from current findings, never from stale unions."""
 
@@ -141,7 +143,7 @@ def _merge_reports(
         "historical_proposal_review",
         "incomplete_historical_proposal",
     }
-    quality_rows = list(computation.quality_issues)
+    quality_rows = [*computation.quality_issues, *spatial_issues]
     suppressed_proposal_reasons = (
         reviewed_proposal_reasons | resolved_proposal_reasons
     )
@@ -403,11 +405,12 @@ def _cache_hashes(working_directory: Path) -> dict[str, str]:
         "09_processing",
         "10_processing",
     ):
-        raw_dir = working_directory / step / "raw"
-        if not raw_dir.is_dir():
-            continue
-        for path in sorted(item for item in raw_dir.rglob("*") if item.is_file()):
-            result[path.relative_to(working_directory).as_posix()] = file_hash(path)
+        for name in ("raw", "raw_cadastre"):
+            raw_dir = working_directory / step / name
+            if not raw_dir.is_dir():
+                continue
+            for path in sorted(item for item in raw_dir.rglob("*") if item.is_file()):
+                result[path.relative_to(working_directory).as_posix()] = file_hash(path)
     return result
 
 
@@ -543,6 +546,9 @@ def materialize_validated_contours(
         reviewed_proposal_ids=reviewed_proposal_ids,
         reviewed_proposal_reasons=reviewed_proposal_reasons,
         completed_events=completed_events,
+        spatial_issues=spatial_quality_issues(
+            duckdb_connection, catalog, computation.resolved
+        ),
     )
     previous_decision_data = (previous_manifest or {}).get("decisions", {}) or {}
     previous_decisions = previous_decision_data.get("bindings", previous_decision_data)

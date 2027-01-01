@@ -21,6 +21,7 @@ from .processings.adminexpress_geometry_merge import merge_adminexpress_geometry
 from .processings.algeria_departments_geometries import (
     algeria_departments_geometries,
 )
+from .processings.cadastre_contours import CadastreSections
 from .processings.communes_typology import typologize_communes
 from .processings.download_adminexpress_data import download_adminexpress_data
 from .processings.download_cog_data import download_cog_data
@@ -76,6 +77,7 @@ _KNOWN_OFFLINE_SOURCES = (
     "overpass",
     "openhistoricalmap",
     "geoboundaries",
+    "cadastre",
 )
 
 
@@ -564,6 +566,21 @@ def collect_geo_data(
         logger.error(f"Failed to acquire OHM contour candidates: {e}")
         raise RuntimeError(f"Failed to acquire OHM contour candidates: {e}") from e
 
+    # Always cache-first: supplied directory, step cache, then the network
+    # unless the source is declared offline.
+    cadastre_sections: CadastreSections | None = None
+    if acquisition_config.cadastre.enabled:
+        cadastre_sections = CadastreSections(
+            acquisition_config.cadastre,
+            working_directory_path / SOURCE_STEP_RAW_DIRS["cadastre"],
+            supplied_dir=(
+                _resolve_offline_raw_dir(offline_data_directory_path, "cadastre")
+                if offline_data_directory_path is not None
+                else None
+            ),
+            offline="cadastre" in active_offline_sources,
+        )
+
     try:
         build_french_commune_candidates(
             duckdb_connection=duckdb_connection,
@@ -578,6 +595,7 @@ def collect_geo_data(
             qlever_cache_first=qlever_cache_first,
             qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=overpass_retry_failed,
+            cadastre_sections=cadastre_sections,
         )
     except Exception as e:
         _close_duckdb_connection(duckdb_connection)
@@ -685,6 +703,7 @@ def collect_geo_data(
             review_file=contour_review_file,
             rules_version=contour_rules_version,
             previous_manifest=previous_manifest,
+            cadastre_sections=cadastre_sections,
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build recursive commune contours: {e}")

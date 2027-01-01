@@ -13,6 +13,7 @@ from .suppliers.adminexpress.config import (
     AdminExpressExceptionsToIgnoreOrCorrect,
     AdminExpressSupplierConfig,
 )
+from .suppliers.cadastre.config import CadastreSupplierConfig
 from .suppliers.geoboundaries.config import GeoBoundariesSupplierConfig
 from .suppliers.insee.config import (
     InseeExceptionsToIgnoreOrCorrect,
@@ -71,6 +72,7 @@ class AcquisitionConfig(BaseSettings):
     qlever: QleverSupplierConfig = QleverSupplierConfig()
     openhistoricalmap: OpenHistoricalMapSupplierConfig = OpenHistoricalMapSupplierConfig()
     geoboundaries: GeoBoundariesSupplierConfig = GeoBoundariesSupplierConfig()
+    cadastre: CadastreSupplierConfig = CadastreSupplierConfig()
 
     model_config = SettingsConfigDict(
         env_prefix="GEOCOLLECT_",

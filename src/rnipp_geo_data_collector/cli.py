@@ -44,7 +44,7 @@ def cmd_collect_geo_data(
     offline_sources: str | None = typer.Option(
         None,
         help="Comma-separated sources to read offline from --offline-data-directory "
-        "(subset of: insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries), "
+        "(subset of: insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries, cadastre), "
         "e.g. 'adminexpress' or 'insee,laposte'. The other sources are "
         "downloaded as usual. Mutually exclusive with --offline",
     ),

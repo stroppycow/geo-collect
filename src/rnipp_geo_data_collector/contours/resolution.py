@@ -70,8 +70,17 @@ AUTO_MATCH_METHODS = frozenset(
         "source_id_exact",
         "curated_element_exact",
         "partition_validated",
+        # Step-09 Voronoi partition of an active commune among its merged
+        # predecessors: exported only with one unambiguous seed per
+        # predecessor and validated coverage/overlap, exactly like rule R4.
+        "osm_voronoi_approx",
+        # Same partition drawn from the cadastral section prefixes.
+        "cadastre_section_prefix",
     }
 ) | DERIVED_MATCH_METHODS
+# Minimum overlap (intersection over union) between a sourced partition and an
+# independent drawing of the same entity and period.
+INDEPENDENT_AGREEMENT_IOU = 0.97
 ALLOWED_GEOMETRY_TYPES = frozenset({"POINT", "POLYGON", "MULTIPOLYGON"})
 
 
@@ -484,6 +493,9 @@ def compute_assignments(
             # non-selected alternatives.  It never supersedes an exact
             # automatic method or another deduction: two deterministic
             # derivations of the same row remain a genuine review question.
+            # A sourced partition confirmed by an independent source for the
+            # whole period has the same precedence over review-grade
+            # alternatives (see ``_flag_independent_agreements``).
             union_candidate: Mapping[str, Any] | None = None
             if len(active) > 1:
                 union_group = [
@@ -491,6 +503,10 @@ def compute_assignments(
                     for candidate in active
                     if candidate.get("match_method")
                     == DEPARTMENT_COMMUNE_UNION_METHOD
+                    or (
+                        candidate.get("independent_agreement") is True
+                        and period_compatible(entity, candidate)
+                    )
                 ]
                 if len(union_group) == 1 and all(
                     other.get("match_method") not in AUTO_MATCH_METHODS
@@ -1048,7 +1064,73 @@ def load_candidate_info(connection: duckdb.DuckDBPyConnection) -> list[dict[str,
         """
     )
     names = [item[0] for item in result.description]
-    return [dict(zip(names, row, strict=True)) for row in result.fetchall()]
+    rows = [dict(zip(names, row, strict=True)) for row in result.fetchall()]
+    _flag_independent_agreements(connection, rows)
+    return rows
+
+
+def _flag_independent_agreements(
+    connection: duckdb.DuckDBPyConnection, rows: list[dict[str, Any]]
+) -> None:
+    """Flag the sourced partitions that OpenHistoricalMap confirms.
+
+    A fuzzy name match is not accepted alone, but it is an independent
+    drawing.  A partition proposed without reservation is confirmed when at
+    least one such drawing covers its whole period and all of those that do
+    have the same contour within ``INDEPENDENT_AGREEMENT_IOU``.  Drawings of
+    another or an unknown period prove nothing and are ignored.
+    """
+
+    groups: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if (
+            row.get("match_method") in {"partition_validated", "ohm_name_fuzzy"}
+            and row.get("status") in {"proposed", "validated"}
+            and row.get("entity_key")
+            and _geometry_ok(row)
+        ):
+            groups[row["entity_key"]].append(row)
+    for group in groups.values():
+        partitions = [r for r in group if r["match_method"] == "partition_validated"]
+        if len(partitions) != 1:
+            continue
+        partition = partitions[0]
+        start = _as_date(partition.get("source_start_date"))
+        end = _as_date(partition.get("source_end_date"))
+        if start is None or end is None:
+            continue
+        covering = [
+            row
+            for row in group
+            if row is not partition
+            and (first := _as_date(row.get("source_start_date"))) is not None
+            and first <= start
+            and ((last := _as_date(row.get("source_end_date"))) is None or last >= end)
+        ]
+        if not covering:
+            continue
+        # Foreign outlines may carry self-touching rings: compare repaired
+        # copies, the exported geometries are left untouched.
+        lowest = connection.execute(
+            f"""
+            WITH p AS (
+                SELECT ST_MakeValid(geometry) AS g FROM contour_candidates
+                WHERE candidate_id = ?
+            ), o AS (
+                SELECT ST_MakeValid(geometry) AS g FROM contour_candidates
+                WHERE candidate_id IN ({", ".join("?" for _ in covering)})
+            )
+            SELECT min(
+                ST_Area(ST_Intersection(p.g, o.g)) / ST_Area(ST_Union(p.g, o.g))
+            ) FROM p, o
+            """,
+            [partition["candidate_id"], *(row["candidate_id"] for row in covering)],
+        ).fetchone()
+        partition["independent_agreement"] = (
+            lowest is not None
+            and lowest[0] is not None
+            and lowest[0] >= INDEPENDENT_AGREEMENT_IOU
+        )
 
 
 ASSIGNMENT_COLUMNS = (

@@ -19,6 +19,7 @@ SOURCE_STEP_RAW_DIRS = {
     "overpass": "08_processing/raw",
     "openhistoricalmap": "09_processing/raw",
     "geoboundaries": "10_processing/raw",
+    "cadastre": "09_processing/raw_cadastre",
 }
 
 # Derived, content-addressed caches produced during a run (geometry checks,

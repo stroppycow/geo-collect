@@ -5,8 +5,8 @@
 > commune candidates in `processings/french_commune_candidates.py`; see
 > [the contour guide](../../contours.md#historical-french-commune-candidates)
 > for the OHM exclusion, the Admin Express exact/difference evidence chain and
-> the raw OSM-seeded Voronoi fallback (a human-review candidate). The
-> auto-acceptable recursive Voronoi partition (rule R4) is orchestrated by
+> the cadastral-prefix contours and the OSM-seeded Voronoi fallback (auto-accepted once validated and unique). The
+> recursive Voronoi partition (rule R4) is orchestrated by
 > step 09b (`processings/recursive_commune_contours.py`) before the
 > network-free resolution of step 16. Validated Morocco, Tunisia, Algeria and
 > former-colony partitions are likewise reused directly by step 17; the graph

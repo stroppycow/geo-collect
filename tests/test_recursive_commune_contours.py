@@ -832,6 +832,52 @@ class RecursiveCommuneContourTests(unittest.TestCase):
         self.assertEqual(report[0]["mode"], "voronoi_incomplete")
         self.assertIn("Beta", report[0]["reason"])
 
+    def test_admin_centre_seeds_the_only_missing_predecessor(self) -> None:
+        # Acquin (62008) + Westbécourt -> Acquin-Westbécourt (62008): OSM has
+        # no "Acquin" node, only the renamed centre of the merged commune.
+        registry = make_fusion_registry(
+            self.root,
+            self.connection,
+            predecessors=(("uri/alpha", "T", "Alpha"), ("uri/beta", "P2", "Beta")),
+        )
+        acquire = _fake_acquire({"Beta": NODES["Beta"]})
+
+        def with_centre(connection: Any, *args: Any, **kwargs: Any) -> dict[str, str]:
+            errors = acquire(connection, *args, **kwargs)
+            connection.execute("DROP TABLE IF EXISTS fc_admin_centres")
+            if kwargs.get("supplementary"):
+                (request,) = args[1]
+                connection.execute(
+                    """
+                    CREATE TEMPORARY TABLE fc_admin_centres AS
+                    SELECT ? AS plan_id, CAST(900 AS BIGINT) AS node_id,
+                           0.5 AS lon, 48.5 AS lat, 'centre-hash' AS response_hash
+                    """,
+                    [request.plan_id],
+                )
+            return errors
+
+        with patch.object(module, "_acquire_place_candidates", with_centre):
+            build_recursive_commune_contours(
+                self.connection,
+                registry,
+                self.root / "09_processing",
+                acquisition_config=AcquisitionConfig(),
+            )
+        result = resolve_contour_candidates(
+            self.connection, registry, self.root / "16_processing"
+        )
+        self.assertIn(ALPHA_KEY, result.computation.resolved)
+        self.assertIn(BETA_KEY, result.computation.resolved)
+        derivation = self.connection.execute(
+            "SELECT derivation FROM contour_candidates WHERE entity_key = ?",
+            [ALPHA_KEY],
+        ).fetchone()
+        assert derivation is not None
+        seed = json.loads(derivation[0])["sources"][0]
+        self.assertEqual(seed["seed_source"], "osm_admin_centre")
+        self.assertEqual(seed["seed_id"], "node/900")
+
     def test_acquisition_failure_is_reported_per_plan(self) -> None:
         registry = make_fusion_registry(self.root, self.connection)
         output = self.root / "09_processing"
@@ -1279,8 +1325,11 @@ class RecursiveCommuneContourTests(unittest.TestCase):
                 self.root / "09_processing",
                 acquisition_config=AcquisitionConfig(),
             )
-        self.assertEqual(len(captured), 1)
+        # The incomplete plan is submitted again for the supplementary request.
+        self.assertEqual(len(captured), 2)
+        self.assertEqual(captured[0], captured[1])
         request = captured[0]
+        self.assertEqual(request.target_code, "T")
         labels = sorted({str(source["label"]) for source in request.sources})
         self.assertEqual(labels, ["Alpha", "Beta"])
         bbox = _geometry_bbox(self.connection, request.target_geometry_sql)

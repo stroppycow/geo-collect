@@ -22,6 +22,7 @@ from rnipp_geo_data_collector.processings.qlever_fallback import (
     build_qlever_element_query,
     build_qlever_name_query,
     build_qlever_place_query,
+    build_qlever_place_supplement_query,
     build_qlever_ref_insee_query,
     convert_boundary_response,
     convert_place_response,
@@ -111,6 +112,51 @@ class QueryBuilderTests(unittest.TestCase):
         query = build_qlever_place_query(["Sailly", "Achâtel"])
         self.assertIn("OPTIONAL { ?node geo:hasGeometry/geo:asWKT ?wkt }", query)
         self.assertIn("SELECT ?node ?name ?place ?insee ?wkt", query)
+
+    def test_place_supplement_query_and_conversion(self) -> None:
+        query = build_qlever_place_supplement_query(
+            {"Berny sur Noye"}, ("hamlet", "locality"), "80010"
+        )
+        self.assertIn('VALUES ?name { "Berny sur Noye" }', query)
+        self.assertIn('?rel osmkey:ref:INSEE "80010"', query)
+        self.assertIn('osmrel:member_role "admin_centre"', query)
+        self.assertNotIn(
+            "UNION",
+            build_qlever_place_supplement_query({"A"}, ("hamlet",), None),
+        )
+        node = "https://www.openstreetmap.org/node/26697531"
+        payload = convert_qlever_response(
+            QleverRequest(
+                kind="place_seed_supplement", query=query, bbox=(49.0, 2.0, 50.0, 3.0)
+            ),
+            {
+                "results": {
+                    "bindings": [
+                        {
+                            "rel": {
+                                "type": "uri",
+                                "value": "https://www.openstreetmap.org/relation/7",
+                            },
+                            "node": {"type": "uri", "value": node},
+                            "name": {"type": "literal", "value": "Ailly-sur-Noye"},
+                            "place": {"type": "literal", "value": "village"},
+                            "wkt": {
+                                "type": "literal",
+                                "value": "POINT(2.3645669 49.7580993)",
+                            },
+                        }
+                    ]
+                }
+            },
+        )
+        self.assertEqual(
+            [element["type"] for element in payload["elements"]],
+            ["node", "relation"],
+        )
+        self.assertEqual(
+            payload["elements"][1]["members"],
+            [{"type": "node", "ref": 26697531, "role": "admin_centre"}],
+        )
 
     def test_string_literals_are_escaped(self) -> None:
         query = build_qlever_ref_insee_query(['01"001\\'])

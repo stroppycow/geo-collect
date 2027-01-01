@@ -34,7 +34,9 @@ DERIVED_SOURCE = "cog_deduction"
 # communes, planned once the event-driven rules R0–R5 stayed unresolved.
 RULE_ASSOCIATED_PREDECESSOR = "associated_predecessor"
 RULE_RECURSIVE_VORONOI = "recursive_voronoi"
+RULE_CADASTRE_PARTITION = "cadastre_partition"
 RULE_DEPARTMENT_COMMUNE_UNION = "department_commune_union"
+RULE_TERRITORY_EXCHANGE = "territory_exchange"
 
 # Candidate method of rule R6.  It is an exact derived method like R1–R4, but
 # the assignment engine gives it precedence over competing review-grade
@@ -53,9 +55,15 @@ DERIVED_MATCH_METHODS = frozenset(
         # Rule R4: Voronoi partition of a known target (active or historical)
         # among predecessors without any candidate.  Produced exclusively by
         # the recursive orchestration phase with validated unique OSM seeds
-        # and exact coverage; the raw step-09 ``osm_voronoi_approx`` method
-        # stays a human-review candidate.
+        # and exact coverage.  Its step-09 counterpart for active targets is
+        # the ``osm_voronoi_approx`` direct candidate.
         "cog_osm_voronoi",
+        # Rule R4 again, with the surveyed cadastral prefixes instead of seeds.
+        "cog_cadastre_partition",
+        # The same communes before and after an exchange of territory: the
+        # later contour is copied back as an approximation, because the COG
+        # does not describe the exchanged area.
+        "cog_territory_exchange",
         # Rule R6: union of the resolved member-commune contours of a
         # historical metropolitan department row (COG ``parent_uri``
         # membership completed through the commune successor frontier).
@@ -79,6 +87,12 @@ ASSOCIATED_EVIDENCE_METHOD = "adminexpress_associated_exact"
 # plan R5).
 CONSISTENCY_TOLERANCE = 1.0e-6
 
+# The surveyed Admin Express contours of all the predecessors of a commune may
+# leave a sliver of the merged commune uncovered (polder, coastline).  Below
+# this fraction of the merged commune, the difference rule (R2) agrees with
+# the adopted contours (R1), which are kept.
+ASSOCIATED_GAP_TOLERANCE = 0.01
+
 
 @dataclass(frozen=True)
 class _Event:
@@ -87,6 +101,8 @@ class _Event:
     ending: tuple[dict[str, Any], ...]
     starting: tuple[dict[str, Any], ...]
     edges: tuple[tuple[str, str], ...]
+    # Only the communes of a cross-type event are described here.
+    partial: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +131,44 @@ class DeductionSpec:
     # missing branches in the quality report.
     status: str = "proposed"
     review_reason: str | None = None
+
+
+# Registries where a one-to-one event does not prove an unchanged territory:
+# the COG links Serbia (1943) to Yugoslavia (1945) alone.
+_FOREIGN_REGISTRY_KEYS = frozenset(
+    {"insee_pays", "insee_territoire", "insee_collectivites_outremer"}
+)
+
+
+def _contradicted_foreign_copy(
+    catalog: EntityCatalog,
+    known: Mapping[str, Mapping[str, Any]],
+    source: Mapping[str, Any],
+    target: Mapping[str, Any],
+) -> bool:
+    """Whether a namesake of the target disproves a copy of the source.
+
+    When a foreign event changes the label, another row bearing the target's
+    label with its own sourced contour tells what that name covers.  If this
+    contour is not the source's, the copy is refused and the row is reviewed.
+    """
+
+    label = target.get("label")
+    if (
+        target.get("registry_key") not in _FOREIGN_REGISTRY_KEYS
+        or not label
+        or label == source.get("label")
+    ):
+        return False
+    source_hash = known[source["entity_key"]].get("geometry_hash")
+    return any(
+        row.get("label") == label
+        and row.get("registry_key") in _FOREIGN_REGISTRY_KEYS
+        and row["entity_key"] in known
+        and known[row["entity_key"]].get("source") != DERIVED_SOURCE
+        and known[row["entity_key"]].get("geometry_hash") != source_hash
+        for row in catalog.rows
+    )
 
 
 def _missing(value: Any) -> bool:
@@ -171,7 +225,14 @@ def _event_groups(catalog: EntityCatalog) -> list[_Event]:
     """Group qualified one-to-one, fusion and division events.
 
     This deliberately mirrors the qualification rules in ``history.py``:
-    many-to-many and cross-type events are not evidence for a deduction.
+    many-to-many and cross-type events are not evidence for a deduction, with
+    two exceptions limited to communes:
+
+    - a commune changing department shares its event with the departments; its
+      one-to-one link under an unchanged name is kept;
+    - when exactly the same communes (code and name) end and start, the event
+      is an ``exchange`` of territory linking each commune to itself, including
+      across a department boundary.
     """
 
     events: dict[str, dict[str, dict[str, dict[str, Any]]]] = defaultdict(
@@ -193,12 +254,22 @@ def _event_groups(catalog: EntityCatalog) -> list[_Event]:
         )
         if not ending or not starting:
             continue
-        if any(
+        partial = any(
             left.get("entity_type") != right.get("entity_type")
             for left in ending
             for right in starting
-        ):
-            continue
+        )
+        if partial:
+            ending = tuple(r for r in ending if r.get("entity_type") == "communes")
+            starting = tuple(r for r in starting if r.get("entity_type") == "communes")
+            moved = (
+                len(ending) == len(starting) == 1
+                and ending[0].get("label")
+                and ending[0].get("label") == starting[0].get("label")
+            )
+            exchanged = len(ending) > 1 and _same_communes(ending, starting)
+            if not moved and not exchanged:
+                continue
         if len(ending) == 1 and len(starting) == 1:
             operation = (
                 "renaming"
@@ -209,6 +280,8 @@ def _event_groups(catalog: EntityCatalog) -> list[_Event]:
             operation = "division"
         elif len(starting) == 1:
             operation = "fusion"
+        elif _same_communes(ending, starting):
+            operation = "exchange"
         else:
             continue
         edges = tuple(
@@ -216,10 +289,29 @@ def _event_groups(catalog: EntityCatalog) -> list[_Event]:
                 (source["entity_key"], target["entity_key"])
                 for source in ending
                 for target in starting
+                if operation != "exchange"
+                or source.get("insee_code") == target.get("insee_code")
             )
         )
-        result.append(_Event(uri, operation, ending, starting, edges))
+        result.append(_Event(uri, operation, ending, starting, edges, partial))
     return result
+
+
+def _same_communes(
+    ending: Iterable[Mapping[str, Any]], starting: Iterable[Mapping[str, Any]]
+) -> bool:
+    """Whether the same communes, by code and name, end and start."""
+
+    before, after = (
+        [(row.get("insee_code"), row.get("label")) for row in rows]
+        for rows in (ending, starting)
+    )
+    return (
+        all(row.get("entity_type") == "communes" for row in (*ending, *starting))
+        and all(code and label for code, label in before)
+        and len({code for code, _ in before}) == len(before)
+        and sorted(before) == sorted(after)
+    )
 
 
 def _ambiguous_keys(catalog: EntityCatalog) -> set[str]:
@@ -269,6 +361,8 @@ def _cyclic_keys(events: Iterable[_Event]) -> set[str]:
 
 
 def _match_method(rule: str, kind: str) -> str:
+    if rule == RULE_TERRITORY_EXCHANGE:
+        return "cog_territory_exchange"
     if kind == "copy":
         return "cog_continuity"
     if kind == "adopt":
@@ -391,6 +485,7 @@ def _make_spec(
         source_start_date=source_start,
         source_end_date=source_end,
         approximation=kind in {"union", "difference"}
+        or rule == RULE_TERRITORY_EXCHANGE
         or any(
             bool(row.get("approximation"))
             for row in [*ordered_sources, *([base] if base is not None else [])]
@@ -496,6 +591,8 @@ def plan_historical_deductions(
             old_key = old["entity_key"]
             new_key = new["entity_key"]
             if old_key in known and new_key not in known:
+                if _contradicted_foreign_copy(catalog, known, old, new):
+                    continue
                 add(
                     event,
                     rule=event.operation,
@@ -504,6 +601,8 @@ def plan_historical_deductions(
                     sources=[known[old_key]],
                 )
             elif new_key in known and old_key not in known:
+                if _contradicted_foreign_copy(catalog, known, new, old):
+                    continue
                 add(
                     event,
                     rule=event.operation,
@@ -529,6 +628,17 @@ def plan_historical_deductions(
                         rule=event.operation,
                         kind="copy",
                         target=old,
+                        sources=[known[new_key]],
+                    )
+        elif event.operation == "exchange":
+            rows = {row["entity_key"]: row for row in event.ending}
+            for old_key, new_key in event.edges:
+                if new_key in known and old_key not in known:
+                    add(
+                        event,
+                        rule=RULE_TERRITORY_EXCHANGE,
+                        kind="copy",
+                        target=rows[old_key],
                         sources=[known[new_key]],
                     )
         elif event.operation == "fusion":
@@ -926,7 +1036,8 @@ def completed_event_uris(
     return {
         event.uri
         for event in events
-        if not ({row["entity_key"] for row in (*event.ending, *event.starting)} & blocked)
+        if not event.partial
+        and not ({row["entity_key"] for row in (*event.ending, *event.starting)} & blocked)
         and {row["entity_key"] for row in (*event.ending, *event.starting)} <= known
     }
 
@@ -945,7 +1056,9 @@ def apply_historical_deductions(
     Rule-consistency check (plan R5): a candidate whose geometry is
     equivalent, within ``CONSISTENCY_TOLERANCE``, to a deduction candidate
     already present for the same entity is not inserted again; the agreeing
-    rule is merged into the surviving candidate's derivation instead.  A
+    rule is merged into the surviving candidate's derivation instead.  An
+    adopted Admin Express contour also survives a difference that only adds a
+    sliver of the merged commune (``ASSOCIATED_GAP_TOLERANCE``).  A
     divergent candidate is inserted so the assignment engine routes the
     entity to human review.
     """
@@ -1075,6 +1188,7 @@ def apply_historical_deductions(
                 spec_id,
                 target_key,
                 computed_geometry,
+                ST_Area(base_geometry) AS base_area,
                 sha256(ST_AsBinary(computed_geometry)) AS geometry_hash
             FROM computed
             WHERE computed_geometry IS NOT NULL
@@ -1103,8 +1217,13 @@ def apply_historical_deductions(
              AND e.candidate_id IS NOT NULL
              AND e.geometry IS NOT NULL
              AND ST_Area(ST_SymDifference(e.geometry, c.computed_geometry))
-                 <= {CONSISTENCY_TOLERANCE!r}
-                 * ST_Area(ST_Union(e.geometry, c.computed_geometry))
+                 <= greatest(
+                     {CONSISTENCY_TOLERANCE!r}
+                     * ST_Area(ST_Union(e.geometry, c.computed_geometry)),
+                     CASE WHEN e.match_method = 'cog_associated_predecessor'
+                          THEN {ASSOCIATED_GAP_TOLERANCE!r} * coalesce(c.base_area, 0)
+                          ELSE 0 END
+                 )
             GROUP BY c.spec_id, c.geometry_hash
             """
         )

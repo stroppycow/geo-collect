@@ -145,7 +145,58 @@ one-to-many commune fusion, the step-09 French-commune candidate builder:
    allowing at most 1 m² or one part per million of the target area for
    projection/topology artifacts. A complete, unambiguous seed set is required;
    otherwise the case remains unresolved rather than receiving an invented
-   contour.
+   contour. Associated contours already exported for the fusion are subtracted
+   from the target first, so the cells never overlap them.
+   An associated contour that covers the whole merged commune while the
+   fusion has several predecessors (Pontorson) is ignored as evidence.
+
+### Cadastral prefixes before Voronoi
+
+Before drawing Voronoi cells, step 09 and rule R4 look at the Etalab cadastre
+(`processings/cadastre_contours.py`). A cadastral section keeps a prefix, usually
+the last three digits of the INSEE code of the absorbed commune (`000` for the
+seat): the union of its sections is the surveyed contour. The partition is used
+only when:
+
+- every unlocated predecessor owns at least one prefix, and every significant
+  prefix belongs to exactly one predecessor, itself or a commune it absorbed
+  earlier (COG lineage);
+- the sections overlap by at most 1% and leave at most 5% of the target
+  uncovered; these slivers go to the adjacent cells, so the result tiles the
+  target exactly and passes the same coverage validation as Voronoi cells;
+- no OSM place node found for a predecessor lies in a sibling's cell.
+
+Otherwise the Voronoi path below applies. Most communes merged before 1970 were
+re-surveyed without prefix and stay on it. Candidates are
+`cadastre_section_prefix` (step 09) and `cog_cadastre_partition` (R4), both
+accepted automatically when unique and marked `approximation=true`; the reports
+show `mode=cadastre`. The files come from a dated release
+(`cadastre.snapshot`), always cache-first: `<offline-data-directory>/cadastre/`,
+then `09_processing/raw_cadastre/`, then the network unless `cadastre` is
+declared offline. `cadastre.enabled: false` restores the Voronoi-only result.
+
+### Completing the place seeds
+
+This applies to the step-09 fallback and to rule R4 alike. When the first
+place request leaves a plan without a full seed set (and did not fail), one
+supplementary request (`place_seed_supplement`, cached separately so the
+existing place-seed cache stays valid) searches the target envelope for:
+
+- more spellings of the labels: hyphens replaced by spaces and conversely,
+  typographic apostrophes, accents removed (`Berny-sur-Noye` is mapped as
+  `Berny sur Noye`);
+- minor places (`suburb`, `neighbourhood`, `isolated_dwelling`, `locality`),
+  used only when no city/town/village/hamlet/quarter matches;
+- the `admin_centre` of the OSM administrative relation carrying the target's
+  INSEE code.
+
+If exactly one predecessor is then still unlocated, the `admin_centre` becomes
+its seed (Acquin, from the Acquin-Westbécourt centre). The predecessor must
+share the target's INSEE code, which follows the seat of the merged commune;
+the centre must also be unique, inside the partitioned geometry, and not
+already a sibling's seed. Otherwise the plan stays incomplete. Such seeds are
+recorded as `osm_admin_centre` (R4) or
+`osm_admin_centre_voronoi_with_coverage_anchors` (step 09) in the derivation.
 
 The outputs are `contour_candidates_french_communes.parquet` and
 `french_commune_candidates_report.csv`. Associated contours and set
@@ -155,9 +206,10 @@ candidates: they are consumed by rules R1/R2 below, which re-check every
 precondition and emit the target-period candidate that can be accepted
 automatically. The precomputed `adminexpress_difference` candidate also
 serves as the R2 consistency control (recorded as `evidence_check` in the
-derivation); it never blocks acceptance. The raw step-09 Voronoi cells
-(`osm_voronoi_approx`) remain human-review candidates; the auto-acceptable
-recursive variant is produced by step 09b (rule R4 below).
+derivation); it never blocks acceptance. The step-09 Voronoi cells
+(`osm_voronoi_approx`) carry the period of their COG row and are accepted
+automatically when they are the only usable candidate, like the recursive
+variant of step 09b (rule R4 below); they stay marked `approximation=true`.
 
 ## Acceptance and review rules
 
@@ -166,7 +218,8 @@ complete provenance binding, compatible entity type and period, and an exact
 stable matching method — the derived `cog_deduction` methods (`cog_continuity`,
 `cog_associated_predecessor`, `cog_fusion_union`, `cog_fusion_difference`,
 `cog_division_union`, `cog_division_difference`, the R4 `cog_osm_voronoi` and
-the R6 `cog_department_commune_union`) qualify as exact stable methods. The
+the R6 `cog_department_commune_union`) qualify as exact stable methods, as
+does the validated step-09 partition `osm_voronoi_approx`. The
 single exception to the one-candidate rule is R6: when a historical
 metropolitan department row carries exactly one `cog_department_commune_union`
 candidate and every other active candidate is review-grade (fuzzy, graph
@@ -215,6 +268,11 @@ candidate derivation and provenance:
   contour must cover the adopted geometry (`ST_Covers`, re-checked when the
   spec applies); otherwise the deduction is skipped and the entity stays in
   review.
+  A predecessor that had absorbed other communes before the fusion keeps, in
+  Admin Express, only the contour of its former seat. Step 09 completes it with
+  the associated contours of the communes it absorbed, provided that all the
+  contours then tile the merged commune within 1%
+  (`adminexpress_associated_with_absorbed_communes`).
 - **R2 — exact difference (`*_difference`, `cog_fusion_difference` /
   `cog_division_difference`)**: when the parent/target and every sibling but
   one are known, the single missing sibling is recomputed as
@@ -228,17 +286,43 @@ candidate derivation and provenance:
 - **R4 — recursive Voronoi (`recursive_voronoi`, `cog_osm_voronoi`)**: step
   09b partitions a known target among the predecessors that have no candidate
   at all (see below).
+- **R4 with cadastral prefixes (`cadastre_partition`,
+  `cog_cadastre_partition`)**: the same partition drawn from surveyed sections,
+  preferred to Voronoi whenever it is available.
 - **R5 — rule consistency**: before insertion, a deduction whose geometry is
   equivalent — within `CONSISTENCY_TOLERANCE` (1e-6 of the planar symmetric
   difference over the union) — to a candidate already present for the same
   entity is not inserted twice; the agreeing rule is recorded in the
   surviving candidate's derivation (`consistency` entries). A divergent
   deduction is inserted so the assignment engine routes the entity to human
-  review ("multiple possible contour candidates").
+  review ("multiple possible contour candidates"). One tolerance: a difference
+  that adds less than 1% of the merged commune to a contour adopted by R1
+  (`ASSOCIATED_GAP_TOLERANCE`: polders, coastline) agrees with it.
+- **Territory exchange (`territory_exchange`, `cog_territory_exchange`)**: when
+  an event ends and starts exactly the same communes (codes and names), the
+  later contour is copied back to each of them, always marked
+  `approximation=true`: the COG does not describe the exchanged area. Events
+  creating or removing a commune stay in review.
 - **R6 — department–commune union (`department_commune_union`,
   `cog_department_commune_union`)**: historical metropolitan department rows
   that R0–R5 could not settle derive their contour from the union of their
   member communes, planned once after the fixed point (see below).
+
+For countries, territories and overseas collectivities, a continuity copy that
+changes the label is refused when another row with the target's label has its
+own, different sourced contour: the COG links Serbia (1943) to Yugoslavia
+(1945) alone, which does not make their territories equal.
+
+A commune changing department shares its event with the departments; only its
+one-to-one link is used, and only under an unchanged name. A territory exchange
+across a department boundary is likewise read from its communes alone.
+
+For countries, territories and overseas collectivities, a sourced partition
+(`partition_validated`, status `proposed`) in competition with review-grade
+candidates is accepted when OpenHistoricalMap confirms it: at least one fuzzy
+candidate with a known start covers its whole period, and all of those that do
+overlap it by at least 97% (`INDEPENDENT_AGREEMENT_IOU`). Partitions carrying a
+reservation (`needs_review`) always go to a human.
 
 The rules use only qualified, same-type events and never use an ambiguous
 candidate as a source. R1–R3 are iterated to a fixed point inside step 16,
@@ -392,7 +476,10 @@ Mandatory reports are:
 - `annual_delta.csv`
 - `geometry_coverage.csv`
 - `historical_geometry_coverage.csv`
-- `quality_report.csv` with BLOQUANT/REVUE/INFO findings
+- `quality_report.csv` with BLOQUANT/REVUE/INFO findings; for countries,
+  territories and overseas collectivities it lists the contours overlapping at a
+  same date (`contour_overlap`) and the area changes above 25% between two
+  successive rows of one entity (`contour_area_jump`)
 - `manifest.json` with the COG snapshot/millésime, input and curated-asset
   hashes, canonical config/rules/cache/decision/candidate hashes, and output
   hashes (including the technical tables)
