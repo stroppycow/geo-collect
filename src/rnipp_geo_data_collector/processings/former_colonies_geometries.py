@@ -1,4 +1,4 @@
-"""Step 14 — approximate contours of the 33 historical rows of
+"""Step 14 — approximate contours of the 54 historical rows of
 ``collectivites_outremer`` (former French colonies and concessions,
 1943-01-01 → 2007-02-23).
 
@@ -7,7 +7,7 @@ the independences: in the COG chain they are historical rows
 (``end_date`` not null) of ``collectivites_outremer`` that step 09 could not
 deduce (no successor, no Admin Express layer) and therefore left with a NULL
 geometry. This step builds an **approximate, documented** contour candidate
-for each of the 33 remaining NULL rows and registers a partition for the
+for each of the 54 remaining NULL rows and registers a partition for the
 step-16 network-free resolution. It never writes a final chain geometry;
 validated materialisation is deferred to step 18.
 
@@ -105,7 +105,7 @@ from typing import Any
 import duckdb
 
 from ..acquisition.suppliers.geoboundaries.requests import geoboundaries_registry_key
-from ..contours.validation import write_partition_gates
+from ..contours.validation import read_validated_entities, write_partition_gates
 from ..metadata import (
     BooleanColumnDataType,
     DateColumnDataType,
@@ -130,6 +130,16 @@ OUTPUT_BASENAME = "anciennes_colonies_1943_2007"
 
 CURATED_DIR_RELPATH = Path("config/external/former_colonies")
 ENTITES_FILENAME = "entites.csv"
+REVIEW_FILENAME = "former_colonies_review.json"
+
+# Registries the ``chain_union`` builder may take its pieces from, with the
+# entity type of their OSM candidates.
+PIECE_REGISTRIES: dict[str, str] = {
+    "insee_communes": "communes",
+    "insee_departements": "departements",
+    "insee_collectivites_outremer": "collectivites_outremer",
+    "insee_districts": "districts",
+}
 
 # The AOF hole-assignment asset is an internal constant of the
 # ``cshapes_partition_1943`` builder (the spec rows reference the CShapes
@@ -161,11 +171,12 @@ OUTPUT_COLNAMES = [
     DateColumnDataType(name="end_date", format="%Y-%m-%d"),
     StringColumnDataType(name="geometry_source"),
     BooleanColumnDataType(name="needs_review"),
+    BooleanColumnDataType(name="validated"),
     StringColumnDataType(name="notes"),
     GeometryColumnDataType(name="geometry"),
 ]
 
-# The ten builders (data-driven dispatch from the ``builder`` column of the
+# The eleven builders (data-driven dispatch from the ``builder`` column of the
 # spec).
 BUILDERS: tuple[str, ...] = (
     "adm0_copy",
@@ -178,6 +189,7 @@ BUILDERS: tuple[str, ...] = (
     "historical_polygon",
     "osm_districts_union",
     "user_polygon",
+    "chain_union",
 )
 
 # Rapport family order (the ``famille`` column of the spec).
@@ -188,6 +200,7 @@ FAMILLE_ORDER: tuple[str, ...] = (
     "extreme_orient",
     "ocean_indien",
     "pacifique",
+    "ameriques",
 )
 
 # One-line method description per builder (rapport « Méthode » table).
@@ -239,6 +252,10 @@ BUILDER_METHODS: dict[str, str] = {
         "quadrilatère 20 sommets fourni par l'utilisateur (concession "
         "française de Shanghaï)"
     ),
+    "chain_union": (
+        "union des contours actuels (communes, départements, collectivités, "
+        "districts) qui composent l'ancienne collectivité"
+    ),
 }
 
 # Rapport sources table (source, utilisation, licence).
@@ -283,7 +300,7 @@ RAPPORT_SOURCES: tuple[tuple[str, str, str], ...] = (
             "IHM (sidecar ``former_colonies_review.json``, final "
             "2026-12-23T21:22:20)"
         ),
-        "affectations, arbitrages et approximations des 33 entités",
+        "affectations, arbitrages et approximations des 54 entités",
         "—",
     ),
 )
@@ -403,6 +420,17 @@ def _entity_from_row(row: dict[str, str]) -> FormerColonyEntity:
         raise ValueError(f"Row {insee_code} (hb_trio_repair): hb_nom required")
     if builder == "adm0_union_mayotte" and not parametres.get("iso3_union"):
         raise ValueError(f"Row {insee_code} (adm0_union_mayotte): iso3_union required")
+    if builder == "chain_union":
+        pieces = parametres.get("pieces")
+        if (
+            not isinstance(pieces, dict)
+            or not pieces
+            or not all(key in PIECE_REGISTRIES and codes for key, codes in pieces.items())
+        ):
+            raise ValueError(
+                f"Row {insee_code} (chain_union): parametres.pieces must map "
+                f"{', '.join(PIECE_REGISTRIES)} to INSEE codes"
+            )
     if builder == "historical_polygon" and not parametres.get("feature_name"):
         raise ValueError(
             f"Row {insee_code} (historical_polygon): feature_name required"
@@ -504,6 +532,9 @@ class _BuildContext:
     asset_tables: dict[str, str]
     """Curated asset file name → temporary table name (``fc_asset_*``).
     Missing files are absent (the builders skip with a reason)."""
+
+    validated_keys: frozenset[str] = frozenset()
+    """``code|start_date`` keys validated by a human in the review IHM."""
 
     aof_ready: bool = False
     """The AOF slivers table ``fc_aof_slivers`` is built."""
@@ -733,6 +764,63 @@ def _load_asset_tables(
         )
         tables[filename] = table
     return tables
+
+
+def _load_pieces_table(
+    duckdb_connection: duckdb.DuckDBPyConnection,
+    current_stored_data: InfoCurrentStoredData,
+    entities: list[FormerColonyEntity],
+) -> None:
+    """Register ``fc_pieces`` (``registry``, ``insee_code``, ``g``): the
+    contours of the active rows the ``chain_union`` builder assembles.
+
+    The chain geometry (Admin Express) comes first; otherwise the exact OSM
+    candidate of step 08 is used, only when it is valid and unique."""
+    con = duckdb_connection
+    con.execute(
+        "CREATE OR REPLACE TEMPORARY TABLE fc_pieces "
+        "(registry VARCHAR, insee_code VARCHAR, g GEOMETRY)"
+    )
+    needed: dict[str, set[str]] = {}
+    for entity in entities:
+        if entity.builder == "chain_union":
+            for registry_key, codes in entity.parametres["pieces"].items():
+                needed.setdefault(registry_key, set()).update(map(str, codes))
+    osm = current_stored_data.data.get("contour_candidates_osm")
+    for registry_key, codes in sorted(needed.items()):
+        metadata = current_stored_data.data.get(registry_key)
+        columns = (
+            [column.name for column in metadata.colnames]
+            if isinstance(metadata, GeoParquetFileMetadata)
+            else []
+        )
+        if isinstance(metadata, GeoParquetFileMetadata) and "geometry" in columns:
+            con.execute(
+                f"""
+                INSERT INTO fc_pieces
+                SELECT '{registry_key}', insee_code, any_value(geometry)
+                FROM read_parquet('{metadata.path.resolve()!s}')
+                WHERE insee_code IN ({_sql_string_list(codes)})
+                  AND end_date IS NULL AND geometry IS NOT NULL
+                GROUP BY insee_code HAVING count(*) = 1
+                """
+            )
+        if isinstance(osm, GeoParquetFileMetadata) and osm.path.is_file():
+            con.execute(
+                f"""
+                INSERT INTO fc_pieces
+                SELECT '{registry_key}', source_entity_key, any_value(geometry)
+                FROM read_parquet('{osm.path.resolve()!s}')
+                WHERE source_entity_key IN ({_sql_string_list(codes)})
+                  AND entity_type = '{PIECE_REGISTRIES[registry_key]}'
+                  AND match_method IN ('insee_code_exact', 'source_id_exact')
+                  AND geometry IS NOT NULL AND ST_IsValid(geometry)
+                  AND source_entity_key NOT IN (
+                      SELECT insee_code FROM fc_pieces WHERE registry = '{registry_key}'
+                  )
+                GROUP BY source_entity_key HAVING count(DISTINCT geometry_hash) = 1
+                """
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1142,6 +1230,26 @@ def _build_entity_geometry(
     elif builder in ("union_forms", "union_forms_plus_cercle"):
         sql = _build_union_forms_sql(con, entity, context)
 
+    elif builder == "chain_union":
+        wanted = {
+            (registry_key, str(code))
+            for registry_key, codes in entity.parametres["pieces"].items()
+            for code in codes
+        }
+        condition = " OR ".join(
+            f"(registry = '{registry_key}' AND insee_code = {_sql_literal(code)})"
+            for registry_key, code in sorted(wanted)
+        )
+        found = set(
+            con.execute(
+                f"SELECT registry, insee_code FROM fc_pieces WHERE {condition}"
+            ).fetchall()
+        )
+        if found != wanted:
+            missing = ", ".join(code for _, code in sorted(wanted - found))
+            raise _EntitySkip(f"contours composants manquants : {missing}")
+        sql = f"SELECT ST_Union_Agg(g) AS g FROM fc_pieces WHERE {condition}"
+
     elif builder == "cmr_variant":
         _check_formes(con, entity)
         sql = (
@@ -1270,6 +1378,7 @@ def _write_partition_parquet(
     con: duckdb.DuckDBPyConnection,
     output_dir: Path,
     results: list[_EntityResult],
+    validated_keys: frozenset[str],
 ) -> Path:
     """Write ``<OUTPUT_BASENAME>.parquet`` (GeoParquet, slim schema): the
     written entities, ordered by (code, start date)."""
@@ -1283,6 +1392,7 @@ def _write_partition_parquet(
             end_date DATE,
             geometry_source VARCHAR,
             needs_review BOOLEAN,
+            validated BOOLEAN,
             notes VARCHAR,
             geometry GEOMETRY
         )
@@ -1298,6 +1408,7 @@ def _write_partition_parquet(
             else None,
             result.entity.geometry_source,
             result.entity.needs_review,
+            f"{result.entity.insee_code}|{result.entity.start_date}" in validated_keys,
             result.entity.notes,
             result.geojson,
         )
@@ -1307,7 +1418,7 @@ def _write_partition_parquet(
     con.executemany(
         """
         INSERT INTO fc_out
-        VALUES (?, ?, ?, ?, ?, ?, ?,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?,
                 ST_SetCRS(ST_GeomFromGeoJSON(?), ?))
         """,
         [row + (EXCHANGE_CRS,) for row in rows],
@@ -1449,7 +1560,7 @@ def _write_rapport(
         "",
         (
             "Étape 14 de `geo_data_collector`. Contours **approximatifs mais "
-            "documentés** (jamais inventés) des 33 lignes historiques de "
+            "documentés** (jamais inventés) des 54 lignes historiques de "
             "`collectivites_outremer` sans contour — les 27 territoires "
             "disparus avec les indépendances, période 1943-01-01 → "
             "2007-02-23. Chaque entité porte sa source (`geometry_source`), "
@@ -1525,7 +1636,7 @@ def _write_rapport(
         "",
     ]
     if not skipped:
-        lines += ["Aucune : les 33 territoires sont écrits.", ""]
+        lines += ["Aucune : les 54 territoires sont écrits.", ""]
     else:
         lines += [
             "| Code | Période | Label | Motif |",
@@ -1606,7 +1717,7 @@ def former_colonies_geometries(
     output_dir: Path,
     curated_dir: Path | None = None,
 ) -> None:
-    """Build the approximate contours of the 33 historical rows of
+    """Build the approximate contours of the 54 historical rows of
     ``collectivites_outremer`` (see the module docstring). Never fails the
     run: per-territory failures are logged and skipped, a global failure
     raises (the caller logs it, nothing is written, the registry stays
@@ -1627,7 +1738,7 @@ def former_colonies_geometries(
             ``config/external/former_colonies/``.
     """
     logger.info(
-        "Building the former-colonies partitions (33 historical rows of "
+        "Building the former-colonies partitions (54 historical rows of "
         "collectivites_outremer, 1943-2007)"
     )
     curated = (
@@ -1679,8 +1790,10 @@ def former_colonies_geometries(
         if entity.builder == "cshapes_partition_1943":
             asset_files.add(AOF_HOLES_FILENAME)
     context = _BuildContext(
-        asset_tables=_load_asset_tables(duckdb_connection, curated, sorted(asset_files))
+        asset_tables=_load_asset_tables(duckdb_connection, curated, sorted(asset_files)),
+        validated_keys=frozenset(read_validated_entities(curated / REVIEW_FILENAME)),
     )
+    _load_pieces_table(duckdb_connection, current_stored_data, eligible)
     _load_adm0_table(
         duckdb_connection,
         current_stored_data,
@@ -1737,7 +1850,9 @@ def former_colonies_geometries(
     # Outputs: parquet, GeoJSON, coverage CSV, rapport — then the registry,
     # last and atomically (a failure above leaves the registry intact).
     output_dir.mkdir(parents=True, exist_ok=True)
-    _write_partition_parquet(duckdb_connection, output_dir, results)
+    _write_partition_parquet(
+        duckdb_connection, output_dir, results, context.validated_keys
+    )
     _write_partition_geojson(output_dir, results)
     _write_coverage_report(output_dir, results)
     write_partition_gates(

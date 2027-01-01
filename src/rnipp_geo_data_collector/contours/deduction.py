@@ -11,6 +11,8 @@ and provenance snapshot.
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -37,6 +39,13 @@ RULE_RECURSIVE_VORONOI = "recursive_voronoi"
 RULE_CADASTRE_PARTITION = "cadastre_partition"
 RULE_DEPARTMENT_COMMUNE_UNION = "department_commune_union"
 RULE_TERRITORY_EXCHANGE = "territory_exchange"
+RULE_REINSTATED_COMMUNE = "reinstated_commune"
+
+# Words opening a toponymic complement ("Pretz" -> "Pretz-en-Argonne").  Any
+# other addition may name a second commune ("Nonsard" -> "Nonsard-Lamarche").
+_NAME_COMPLEMENT_WORDS = frozenset(
+    {"en", "sur", "sous", "les", "lez", "pres", "de", "du", "des", "d", "aux"}
+)
 
 # Candidate method of rule R6.  It is an exact derived method like R1–R4, but
 # the assignment engine gives it precedence over competing review-grade
@@ -64,6 +73,9 @@ DERIVED_MATCH_METHODS = frozenset(
         # later contour is copied back as an approximation, because the COG
         # does not describe the exchanged area.
         "cog_territory_exchange",
+        # A commune absorbed then re-established: its later contour is copied
+        # back as an approximation of the one it had before the absorption.
+        "cog_reinstated_commune",
         # Rule R6: union of the resolved member-commune contours of a
         # historical metropolitan department row (COG ``parent_uri``
         # membership completed through the commune successor frontier).
@@ -363,6 +375,8 @@ def _cyclic_keys(events: Iterable[_Event]) -> set[str]:
 def _match_method(rule: str, kind: str) -> str:
     if rule == RULE_TERRITORY_EXCHANGE:
         return "cog_territory_exchange"
+    if rule == RULE_REINSTATED_COMMUNE:
+        return "cog_reinstated_commune"
     if kind == "copy":
         return "cog_continuity"
     if kind == "adopt":
@@ -485,7 +499,7 @@ def _make_spec(
         source_start_date=source_start,
         source_end_date=source_end,
         approximation=kind in {"union", "difference"}
-        or rule == RULE_TERRITORY_EXCHANGE
+        or rule in {RULE_TERRITORY_EXCHANGE, RULE_REINSTATED_COMMUNE}
         or any(
             bool(row.get("approximation"))
             for row in [*ordered_sources, *([base] if base is not None else [])]
@@ -786,6 +800,103 @@ def plan_historical_deductions(
         specs,
         key=lambda spec: (spec.target_key, spec.rule, spec.event_uri, spec.spec_id),
     )
+
+
+def _name_words(label: Any) -> list[str]:
+    text = unicodedata.normalize("NFKD", str(label or "").lower().replace("œ", "oe"))
+    return re.findall(r"[a-z0-9]+", text.encode("ascii", "ignore").decode())
+
+
+def _same_commune_name(before: Any, after: Any) -> bool:
+    """Whether two labels are equal, up to an added toponymic complement."""
+
+    old, new = _name_words(before), _name_words(after)
+    added = new[len(old) :]
+    return bool(
+        old
+        and new[: len(old)] == old
+        and (not added or added[0] in _NAME_COMPLEMENT_WORDS)
+    )
+
+
+def plan_reinstated_communes(
+    catalog: EntityCatalog,
+    candidate_info: Iterable[Mapping[str, Any]],
+    resolved: Mapping[str, str],
+    *,
+    blocked_targets: Iterable[str] = (),
+    attempted: Iterable[str] = (),
+) -> list[DeductionSpec]:
+    """Plan the contour of communes absorbed, then re-established.
+
+    Last resort, once the event-driven rules found nothing: the re-established
+    commune usually recovers its former territory, so its contour is copied
+    back, always as an approximation.  The commune must keep its code and its
+    name, and must come out of the very entity that had absorbed it: a code
+    reassigned to an unrelated commune never matches.
+    """
+
+    by_id = {str(item.get("candidate_id")): item for item in candidate_info}
+    rows = [row for row in catalog.rows if row.get("registry_key") == "insee_communes"]
+    by_code: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    starting: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if row.get("insee_code") and _as_date(row.get("start_date")) is not None:
+            by_code[str(row["insee_code"])].append(row)
+        if not _missing(row.get("start_event_uri")):
+            starting[str(row["start_event_uri"])].append(row)
+    blocked = set(blocked_targets) | _ambiguous_keys(catalog)
+    seen = set(attempted)
+
+    def absorbed_by_parent(old: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
+        """Follow the absorption down to the event re-establishing ``new``."""
+
+        pending, visited = [old], {old["entity_key"]}
+        while pending:
+            for row in starting.get(str(pending.pop().get("end_event_uri")), ()):
+                if row["entity_key"] in visited:
+                    continue
+                if row.get("end_event_uri") == new["start_event_uri"]:
+                    return True
+                visited.add(row["entity_key"])
+                pending.append(row)
+        return False
+
+    specs: list[DeductionSpec] = []
+    for code in sorted(by_code):
+        history = sorted(by_code[code], key=lambda row: str(_as_date(row["start_date"])))
+        for old, new in zip(history, history[1:]):
+            old_end, new_start = _as_date(old.get("end_date")), _as_date(new["start_date"])
+            candidate = by_id.get(str(resolved.get(new["entity_key"])))
+            if (
+                old_end is None
+                or new_start is None
+                or old_end >= new_start
+                or old["entity_key"] in resolved
+                or candidate is None
+                or {old["entity_key"], new["entity_key"]} & blocked
+                or _missing(old.get("end_event_uri"))
+                or _missing(new.get("start_event_uri"))
+                or not _same_commune_name(old.get("label"), new.get("label"))
+                or not absorbed_by_parent(old, new)
+            ):
+                continue
+            spec = _make_spec(
+                _Event(
+                    uri=str(new["start_event_uri"]),
+                    operation=RULE_REINSTATED_COMMUNE,
+                    ending=(old,),
+                    starting=(new,),
+                    edges=((old["entity_key"], new["entity_key"]),),
+                ),
+                rule=RULE_REINSTATED_COMMUNE,
+                kind="copy",
+                target=old,
+                sources=[candidate],
+            )
+            if spec is not None and spec.spec_id not in seen:
+                specs.append(spec)
+    return specs
 
 
 def department_commune_union_targets(catalog: EntityCatalog) -> set[str]:

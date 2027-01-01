@@ -266,6 +266,7 @@ class AnnotationHTTPTests(unittest.TestCase):
         self.assertIn("text/html", content_type)
         self.assertIn("Arbitrage d’un cas de contour COG".encode(), body)
         self.assertEqual(self.get("/static/app.js")[0], 200)
+        self.assertEqual(self.get("/static/graph-layout.js")[0], 200)
         self.assertTrue(self.get("/ping")[1].startswith(b"pong"))
         self.assertEqual(self.get("/proxy/5004/api/entities")[0], 200)
         status, body, _ = self.get("/api/categories")

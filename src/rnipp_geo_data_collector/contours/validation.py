@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -40,3 +41,26 @@ def write_partition_gates(
     path = destination / "gates.json"
     write_json_atomic(path, payload)
     return path
+
+
+def read_validated_entities(sidecar: Path) -> set[str]:
+    """Return the ``code|start_date`` keys a human validated in a review IHM.
+
+    Only the ``validee`` decisions of the sidecar count.  A missing or
+    unreadable sidecar validates nothing: the entities stay in review.
+    A decision is bound to the curated spec row, so changing the contour of a
+    validated row requires removing its decision from the sidecar.
+    """
+
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    decisions = payload.get("entites") if isinstance(payload, dict) else None
+    if not isinstance(decisions, dict):
+        return set()
+    return {
+        str(key)
+        for key, decision in decisions.items()
+        if isinstance(decision, dict) and decision.get("decision") == "validee"
+    }

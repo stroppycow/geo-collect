@@ -6,7 +6,7 @@
     collectivités — with the approximate contours of the Morocco
     (1943-01-01 → 1956-03-02), Tunisia (1943-01-01 → 1956-03-20) and
     Algeria (1943-01-01 → 1962-07-05) partitions built by steps 11–13 and
-    the former-colonies partition (33 rows, 1943-01-01 → 2007-02-23) built
+    the former-colonies partition (54 rows, 1943-01-01 → 2011-03-31) built
     by step 14.
     The join is **data-driven and period-aware**: a partition row fills a
     chain row when they share the INSEE code, the chain row is historical
@@ -30,7 +30,7 @@
 
 Steps 07–09 leave the former overseas entities without a contour: the
 communes of the Moroccan and Tunisian protectorates and of the four
-French departments of Algeria, and the 33 former-colony rows of
+French departments of Algeria, and the 54 former-colony and overseas rows of
 overseas collectivités, have no successor in the COG (they
 disappeared with the independences) and are not covered by the Admin
 Express layer, so step 09 records them as `none` in its coverage report.
@@ -106,7 +106,7 @@ partition (`external_approx_morocco` / `external_approx_tunisia` /
 data the rule fills **759** chain rows: Morocco 152 (151 communes + COM 95
 « Maroc »), Tunisia 115 (114 + COM 96 « Tunisie »), Algeria 459 (455
 communes + the 4 départements 91 Alger / 92 Oran / 93 Constantine /
-94 Territoires du sud), former colonies 33 (all overseas collectivités)
+94 Territoires du sud), former colonies 54 (all overseas collectivités)
 — 720 communes, 4 départements, 35 overseas collectivités.
 
 ### Parameters and influence

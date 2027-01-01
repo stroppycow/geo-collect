@@ -1,23 +1,26 @@
 # Step 14 — Approximate the former-colonies contours
 
 !!! abstract "Summary"
-    Builds an **approximate but documented** contour for the 33 historical
+    Builds an **approximate but documented** contour for 54 historical
     rows of `collectivites_outremer` left without geometry — the former
     French colonies and concessions (AOF, AEF, Indochine, Extrême-Orient,
-    Océan Indien, Pacifique), 1943-01-01 → 2007-02-23 — the only ones left
+    Océan Indien, Pacifique, Amériques), 1943-01-01 → 2011-03-31 — the only ones left
     in the chain after the step-16 backfill of the Morocco/Tunisia/Algeria
     partitions. Data-driven from the curated spec
     `config/external/former_colonies/entites.csv` (one row per chain row:
     identity, family, territory, builder and builder parameters, source,
-    confidence, review flag, notes) with **ten builders** grouped by
+    confidence, review flag, notes) with **eleven builders** grouped by
     territory: ADM0 copies, the AOF 1932-1947 partition (CShapes spans +
     validated hole assignment), the repaired Vietnam trio, the Comores ∪
     Mayotte union, the French India shapes (+ the Chandernagor circle),
-    the French-Cameroons variant, the Fezzan polygon, the OSM GTW districts
-    and the user Shanghai quadrilateral. Every entity carries its
-    `geometry_source`, its confidence and its `needs_review` flag — the
-    whole set was validated in the review IHM (33/33, final
-    2026-12-23T21:22:20). The output is registered as the
+    the French-Cameroons variant, the Fezzan polygon, the OSM GTW districts,
+    the user Shanghai quadrilateral and the unions of current contours for
+    the territories that are still French. Every entity carries its
+    `geometry_source`, its confidence and its `needs_review` flag. The
+    33 rows of former colonies were validated in the review IHM (33/33,
+    final 2026-12-23T21:22:20): those decisions are read back and carried in
+    the `validated` column, so step 16 never asks for them again. The 21 rows
+    added on 2027-01-01 have no such decision. The output is registered as the
     `former_colonies_1943_2007` partition consumed by step 16, which
     backfills it into the chain right after. It **never fails the run**: a
     territory failure skips that entity (logged, listed in the coverage
@@ -30,10 +33,13 @@
 Steps 07–09 deduce the contours of the historical rows from internal data
 only; the 33 rows of former colonies and concessions have no successor in
 the COG (they disappeared with the independences) and are not covered by
-the Admin Express layer, so they keep a NULL geometry. Steps 11–13 already
+the Admin Express layer, so they keep a NULL geometry. Another 21 rows are
+earlier statuses of territories that are still French (La Réunion, Guadeloupe,
+the Polynesian archipelagos…) plus Madagascar: their contours are composed
+from the current ones. Steps 11–13 already
 approximate the Morocco/Tunisia/Algeria entities — backfilled into the
 chain by step 16 — and step 14 is the
-fourth add-on deliverable: it **approximates** the 33 remaining contours
+fourth add-on deliverable: it **approximates** these 54 contours
 from documented external sources — an approximation is **documented, never
 invented** — so the chain maps the former overseas territories of the
 French union alongside the deduced metropolitan ones, with an explicit
@@ -45,8 +51,8 @@ the source is rough or user-arbitrated.
 The methodology is the one inherited from add-ons 10–13, with three
 decisions specific to this step:
 
-1. **One step, one registry key, one partition.** The 33 rows span six
-   families and ten very different construction methods; splitting them
+1. **One step, one registry key, one partition.** The 54 rows span seven
+   families and eleven very different construction methods; splitting them
    into six family steps would multiply the registry keys and the
    never-fail blocks for no consumer benefit — step 16 is already
    generic per partition key. The step is autonomous (the
@@ -71,11 +77,11 @@ decisions specific to this step:
    the foreign-territories partition took step 15 and pushed this merge
    to 16 — a docs-and-wiring-only change).
 
-### The ten builders
+### The eleven builders
 
 | Builder | Rows | Method | Source |
 |---|---:|---|---|
-| `adm0_copy` | 20 | The current geoBoundaries ADM0 boundary as-is (borders unchanged since the independences — no computation) | geoBoundaries (ODbL) |
+| `adm0_copy` | 21 | The current geoBoundaries ADM0 boundary as-is (borders unchanged since the independences — no computation) | geoBoundaries (ODbL) |
 | `cshapes_partition_1943` | 3 | AOF partition of 1932-1947: modern ADM0 ∪ (CShapes 2.1 span 1932-1947 ∩ Burkina Faso ADM0) + the hole fragments of the validated IHM assignment (vendorized asset — the assignment rule of the prototype is not reproducible in code, the validated assignment is frozen). Upper Volta did not exist in 1943 — its territory was split between the three spans | CShapes 2.1 (CC BY-NC-SA 4.0) + geoBoundaries BFA ADM0 |
 | `hb_trio_repair` | 3 | The Tonkin / Annam / Cochin China trio of historical-basemaps `world_1945` clipped to the modern Vietnam ADM0; the residual fragments (the parts of Vietnam outside the trio — holes and overlaps of the independently drawn polygons) re-assigned to the nearest polygon, ties broken by the source-file order (the `ordre` asset property), then unioned per polygon | historical-basemaps (GPL-3.0) + geoBoundaries VNM ADM0 |
 | `adm0_union_mayotte` | 1 | COM ADM0 ∪ MYT ADM0 — the Comores 1943-1975 including Mayotte | geoBoundaries (ODbL) |
@@ -85,8 +91,16 @@ decisions specific to this step:
 | `historical_polygon` | 1 | The « Fezzan (Frech Lybia) » polygon of `world_1945` (coarse 1945 boundary — IHM arbitrage) | historical-basemaps (GPL-3.0) |
 | `osm_districts_union` | 1 | The OSM `admin_level=6` districts of Zhanjiang (Chikan, Xiashan, Potou, Mazhang) merged and clipped to the Natural Earth 10 m land mask — Kouang-Tchéou-Wan (IHM arbitrage, validated construction) | OpenStreetMap (ODbL) + Natural Earth (public domain) |
 | `user_polygon` | 1 | The 20-vertex quadrilateral provided by the user — the French concession of Shanghai (the four main arteries of its 1914-1943 perimeter) | user-provided |
+| `chain_union` | 20 | Union of the current contours listed in `parametres.pieces` (registry key → INSEE codes). Each piece is the active Admin Express contour of step 07, otherwise the single valid exact OSM candidate of step 08. If one piece is missing, the entity is skipped: a truncated contour is never written | Admin Express, OpenStreetMap (ODbL) |
 
-### The equivalences (33 rows, 27 territories)
+The `chain_union` rows without reservation (`needs_review` = non) are the
+territories whose extent did not change. Five rows keep a reservation: New
+Caledonia before 1961 (with or without Wallis-et-Futuna), and the two « Îles de
+l'océan Indien » and two southern rows, whose exact composition is uncertain
+(Terre Adélie has no validated contour and is left out). OSM contours of
+scattered islands include territorial waters.
+
+### The equivalences (54 rows)
 
 One row per chain row to fill, ordered by family. The period mirrors the
 chain exactly (the spec is the mirror of the chain rows — the invariant
@@ -128,6 +142,27 @@ step 16 relies on): reused codes (98204, 98206, 98207, 98402, 98406,
 | 98406 | 1967-07-03 → 1977-06-27 | Territoire français des Afars et des Issas | ocean_indien | `adm0_copy` | `external_approx_djibouti` | high | non |
 | 985 | 1977-05-20 → 2007-02-23 | Mayotte | ocean_indien | `adm0_copy` | `external_approx_mayotte` | high | non |
 | 98608 | 1943-01-01 → 1980-07-30 | Nouvelles-Hébrides | pacifique | `adm0_copy` | `external_approx_vanuatu` | high | non |
+| 98401 | 1943-01-01 → 1960-06-26 | Madagascar | ocean_indien | `adm0_copy` | `external_approx_madagascar` | high | non |
+| 98405 | 1943-01-01 → 1946-03-21 | La Réunion | ocean_indien | `chain_union` | `external_approx_reunion` | high | non |
+| 98702 | 1943-01-01 → 1946-03-21 | Guadeloupe | ameriques | `chain_union` | `external_approx_guadeloupe` | high | non |
+| 98703 | 1943-01-01 → 1946-03-21 | Martinique | ameriques | `chain_union` | `external_approx_martinique` | high | non |
+| 98704 | 1943-01-01 → 1946-03-21 | Guyane et territoire de l’Inini | ameriques | `chain_union` | `external_approx_guyane` | high | non |
+| 98701 | 1943-01-01 → 1976-07-21 | Saint-Pierre-et-Miquelon | ameriques | `chain_union` | `external_approx_saint_pierre_et_miquelon` | high | non |
+| 976 | 2007-02-23 → 2011-03-31 | Mayotte | ocean_indien | `chain_union` | `external_approx_mayotte` | high | non |
+| 98607 | 1961-07-31 → 1969-03-30 | Nouvelle-Calédonie | pacifique | `chain_union` | `external_approx_new_caledonia` | high | non |
+| 98607 | 1943-01-01 → 1961-07-31 | Nouvelle-Calédonie | pacifique | `chain_union` | `external_approx_new_caledonia` | medium | oui |
+| 98609 | 1961-07-31 → 1985-01-01 | Wallis-et-Futuna | pacifique | `chain_union` | `external_approx_wallis_and_futuna` | high | non |
+| 98601 | 1943-01-01 → 1972-05-21 | Îles du Vent | pacifique | `chain_union` | `external_approx_windward_islands` | high | non |
+| 98602 | 1943-01-01 → 1972-05-21 | Îles Sous-le-Vent | pacifique | `chain_union` | `external_approx_leeward_islands` | high | non |
+| 98603 | 1943-01-01 → 1972-05-21 | Archipel des Gambier | pacifique | `chain_union` | `external_approx_gambier` | high | non |
+| 98604 | 1943-01-01 → 1972-05-21 | Îles Australes | pacifique | `chain_union` | `external_approx_austral_islands` | high | non |
+| 98605 | 1943-01-01 → 1972-05-21 | Archipel Tuamotu | pacifique | `chain_union` | `external_approx_tuamotu` | high | non |
+| 98606 | 1943-01-01 → 1972-05-21 | Archipel des Marquises | pacifique | `chain_union` | `external_approx_marquesas` | high | non |
+| 98403 | 1960-06-26 → 2007-02-23 | Îles Éparses de l’océan Indien | ocean_indien | `chain_union` | `external_approx_scattered_islands` | high | non |
+| 98403 | 1943-01-01 → 1955-08-10 | Îles de l’océan Indien | ocean_indien | `chain_union` | `external_approx_scattered_islands` | low | oui |
+| 98403 | 1955-08-10 → 1960-06-26 | Îles de l’océan Indien | ocean_indien | `chain_union` | `external_approx_scattered_islands` | low | oui |
+| 98404 | 1943-01-01 → 1955-08-10 | Îles de l’océan austral | ocean_indien | `chain_union` | `external_approx_southern_islands` | low | oui |
+| 98404 | 1955-08-10 → 2007-02-23 | Terres australes et antarctiques françaises | ocean_indien | `chain_union` | `external_approx_southern_islands` | low | oui |
 
 ### The IHM arbitraries
 
@@ -160,7 +195,7 @@ a code constant:
 
 ```mermaid
 flowchart LR
-    E09["09 · Historical contours<br/>(33 NULL rows)"] --> E14["14 · Former-colonies<br/>geometries (this step)"]
+    E09["09 · Historical contours<br/>(54 NULL rows)"] --> E14["14 · Former-colonies<br/>geometries (this step)"]
     E10["10 · geoBoundaries download<br/>(22 former-colony countries)"] --> E14
     E14 --> E16["16 · External approx merge<br/>(backfill)"]
     E11["11 · Morocco"] --> E16
@@ -204,7 +239,7 @@ catches a global failure, logs it, and the registry stays intact.
 | | Detail |
 |---|---|
 | **Inputs** | Step-09 registry entries `insee_collectivites_outremer` (required — the backfill target) and `insee_communes` / `insee_departements` (soft guards); step-10 entries `geoboundaries_<iso3>_adm0` (21 countries) + `geoboundaries_cmr_adm1` + `geoboundaries_ind_adm1` (optional — a missing one skips the entities that need it); the curated spec + assets of `config/external/former_colonies/` |
-| **Outputs** | `<work>/14_processing/anciennes_colonies_1943_2007.parquet` (slim GeoParquet: `insee_code`, `label`, `start_date`, `end_date`, `geometry_source`, `needs_review`, `notes`, `geometry` — step 16 only reads the join columns), `.geojson` (final visual re-read), `former_colonies_coverage.csv` (one row per spec row: status, reason, area), `rapport.md` (methods, sources and licences, per-family tables, gates, documented overlaps); `apercu.png` skipped (matplotlib absent — known behaviour) |
+| **Outputs** | `<work>/14_processing/anciennes_colonies_1943_2007.parquet` (slim GeoParquet: `insee_code`, `label`, `start_date`, `end_date`, `geometry_source`, `needs_review`, `validated`, `notes`, `geometry` — step 16 only reads the join columns), `.geojson` (final visual re-read), `former_colonies_coverage.csv` (one row per spec row: status, reason, area), `rapport.md` (methods, sources and licences, per-family tables, gates, documented overlaps); `apercu.png` skipped (matplotlib absent — known behaviour) |
 | **Dependencies** | DuckDB + spatial extension, `InfoCurrentStoredData`, `GeoParquetFileMetadata` |
 
 ### Detailed behaviour
@@ -214,7 +249,7 @@ flowchart TD
     A[read the spec entites.csv<br/>validate every row] --> B[chain cross-check:<br/>eligible entities only]
     B --> C[load the shared inputs:<br/>curated assets, ADM0/ADM1 tables<br/>never-fail loading]
     C --> D[shared computations:<br/>AOF slivers,<br/>Vietnam repair + gates]
-    D --> E[per-entity build loop:<br/>the ten builders,<br/>never-fail per territory]
+    D --> E[per-entity build loop:<br/>the eleven builders,<br/>never-fail per territory]
     E --> F{any entity written?}
     F -- no --> G[no output,<br/>registry intact]
     F -- yes --> H[write parquet + geojson<br/>+ coverage CSV + rapport.md]

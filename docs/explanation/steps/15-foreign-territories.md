@@ -4,23 +4,25 @@
     Builds an **approximate but documented** contour for the rows of the COG
     ``pays`` and ``territoires`` registries — the foreign countries and
     territories referenced by the INSEE nomenclature (508 rows,
-    1943-01-01 → present): 406 of them carry a geometry source in the
-    curated spec (339 ``pays`` + 67 ``territoires``), the 102 ``none`` rows
+    1943-01-01 → present): 404 of them carry a geometry source in the
+    curated spec (339 ``pays`` + 65 ``territoires``), the 104 ``none`` rows
     (no reliable source found) stay without geometry. Data-driven from the
     curated spec `config/external/foreign_territories/entites.csv` (one row
     per registry row: identity, family, territory, builder and builder
     parameters, source, confidence, review flag, notes) with **five
-    builders**: the geoBoundaries ADM0 copies (209 rows), the frozen
-    CShapes 2.1 historical spans (178 rows over 125 frozen spans), the
+    builders**: the geoBoundaries ADM0 copies (211 rows), the frozen
+    CShapes 2.1 historical spans (175 rows), the
     frozen OpenHistoricalMap relations (16), the frozen OpenStreetMap
-    relations (2 — honesty over unifying: an OSM relation is not an OHM
+    relation (1 — honesty over unifying: an OSM relation is not an OHM
     one) and the chain-curated OSM contour of the Île des Faisans (1).
     Every entity carries its `geometry_source`, its confidence and its
     `needs_review` flag; the assignments were arbitrated through the
     dedicated review IHM (port 5004, sidecar
     `foreign_territories_review.json` — 21 decisions recorded, 3 rejected,
     final block unvalidated: the annotation is **in progress**, and its
-    reversibility rests on the git commits of the sidecar). The output is
+    reversibility rests on the git commits of the sidecar). The `validee`
+    decisions are read back and carried in the `validated` column, so step 16
+    does not ask for them again. The output is
     registered as the `foreign_territories_1943_current` partition — a
     **standalone deliverable**: the ``pays`` / ``territoires`` registries
     are identity CSVs without a geometry column, so step 16 (the merge)
@@ -62,10 +64,10 @@ Four design decisions, specific to this step:
    (+ an asset when the construction needs one), no code change.
 3. **Honesty over unifying.** OpenHistoricalMap relations (16 rows,
    ``geometry_source`` ``openhistoricalmap``) and OpenStreetMap relations
-   (2 rows, ``geometry_source`` ``osm``) stay distinct in the provenance —
+   (1 row, ``geometry_source`` ``osm``) stay distinct in the provenance —
    an OSM relation is not an OHM one. Water-inclusive island geometries
-   (Sint Maarten 573.8 km², Macao 115.3 km² ×2, Hong Kong 2 895.4 /
-   2 755.5 km², Samoa 12 891.4 km²) are kept as frozen, with a documented
+   (Macao 115.3 km² ×2, Hong Kong 2 895.4 /
+   2 755.5 km²) are kept as frozen, with a documented
    note and `needs_review` rather than silently clipped or replaced.
 4. **Assignment rules are documented, never invented.** The CShapes spans
    were assigned by **maximal temporal intersection** (the COG period
@@ -80,21 +82,21 @@ Four design decisions, specific to this step:
 
 | Builder | Rows | Method | Source |
 |---|---:|---|---|
-| `geoboundaries_adm0` | 209 | The current geoBoundaries ADM0 boundary as-is (the border is unchanged for the current countries — no computation); 207 ISO3 codes (PRT and ESP each serve two rows — see the colonial-group supersets below) | geoBoundaries (ODbL) |
-| `cshapes_span` | 178 | The CShapes 2.1 historical span of the entity (frozen asset `cshapes_spans.geojson`, 125 spans shared by the 178 rows — several registry rows reuse the same span), assigned by maximal temporal intersection | CShapes 2.1 (CC BY-NC-SA 4.0) |
+| `geoboundaries_adm0` | 211 | The current geoBoundaries ADM0 boundary as-is (the border is unchanged for the current countries). With `parametres.emprises` (a list of `[west, south, east, north]` boxes, and optionally `aire_min_km2`), only the whole parts of the country inside the boxes are kept — see the outlying parts below | geoBoundaries (ODbL) |
+| `cshapes_span` | 175 | The CShapes 2.1 historical span of the entity (frozen asset `cshapes_spans.geojson`, several registry rows reuse the same span), assigned by maximal temporal intersection; a self-touching span is repaired (`ST_MakeValid`, same area) | CShapes 2.1 (CC BY-NC-SA 4.0) |
 | `ohm_relation` | 16 | The OpenHistoricalMap relation geometry (frozen asset `ohm_relations.geojson`, full resolution; the Borneo 1946 union is pre-computed at freeze time), assigned by maximal overlap | OpenHistoricalMap (ODbL) |
-| `osm_relation` | 2 | The OpenStreetMap relation geometry (same asset, `geometry_source` `osm`): the HK SAR (913110 — four OHM relations failed assembly, a 707-point unclosable chain) and independent Samoa (1872673) | OpenStreetMap (ODbL) |
+| `osm_relation` | 1 | The OpenStreetMap relation geometry (same asset, `geometry_source` `osm`): the HK SAR (913110 — four OHM relations failed assembly, a 707-point unclosable chain) | OpenStreetMap (ODbL) |
 | `curated` | 1 | The OSM contour validated in the chain: the Île des Faisans (99162) reuses the geometry of the chain row 981 (`collectivites_outremer`, source `osm`) — the litigious France/Spain point on the Bidassoa | OpenStreetMap via the chain (ODbL) |
-| `none` | 102 | No reliable contour source found — the row stays without geometry (colonial groupings without a single entity, Antarctic claims, the Korean peninsula 1945, …) | — |
+| `none` | 104 | No reliable contour source found — the row stays without geometry (colonial groupings without a single entity, Antarctic claims, the Korean peninsula 1945, the Tangier zone, the Protectorate of South Arabia, …) | — |
 
-### The arbitrated assignments (the 18 OHM/OSM rows)
+### The arbitrated assignments (the 17 OHM/OSM rows)
 
 The sidecar records the IHM arbitration of every OHM/OSM assignment; the
 notable ones (the full provenance is in the frozen asset and the rapport):
 
 | COG row | Entity | Relation | Arbitration |
 |---|---|---|---|
-| 99115 / 99116 | Bohemia / Moravia (protectorate) | OHM 2704750 | the two rows share one OHM relation (the Protectorate of Bohemia and Moravia) |
+| 99115 / 99116 | Bohemia / Moravia (protectorate) | OHM 2704750 | the Protectorate, split by the historical lands of OSM 20275184 (Bohemia, 32 289 km²) and 20275186 (Moravia-Silesia, 16 737 km²) |
 | 99117 | Slovakia | OHM 2747847 | Slovak Republic 1943 |
 | 99119 | Croatia | OHM 2747830 | the NDH (independent State of Croatia) |
 | 99120 | Montenegro | OHM 2855621 | Italian/German protectorate regimes |
@@ -106,16 +108,17 @@ notable ones (the full provenance is in the frozen asset and the rapport):
 | 99230 | Hong Kong colony 1943 | OHM 2694460 | — |
 | 99230 | Hong Kong SAR 1997 | **OSM** 913110 | the four OHM relations failed assembly (707-point unclosable chain) → the OSM relation, `geometry_source` `osm` |
 | 99232 | Macao 1975 / 1999 | OHM 2694462 / 2939288 | water-inclusive geometries, `needs_review` |
-| 99308 | British Indian Ocean Territory | OHM 2831864 | — |
-| 99325 | Tangier | OHM 2848365 | the international zone |
-| 99445 | Sint Maarten | OHM 2874770 | water-inclusive geometry (573.8 km²), `needs_review` |
-| 99506 | Western Samoa 1962 | **OSM** 1872673 | the user rejection note **is the source URL**; water-inclusive (12 891.4 km²), `needs_review` |
+| 99308 | British Indian Ocean Territory | OHM 2831864 | clipped to land with the OSM coastline (53 km²) |
+| 99335 | Mali Federation (June–August 1960) | OHM 2918540 | Mali and Senegal (1 450 260 km²) |
+| 99445 | Sint Maarten | OHM 2874770 | clipped to land with the OSM coastline (34 km²) |
 
 Three sidecar rejections, three different outcomes — the annotation loop
 in miniature:
 
-- **99506 Samoa** — rejection note = the OSM URL → the spec **was updated**
-  (`osm_relation` 1872673, frozen asset);
+- **99506 Samoa** — rejection note = the OSM URL → the spec **was updated**;
+  since 2027-01-01 it uses the land contour of the same country (WSM ADM0,
+  2 835 km²), identical to the 1997 row, instead of OSM 1872673, which includes
+  the territorial waters;
 - **99218 Manchukuo** — rejection note = the OHM URL confirming the
   relation already in the spec → the spec **keeps** OHM 2885965;
 - **99216 China (1943)** — rejection note explains that the COG China is
@@ -124,12 +127,16 @@ in miniature:
   extraterritorial concessions) — **no alternative source** → an annotation
   only, the spec keeps the CShapes span.
 
-The colonial-group **supersets** are the other documented approximations:
-the COG assigns the metropolitan ISO3 to two groupings — « Territoires
-portugais de l'océan Atlantique » (PRT ADM0 = the whole Portugal, a
-superset of the Atlantic territories) and « Territoires espagnols en
-Afrique du Nord » (ESP ADM0 = the whole Spain, the North-African enclaves
-not isolable in ADM0) — both `needs_review`, confidence `medium`.
+Three rows are **outlying parts** of a country, isolated from its ADM0 by
+`emprises`: « Territoires portugais de l'océan Atlantique » (the Azores and
+Madeira), « Territoires espagnols en Afrique du Nord » (Ceuta, Melilla and the
+plazas) and « Turquie d'Europe » (eastern Thrace and Gökçeada). They were drawn
+as the whole country until 2027-01-01 and stay `needs_review`.
+
+Two rows lost a misleading contour and have none until a source is found:
+Tangier (99325 — the OHM relation covers the 48 km² city, not the ~370 km² zone)
+and the Protectorate of South Arabia (99263 — CShapes does not separate it from
+the Federation).
 
 ### Parameters and influence
 
@@ -257,8 +264,8 @@ cat /tmp/test-hist/15_processing/foreign_territories_coverage.csv
 
 | Source | Used for | Licence |
 |---|---|---|
-| [geoBoundaries](https://www.geoboundaries.org) (step 10) — 207-country ADM0 | Current boundaries (copies, 209 rows) | ODbL — special mentions per release |
-| [CShapes 2.1](https://www.harvard.edu/) (frozen asset `cshapes_spans.geojson`, 125 spans) | Historical spans (178 rows) | CC BY-NC-SA 4.0 — citation Schvitz et al. 2022 |
+| [geoBoundaries](https://www.geoboundaries.org) (step 10) — 207-country ADM0 | Current boundaries (copies and parts, 211 rows) | ODbL — special mentions per release |
+| [CShapes 2.1](https://www.harvard.edu/) (frozen asset `cshapes_spans.geojson`, 125 spans) | Historical spans (175 rows) | CC BY-NC-SA 4.0 — citation Schvitz et al. 2022 |
 | [OpenHistoricalMap](https://www.openhistoricalmap.org/) (frozen asset `ohm_relations.geojson`, 16 relations) | Historical OHM contours (Borneo, Manchukuo, NDH, protectorates, Tangier, BIOT…) | ODbL © OpenHistoricalMap contributors |
-| OpenStreetMap (relations 913110 HK SAR and 1872673 Samoa; chain contour 981 Île des Faisans) | HK SAR, independent Samoa, Île des Faisans | ODbL © OpenStreetMap contributors |
+| OpenStreetMap (relation 913110 HK SAR; historical lands 20275184 and 20275186; coastlines; chain contour 981 Île des Faisans) | HK SAR, Bohemia and Moravia, clipping of Sint Maarten and the Chagos, Île des Faisans | ODbL © OpenStreetMap contributors |
 | Curated spec `config/external/foreign_territories/` + review IHM annotation (sidecar `foreign_territories_review.json`) | Assignments, arbitrations and approximations of the 508 entities | — |

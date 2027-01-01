@@ -66,6 +66,9 @@ CANDIDATE_INDEX_COLUMNS = (
     "source_id",
 )
 
+# A department union names several hundred source communes in its derivation.
+MAX_DERIVATION_TEXT = 4000
+
 ALLOWED_GEOMETRY_TYPES = {"POINT", "POLYGON", "MULTIPOLYGON"}
 
 
@@ -476,8 +479,42 @@ def _build_cases(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return cases
 
 
+def summarise_derivation(text: str | None) -> dict[str, Any]:
+    """Replace a structured derivation by its rule name and its key figures.
+
+    The computed candidates store a JSON derivation naming every source
+    contour: several hundred kilobytes for a department union.  The interface
+    only needs the rule, the counts and the members that block the union; the
+    complete text stays in the candidates file.
+    """
+
+    result: dict[str, Any] = {
+        "derivation": text,
+        "derivation_detail": None,
+        "composition": None,
+    }
+    if not text or not text.startswith("{"):
+        return result
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        payload = None
+    if not isinstance(payload, dict):
+        result["derivation"] = text[:200]
+        return result
+    missing = payload.get("incomplete_members")
+    result["derivation"] = _text(payload.get("rule")) or "cog_deduction"
+    result["derivation_detail"] = text if len(text) <= MAX_DERIVATION_TEXT else None
+    result["composition"] = {
+        "source_count": len(payload.get("sources") or []),
+        "member_count": payload.get("member_count"),
+        "incomplete_members": missing if isinstance(missing, list) else [],
+    }
+    return result
+
+
 def _candidate_query(
-    candidate_path: Path, *, geometry_mode: str = "simplified"
+    relation: str, *, geometry_mode: str = "simplified"
 ) -> str:
     if geometry_mode not in {"none", "simplified", "full"}:
         raise ValueError(f"Mode de géométrie inconnu : {geometry_mode}")
@@ -504,7 +541,7 @@ def _candidate_query(
             {valid} AS geometry_valid,
             {geojson} AS geometry_geojson,
             {area} AS area_km2
-        FROM read_parquet('{_sql_path(candidate_path)}') c
+        FROM {relation} c
         JOIN annotation_candidate_ids i ON i.candidate_id = c.candidate_id
     """
 
@@ -515,6 +552,7 @@ def _load_candidates(
     candidate_ids: Iterable[str],
     *,
     geometry_mode: str = "simplified",
+    relation: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     ids = sorted(set(candidate_ids))
     if not ids:
@@ -526,7 +564,11 @@ def _load_candidates(
         [(candidate_id,) for candidate_id in ids],
     )
     rows = fetch_dictionary_rows(
-        connection, _candidate_query(candidate_path, geometry_mode=geometry_mode)
+        connection,
+        _candidate_query(
+            relation or f"read_parquet('{_sql_path(candidate_path)}')",
+            geometry_mode=geometry_mode,
+        ),
     )
     result: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -546,14 +588,40 @@ def _load_candidates(
         for field in CANDIDATE_COLUMNS:
             if field not in {"match_score", "approximation", "source_start_date", "source_end_date"}:
                 candidate[field] = _text(candidate.get(field)) or None
+        candidate.update(summarise_derivation(candidate["derivation"]))
         result[_text(candidate["candidate_id"])] = candidate
     return result
+
+
+def copy_review_candidates(
+    connection: duckdb.DuckDBPyConnection,
+    candidate_path: str | Path,
+    candidate_ids: Iterable[str],
+) -> str:
+    """Copy the candidates under review to a table and return its name.
+
+    Reading one geometry from the candidates file decodes the whole geometry
+    column of its row group; from this table it takes a few milliseconds.
+    """
+
+    connection.execute("CREATE OR REPLACE TEMP TABLE review_ids (candidate_id VARCHAR)")
+    ids = [(candidate_id,) for candidate_id in sorted(set(candidate_ids))]
+    if ids:
+        connection.executemany("INSERT INTO review_ids VALUES (?)", ids)
+    connection.execute(
+        "CREATE OR REPLACE TEMP TABLE review_candidates AS "
+        f"SELECT * FROM read_parquet('{_sql_path(Path(candidate_path))}') "
+        "WHERE candidate_id IN (SELECT candidate_id FROM review_ids)"
+    )
+    return "review_candidates"
 
 
 def load_candidate_details(
     connection: duckdb.DuckDBPyConnection,
     candidate_path: str | Path,
     candidate_ids: Iterable[str],
+    *,
+    relation: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Load complete, unsimplified GeoJSON and full-geometry area on demand."""
 
@@ -562,6 +630,7 @@ def load_candidate_details(
         Path(candidate_path),
         candidate_ids,
         geometry_mode="full",
+        relation=relation,
     )
 
 

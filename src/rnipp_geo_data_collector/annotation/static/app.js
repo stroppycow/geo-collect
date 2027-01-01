@@ -5,6 +5,7 @@
   const state = {
     case: null,
     activeItemId: null,
+    returnCase: null,
     navigation: {},
     counts: {},
     sources: new Set(),
@@ -17,6 +18,9 @@
     graphMode: 'qualified',
     graphLayout: 'hierarchical',
     graphVisible: true,
+    graphLarge: false,
+    graphPlan: null,
+    graphNodes: null,
     categories: [],
     selectedNodeId: null,
     selectedNodeIds: new Set(),
@@ -81,6 +85,21 @@
     'required successor geometry is missing': 'Géométrie du successeur manquante',
     'no successor event; no geometry deduction is allowed': 'Aucun événement successeur ; aucune déduction géométrique autorisée',
   };
+
+  const methodLabels = {
+    department_commune_union: 'Union des communes du département',
+    fusion_union: 'Union des communes fusionnées',
+    fusion_difference: 'Commune fusionnée moins ses voisines connues',
+    division_union: 'Union des entités issues de la division',
+    associated_predecessor: 'Commune associée avant la fusion',
+    reinstated_commune: 'Commune rétablie : contour actuel repris',
+    historical_graph_proposal: 'Proposition historique',
+  };
+
+  function methodLabel(candidate) {
+    const method = candidate.derivation || candidate.match_method;
+    return methodLabels[method] || method || 'méthode inconnue';
+  }
 
   function candidateIsProposal(candidate) {
     return Boolean(candidate && (
@@ -266,6 +285,8 @@
     if (accepted) return accepted.item_id;
     const acceptable = proposals.find((proposal) => proposal.can_accept);
     if (acceptable) return acceptable.item_id;
+    const drawable = proposals.find((proposal) => proposal.candidate?.geometry_present && proposal.candidate?.geometry_valid);
+    if (drawable) return drawable.item_id;
     return proposals[0].item_id;
   }
 
@@ -376,7 +397,7 @@
     const isActive = proposal.item_id === state.activeItemId;
     const role = candidateIsProposal(candidate) ? 'proposal' : 'source';
     const roleLabel = candidateIsProposal(candidate) ? 'Proposition' : 'Candidat de source';
-    const method = candidate.derivation || candidate.match_method || 'méthode inconnue';
+    const method = methodLabel(candidate);
     const area = candidate.area_km2 == null ? 'aire à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`;
     const decisionBadge = proposal.decision
       ? `<span class="badge ${esc(proposal.decision)}">${esc(statusLabel(proposal.decision))}</span>`
@@ -392,6 +413,55 @@
         ${alerts ? `<span class="proposal-card-alerts">${alerts}</span>` : ''}
       </span>
     </button>`;
+  }
+
+  function compositionHtml(candidate) {
+    const composition = candidate.composition;
+    if (!composition || composition.member_count == null) return '';
+    const blocking = composition.blocking || [];
+    const members = Number(composition.member_count).toLocaleString('fr-FR');
+    if (!blocking.length) {
+      return `<div class="composition"><strong>Union de ${members} communes</strong><p>Toutes les communes ont un contour.</p></div>`;
+    }
+    const open = blocking.filter((entry) => entry.status !== 'accept');
+    const advice = open.length
+      ? 'Ce contour a des trous : il ne peut pas être accepté. Tranche les communes ci-dessous, puis relance la collecte : le département sera recalculé.'
+      : 'Toutes les communes bloquantes sont tranchées : relance la collecte pour recalculer ce département.';
+    return `<div class="composition incomplete"><strong>Union de ${members} communes · ${open.length} à trancher</strong><p>${advice}</p>${blockingListHtml(blocking)}</div>`;
+  }
+
+  function blockingListHtml(entries) {
+    const rows = entries.map((entry) => {
+      const title = `${esc(entry.label)} <small>${esc(entry.insee_code)} · ${esc(entry.start_date || '—')} → ${esc(entry.end_date || 'présent')}</small>`;
+      const status = entry.case_id ? caseStatusLabel(entry.status) : 'aucune proposition';
+      return `<li><button type="button" class="secondary" data-blocking-case="${esc(entry.case_id || '')}" ${entry.case_id ? '' : 'disabled'}>${title}</button><span class="badge ${esc(entry.status || '')}">${esc(status)}</span></li>`;
+    }).join('');
+    return `<ul>${rows}</ul>`;
+  }
+
+  // Why the displayed contour cannot be accepted, and what would unlock it.
+  function blockedHtml(proposal) {
+    const blocked = proposal.blocked;
+    if (!blocked) return '';
+    const box = (text, list = '') => `<div class="composition incomplete" id="blocked-reason"><strong>Acceptation impossible</strong><p>${text}</p>${list}</div>`;
+    if (blocked.reason === 'geometry_missing') return box('Cette proposition n’a pas de contour.');
+    if (blocked.reason === 'geometry_invalid') return box('Ce contour est invalide.');
+    if (blocked.reason !== 'incomplete') return box('La provenance de ce contour est incomplète.');
+    const entities = blocked.entities || [];
+    if (!entities.length) return box('Ce contour est incomplet. Aucune décision ici ne peut le débloquer : passe au cas suivant sans rien rejeter.');
+    const intro = 'Ce contour vient d’entités plus récentes, et il manque celui du successeur direct :';
+    const open = entities.filter((entry) => entry.case_id && entry.status !== 'accept');
+    const settled = entities.every((entry) => entry.status === 'accept');
+    const advice = settled ? 'Le successeur est tranché : relance la collecte pour débloquer ce cas.'
+      : open.length ? 'Ouvre le successeur à arbitrer, puis relance la collecte.'
+        : 'Aucune décision ici ne peut débloquer ce cas : passe au suivant sans rien rejeter.';
+    return box(intro, `${blockingListHtml(entities)}<p>${advice}</p>`);
+  }
+
+  function returnHtml() {
+    const target = state.returnCase;
+    if (!target || target.id === state.case?.case_id) return '';
+    return `<button type="button" class="secondary return-case" data-return-case>← Revenir à ${esc(target.label)}</button>`;
   }
 
   function activeProposalDetailHtml(proposal) {
@@ -421,22 +491,23 @@
         <dt>Aire</dt><dd>${candidate.area_km2 == null ? 'calcul à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`}</dd>
         <dt>Type</dt><dd>${esc(candidate.geometry_type || '—')} · CRS ${esc(candidate.crs || '—')}</dd>
         <dt>Statut</dt><dd>${esc(candidate.status || '—')} ${candidate.approximation ? '· approximation documentée' : ''}</dd>
-        <dt>Méthode</dt><dd>${esc(candidate.derivation || candidate.match_method || '—')}</dd>
+        <dt>Méthode</dt><dd>${esc(methodLabel(candidate))}</dd>
         <dt>Hash géométrie</dt><dd><code>${esc(candidate.geometry_hash || '—')}</code></dd>
         <dt>Snapshot</dt><dd><code>${esc(candidate.source_snapshot || '—')}</code></dd>
         <dt>Hash source</dt><dd><code>${esc(candidate.source_hash || '—')}</code></dd>
         <dt>Géométrie</dt><dd>${candidate.geometry ? 'complète, non simplifiée' : 'non disponible pour affichage'}</dd>
+        ${candidate.derivation_detail ? `<dt>Calcul</dt><dd><code>${esc(candidate.derivation_detail)}</code></dd>` : ''}
       </dl></details>`;
     return `<div class="detail-section active-proposal">
       <h3>Proposition sélectionnée <span class="role-badge ${role}">${esc(roleLabel)}</span></h3>
-      <p class="candidate-role-note">${esc(candidate.source || 'aucune source')} · ${esc(candidate.derivation || candidate.match_method || '—')}</p>
+      <p class="candidate-role-note">${esc(candidate.source || 'aucune source')} · ${esc(methodLabel(candidate))}</p>
       ${candidateDetails}
       <details><summary>Identifiants de liaison</summary><dl>
         <dt>Candidat</dt><dd><code>${esc(proposal.candidate_id || '—')}</code></dd>
         <dt>Hash candidat</dt><dd><code>${esc(proposal.candidate_hash || '—')}</code></dd>
         <dt>Hash ligne COG</dt><dd><code>${esc(proposal.cog_row_hash || '—')}</code></dd>
       </dl></details>
-      ${reason ? `<p class="badge alert">${esc(reason)}</p>` : ''}
+      ${reason ? `<p class="badge alert">${esc(reason)}</p>` : blockedHtml(proposal)}
       <label class="note-label" for="decision-note">Note de revue</label>
       <textarea id="decision-note" placeholder="Justifie la décision (recommandé pour un rejet)">${esc(proposal.note || '')}</textarea>
       <div class="decision-actions">
@@ -473,6 +544,7 @@
         </div>`
       : '';
     panel.innerHTML = `
+      ${returnHtml()}
       <h2 class="detail-title">${esc(entity.label || caseData.entity_uri)}</h2>
       <div class="detail-subtitle">${esc(entity.insee_code || caseData.entity_uri)} · ${esc(entity.start_date || '—')} → ${esc(entity.end_date || 'présent')}<br>
         <span class="category-badge">${esc(categoryLabel)}</span>${caseData.historical ? '<span class="badge historical">ancienne entité</span>' : ''}${state.navigation?.outside_filters ? '<span class="badge alert">cas ouvert hors des filtres</span>' : ''}<br>
@@ -481,6 +553,7 @@
         <span class="badge ${esc(caseData.status)}">${esc(caseStatusLabel(caseData.status))}</span>
         <span class="muted">${proposals.length} proposition${proposals.length > 1 ? 's' : ''} · ${caseData.decided || 0} décidée${(caseData.decided || 0) > 1 ? 's' : ''}</span>
       </div>
+      ${proposals.map((proposal) => compositionHtml(proposal.candidate || {})).join('')}
       ${historicalBannerHtml(caseData)}
       ${alerts ? `<div class="detail-section"><h3>Alertes</h3><ul class="alert-list">${alerts}</ul></div>` : ''}
       ${nonArbitrable}
@@ -494,6 +567,18 @@
     byId('reject-decision')?.addEventListener('click', () => saveDecision('reject'));
     byId('clear-decision')?.addEventListener('click', () => saveDecision(null));
     byId('bulk-accept')?.addEventListener('click', () => void saveBulkAccept());
+    document.querySelectorAll('[data-blocking-case]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const entity = state.case?.entity || {};
+        state.returnCase = { id: state.case?.case_id, label: entity.label || 'ce cas' };
+        void loadCase(button.dataset.blockingCase);
+      });
+    });
+    document.querySelector('[data-return-case]')?.addEventListener('click', () => {
+      const target = state.returnCase;
+      state.returnCase = null;
+      void loadCase(target.id);
+    });
     document.querySelectorAll('[data-proposal-id]').forEach((button) => {
       button.addEventListener('click', () => void selectProposal(button.dataset.proposalId));
     });
@@ -781,11 +866,11 @@
     state.network = new vis.Network(
       byId('graph'),
       { nodes: new vis.DataSet([]), edges: new vis.DataSet([]) },
-      graphOptions(),
+      graphOptions,
     );
     state.network.on('click', (params) => {
       const nodeId = params.nodes?.[0];
-      if (nodeId) void selectGraphNode(nodeId);
+      if (nodeId && !String(nodeId).startsWith('event|')) void selectGraphNode(nodeId);
     });
     state.network.on('zoom', updateGraphScale);
     state.network.on('fit', updateGraphScale);
@@ -814,6 +899,7 @@
   }
 
   function toggleGraphVisibility() {
+    if (state.graphLarge) setGraphLarge(false);
     state.graphVisible = !state.graphVisible;
     renderGraphVisibility(true);
     if (state.graphVisible) {
@@ -823,92 +909,167 @@
     }
   }
 
-  function graphOptions() {
-    const common = {
-      physics: { enabled: false },
-      interaction: { hover: true, zoomView: true, dragView: true, tooltipDelay: 100, multiselect: false },
-      nodes: {
-        shape: 'box',
-        margin: 12,
-        font: { size: 13, face: 'Inter, system-ui, sans-serif', color: '#172033' },
-        color: { background: '#ffffff', border: '#94a3b8' },
-      },
-      edges: { smooth: false, arrows: { to: { enabled: true, scaleFactor: 0.5 } } },
-    };
-    if (state.graphLayout === 'hierarchical') {
-      return {
-        ...common,
-        layout: { hierarchical: { enabled: true, direction: 'LR', sortMethod: 'directed', levelSeparation: 180, nodeSpacing: 85, treeSpacing: 100 } },
-        edges: { ...common.edges, smooth: { enabled: true, type: 'cubicBezier' } },
-      };
-    }
-    return { ...common, layout: { hierarchical: { enabled: false }, randomSeed: 1 } };
+  const GRAPH_MARGIN = 24;
+  // Below these scales the text is too small: show a part of the graph.
+  const minimumScale = () => (state.graphLarge ? 0.75 : 0.62);
+  const graphOptions = {
+    physics: { enabled: false },
+    layout: { hierarchical: { enabled: false } },
+    interaction: { hover: true, zoomView: true, dragView: true, dragNodes: false, tooltipDelay: 150, multiselect: false },
+    nodes: { shape: 'box', margin: 6, borderWidth: 1.5, shapeProperties: { borderRadius: 5 } },
+    edges: { smooth: false, width: 1.5, arrows: { to: { enabled: true, scaleFactor: 0.55 } } },
+  };
+  const entityTypeLabels = {
+    communes: 'Commune', departements: 'Département', pays: 'Pays', territoire: 'Territoire', territoires: 'Territoire',
+    collectivites_outremer: 'Collectivité', districts: 'District', circonscriptions: 'Circonscription',
+    arrondissements_municipaux: 'Arrondissement',
+  };
+  const eventLabels = { continuity: 'Continuité', fusion: 'Fusion', division: 'Division', renaming: 'Changement de nom' };
+  const frenchDate = (value) => (value ? value.split('-').reverse().join('/') : null);
+  const periodText = (node) => `${frenchDate(node.start_date) || '?'} → ${frenchDate(node.end_date) || 'présent'}`;
+  // The graph library reads a small markup of its own in labels.
+  const graphText = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+  const clip = (value, length) => (value.length > length ? `${value.slice(0, length - 1)}…` : value);
+
+  function tooltip(html) {
+    const element = document.createElement('div');
+    element.className = 'graph-tooltip';
+    element.innerHTML = html;
+    return element;
   }
 
-  function chronologicalPositions(nodes) {
-    const dated = nodes.map((node) => ({ node, time: Date.parse(node.start_date || '') })).filter((entry) => Number.isFinite(entry.time));
-    const times = dated.map((entry) => entry.time);
-    const min = times.length ? Math.min(...times) : 0;
-    const max = times.length ? Math.max(...times) : 1;
-    const types = [...new Set(nodes.map((node) => node.entity_type || 'autre'))].sort();
-    const positions = new Map();
-    types.forEach((type, typeIndex) => {
-      const group = nodes.filter((node) => (node.entity_type || 'autre') === type)
-        .sort((left, right) => (left.start_date || '').localeCompare(right.start_date || '') || left.id.localeCompare(right.id));
-      const dateLanes = new Map();
-      group.forEach((node) => {
-        const date = node.start_date || 'undated';
-        if (!dateLanes.has(date)) dateLanes.set(date, dateLanes.size % 4);
-        const time = Date.parse(node.start_date || '');
-        const ratio = Number.isFinite(time) && max > min ? (time - min) / (max - min) : 0.5;
-        positions.set(node.id, {
-          x: 100 + ratio * 1000,
-          y: 70 + typeIndex * 100 + dateLanes.get(date) * 44,
-        });
+  function entityColor(node) {
+    const selected = state.selectedNodeIds.has(node.id);
+    const current = node.id === state.case?.entity_key;
+    const background = selected ? '#ede9fe' : current ? '#ffe3bd' : node.case_id ? '#e8f0fc' : '#ffffff';
+    const border = selected ? comparisonColor(node.id) : current ? '#d9640a' : node.case_id ? '#2457a6' : '#94a3b8';
+    return { background, border, highlight: { background, border }, hover: { background, border } };
+  }
+
+  function entityNode(node, position) {
+    const type = entityTypeLabels[String(node.entity_type || '').replace(/^insee_/, '')] || '';
+    const current = node.id === state.case?.entity_key;
+    const sameType = node.entity_type === state.component?.nodes?.find((entry) => entry.id === state.case?.entity_key)?.entity_type;
+    const name = sameType || !type ? node.label || node.id : `${type} : ${node.label || node.id}`;
+    return {
+      id: node.id,
+      ...position,
+      label: `<b>${graphText(clip(name, 29))}</b>\n${graphText(`${node.insee_code || ''} · ${periodText(node)}`)}`,
+      title: tooltip(`<strong>${esc(node.label || node.id)}</strong><br>${esc(type)} ${esc(node.insee_code || '')}<br>${esc(periodText(node))}<br>${node.case_id ? 'Dans la file de revue' : 'Hors de la file de revue'}`),
+      widthConstraint: { minimum: CogGraphLayout.ENTITY.width - 12, maximum: CogGraphLayout.ENTITY.width - 12 },
+      borderWidth: current ? 3 : 1.5,
+      font: { multi: 'html', size: 12, face: 'system-ui, sans-serif', color: '#172033', bold: { size: 13, color: '#172033' } },
+      color: entityColor(node),
+    };
+  }
+
+  function eventNode(event, position) {
+    const name = event.qualified ? eventLabels[event.operation] || event.operation || 'Événement' : 'Lien ambigu';
+    const changes = event.department_changes.join(', ');
+    const background = event.qualified ? '#334155' : '#fff1f2';
+    const border = event.qualified ? '#334155' : '#dc2626';
+    const color = { background, border, highlight: { background, border }, hover: { background, border } };
+    return {
+      id: event.id,
+      ...position,
+      label: `${name}\n${frenchDate(event.date) || 'date inconnue'}`,
+      title: tooltip(`<strong>${esc(name)}</strong><br>${esc(frenchDate(event.date) || 'date inconnue')}<br>${event.sources.length} avant → ${event.targets.length} après${changes ? `<br>Changement de département : ${esc(changes)}` : ''}${event.qualified ? '' : '<br>Simple indice, jamais une déduction automatique'}`),
+      widthConstraint: { minimum: CogGraphLayout.EVENT.width - 12, maximum: CogGraphLayout.EVENT.width - 12 },
+      shapeProperties: { borderRadius: 16, borderDashes: event.qualified ? false : [5, 4] },
+      font: { size: 12, face: 'system-ui, sans-serif', color: event.qualified ? '#ffffff' : '#9d2030' },
+      color,
+    };
+  }
+
+  function graphSize() {
+    const element = byId('graph');
+    return { width: element.clientWidth || 400, height: element.clientHeight || 300 };
+  }
+
+  function fitGraph() {
+    if (!state.network || !state.graphPlan) return;
+    const { width, height } = graphSize();
+    const plan = state.graphPlan;
+    const scale = Math.min((width - GRAPH_MARGIN) / (plan.width || 1), (height - GRAPH_MARGIN) / (plan.height || 1));
+    const readable = scale >= minimumScale();
+    const centre = plan.positions.get(state.case?.entity_key);
+    if (!readable && centre) {
+      // A long chain would become unreadable: show the case at a legible size,
+      // without leaving empty space beyond the ends of the graph.
+      const zoom = minimumScale();
+      const inside = (value, low, high, extent) => {
+        const half = (extent - GRAPH_MARGIN) / zoom / 2;
+        return high - low <= 2 * half ? (low + high) / 2 : Math.max(low + half, Math.min(high - half, value));
+      };
+      state.network.moveTo({
+        position: {
+          x: inside(centre.x, plan.box.left, plan.box.right, width),
+          y: inside(centre.y, plan.box.top, plan.box.bottom, height),
+        },
+        scale: zoom,
+        animation: false,
       });
-    });
-    return positions;
+    } else {
+      const position = { x: (plan.box.left + plan.box.right) / 2, y: (plan.box.top + plan.box.bottom) / 2 };
+      if (plan.positions.size) state.network.moveTo({ position, scale: Math.min(1.25, scale), animation: false });
+    }
+    byId('graph-partial').textContent = state.graphLarge ? 'vue partielle : glisse le graphe pour voir la suite' : 'vue partielle : glisse le graphe ou agrandis-le';
+    byId('graph-partial').classList.toggle('hidden', readable || !centre);
+    updateGraphScale();
   }
 
   function renderGraph() {
     if (!state.network || !window.vis || !state.graphVisible) return;
     const component = state.component;
-    const nodes = (component?.nodes || []).map((node) => {
-      const selected = state.selectedNodeIds.has(node.id);
-      const current = node.id === state.case?.entity_key;
-      const hasReview = Boolean(node.case_id) || (node.review_item_ids || []).length > 0;
-      const category = node.category_label || node.category || node.entity_type || '';
-      return {
-        id: node.id,
-        label: `${node.label || node.id}\n${node.insee_code || ''} · ${node.start_date || '—'} → ${node.end_date || 'présent'}`,
-        title: `<strong>${esc(node.label || node.id)}</strong><br>${esc(node.entity_type || '')} · ${esc(category)}<br>INSEE : ${esc(node.insee_code || '—')}<br>${esc(node.start_date || 'date inconnue')} → ${esc(node.end_date || 'présent')}<br><code>${esc(node.entity_uri || node.id)}</code><br>${(node.review_item_ids || []).length} proposition${(node.review_item_ids || []).length > 1 ? 's' : ''} de revue`,
-        shape: 'box',
-        color: {
-          background: selected ? '#ede9fe' : current ? '#fff0d9' : '#ffffff',
-          border: selected ? comparisonColor(node.id) : current ? '#e07a1f' : hasReview ? '#2457a6' : '#94a3b8',
-          highlight: { background: '#ede9fe', border: comparisonColor(node.id) },
-        },
-      };
-    });
-    const edges = (component?.edges || []).map((edge) => ({
-      id: edge.id,
-      from: edge.source,
-      to: edge.target,
-      color: { color: edge.qualified ? '#94a3b8' : '#dc2626' },
-      dashes: !edge.qualified,
-      arrows: 'to',
-      label: edge.qualified ? '' : `${edge.operation || 'ambigu'} · ${edge.date || ''}`,
-      font: { size: 10, color: edge.qualified ? '#68778c' : '#9d2030' },
-      title: `<strong>${esc(edge.operation || 'événement')}</strong><br>${esc(edge.date || 'date inconnue')}<br>${edge.department_change ? `Transfert interdépartemental : ${esc(edge.department_change)}<br>` : ''}<code>${esc(edge.event_uri || '')}</code><br>${edge.qualified ? 'qualifiée' : 'ambiguë / non probante'}`,
-    }));
-    state.network.setOptions(graphOptions());
-    state.network.setData({ nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) });
-    if (state.graphLayout === 'chronological') {
-      const positions = chronologicalPositions(component?.nodes || []);
-      positions.forEach((position, id) => state.network.moveNode(id, position.x, position.y));
+    const nodes = component?.nodes || [];
+    if (component && state.graphPlan?.component === component
+      && state.graphPlan.mode === state.graphLayout && state.graphPlan.large === state.graphLarge) {
+      // Selecting a node only changes colours: keep the reviewer's view.
+      state.graphNodes.update(nodes.map((node) => ({ id: node.id, color: entityColor(node) })));
+      return;
     }
-    state.network.fit({ animation: false });
-    updateGraphScale();
+    const { width, height } = graphSize();
+    const plan = CogGraphLayout.bestLayout(
+      component, { chronological: state.graphLayout === 'chronological' }, width - GRAPH_MARGIN, height - GRAPH_MARGIN,
+    );
+    state.graphPlan = { ...plan, component, mode: state.graphLayout, large: state.graphLarge };
+    state.graphNodes = new vis.DataSet([
+      ...nodes.map((node) => entityNode(node, plan.positions.get(node.id))),
+      ...plan.events.map((event) => eventNode(event, plan.positions.get(event.id))),
+    ]);
+    const smooth = { enabled: true, type: 'cubicBezier', forceDirection: plan.vertical ? 'vertical' : 'horizontal', roundness: 0.45 };
+    const edges = plan.events.flatMap((event) => {
+      const style = {
+        smooth,
+        color: { color: event.qualified ? '#64748b' : '#dc2626', highlight: '#172b4d', hover: '#172b4d' },
+        dashes: event.qualified ? false : [6, 5],
+      };
+      return [
+        ...event.sources.map((key) => ({ id: `${event.id}|from|${key}`, from: key, to: event.id, ...style, arrows: { to: { enabled: false } } })),
+        ...event.targets.map((key) => ({ id: `${event.id}|to|${key}`, from: event.id, to: key, ...style })),
+      ];
+    });
+    state.network.setData({ nodes: state.graphNodes, edges: new vis.DataSet(edges) });
+    fitGraph();
+  }
+
+  function setGraphLarge(large) {
+    if (state.graphLarge === large) return;
+    if (large && !state.graphVisible) { state.graphVisible = true; renderGraphVisibility(true); }
+    state.graphLarge = large;
+    byId('graph-panel').classList.toggle('graph-large', large);
+    document.body.classList.toggle('graph-open', large);
+    const button = byId('graph-large');
+    button.textContent = large ? 'Réduire' : 'Agrandir';
+    button.title = large ? 'Revenir à la carte (Échap)' : 'Afficher le graphe en grand (f)';
+    button.setAttribute('aria-pressed', String(large));
+    window.requestAnimationFrame(() => {
+      const { width, height } = graphSize();
+      state.network?.setSize(`${width}px`, `${height}px`);
+      state.network?.redraw();
+      state.network?.setSize('100%', '100%');
+      renderGraph();
+    });
   }
 
   function renderGraphWarning() {
@@ -920,8 +1081,7 @@
     }
     const messages = [];
     if (component.truncated) messages.push(`Affichage partiel : ${component.returned_nodes}/${component.total_nodes} nœuds et ${component.returned_edges}/${component.total_edges} arêtes.`);
-    if ((component.nodes || []).length > 30) messages.push('Graphe dense : utilise le zoom, le mode hiérarchique ou masque le graphe pour libérer de la place.');
-    if (state.graphMode === 'all') messages.push('Les arêtes ambiguës sont des indices visuels, jamais des déductions automatiques.');
+    if (state.graphMode === 'all') messages.push('Les liens ambigus sont des indices visuels, jamais des déductions automatiques.');
     warning.textContent = messages.join(' ');
     warning.classList.toggle('hidden', messages.length === 0);
   }
@@ -930,8 +1090,8 @@
     const nodes = state.component?.nodes || [];
     const dates = nodes.map((node) => node.start_date).filter(Boolean).sort();
     byId('graph-timeline').textContent = dates.length
-      ? `Chronologie des nœuds : ${dates[0]} → ${dates[dates.length - 1]} · clic pour ajouter/retirer un nœud de comparaison.`
-      : 'Clique sur un nœud pour voir ses propositions et ses contours de contexte ; clique sur plusieurs nœuds pour les comparer.';
+      ? `${nodes.length} entité${nodes.length > 1 ? 's' : ''}, de ${frenchDate(dates[0])} à ${frenchDate(dates[dates.length - 1])}.`
+      : '';
   }
 
   function initialiseCandidateVisibility(entityKey) {
@@ -992,7 +1152,7 @@
     const label = current ? currentContourLabel() : contourLabel(candidate, node.id, index);
     const roleText = current ? currentRoleLabel(active) : contourRoleLabel(role);
     const area = candidate.area_km2 == null ? 'aire à la demande' : `${Number(candidate.area_km2).toLocaleString('fr-FR')} km²`;
-    const method = candidate.derivation || candidate.match_method || 'méthode inconnue';
+    const method = methodLabel(candidate);
     return `<label class="candidate-choice ${visible ? 'selected' : ''} role-${role}">
       <input type="checkbox" data-candidate-id="${esc(candidate.candidate_id || '')}" ${visible ? 'checked' : ''} ${disabled ? 'disabled' : ''} aria-label="${esc(`${label} — ${node.label || node.id} — ${roleText}`)}">
       <span class="candidate-choice-content">
@@ -1078,7 +1238,9 @@
   }
 
   function navigate(id) {
-    if (id) void loadCase(id);
+    if (!id) return;
+    state.returnCase = null;
+    void loadCase(id);
   }
 
   function bindEvents() {
@@ -1127,9 +1289,14 @@
       renderGraph();
     });
     byId('graph-fit').addEventListener('click', () => {
-      state.network?.fit({ animation: false });
-      updateGraphScale();
+      fitGraph();
     });
+    let resizeTimer;
+    window.addEventListener('resize', () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => { state.graphPlan = null; renderGraph(); }, 200);
+    });
+    byId('graph-large').addEventListener('click', () => setGraphLarge(!state.graphLarge));
     byId('graph-zoom-in').addEventListener('click', () => zoomGraph(1.25));
     byId('graph-zoom-out').addEventListener('click', () => zoomGraph(0.8));
     byId('graph-toggle').addEventListener('click', toggleGraphVisibility);
@@ -1143,6 +1310,8 @@
         if (event.key === 'Escape') document.activeElement.blur();
         return;
       }
+      if (event.key === 'Escape' && state.graphLarge) { event.preventDefault(); setGraphLarge(false); return; }
+      if (event.key === 'f') { event.preventDefault(); setGraphLarge(!state.graphLarge); return; }
       if (event.key === '?') { event.preventDefault(); help.showModal(); return; }
       if (event.key === '/') { event.preventDefault(); byId('search').focus(); return; }
       if (event.key === 'g') { event.preventDefault(); toggleGraphVisibility(); return; }

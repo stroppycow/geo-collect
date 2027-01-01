@@ -34,6 +34,7 @@ from .deduction import (
     department_commune_union_targets,
     plan_department_commune_unions,
     plan_historical_deductions,
+    plan_reinstated_communes,
 )
 from .entities import (
     EntityCatalog,
@@ -495,7 +496,8 @@ def compute_assignments(
             # derivations of the same row remain a genuine review question.
             # A sourced partition confirmed by an independent source for the
             # whole period has the same precedence over review-grade
-            # alternatives (see ``_flag_independent_agreements``).
+            # alternatives (see ``_flag_independent_agreements``), and so has
+            # a partition a human already validated in its own review IHM.
             union_candidate: Mapping[str, Any] | None = None
             if len(active) > 1:
                 union_group = [
@@ -504,7 +506,13 @@ def compute_assignments(
                     if candidate.get("match_method")
                     == DEPARTMENT_COMMUNE_UNION_METHOD
                     or (
-                        candidate.get("independent_agreement") is True
+                        (
+                            candidate.get("independent_agreement") is True
+                            or (
+                                candidate.get("match_method") == "partition_validated"
+                                and candidate.get("status") == "validated"
+                            )
+                        )
                         and period_compatible(entity, candidate)
                     )
                 ]
@@ -867,6 +875,14 @@ def _ingest_partition(
     )
     match_method = "partition_validated" if quality_snapshot is not None else "partition_candidate"
     join = _partition_join(target_keys, foreign=foreign)
+    # Steps 14 and 15 carry the decisions already taken in their review IHM.
+    columns = {
+        row[0]
+        for row in connection.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{_sql_path(path)}')"
+        ).fetchall()
+    }
+    validated = "WHEN p.validated THEN 'validated' " if "validated" in columns else ""
     if unassigned:
         entity_select = """
             CAST(NULL AS VARCHAR) AS entity_uri,
@@ -898,7 +914,7 @@ def _ingest_partition(
             CAST(p.start_date AS VARCHAR) || '/' || COALESCE(CAST(p.end_date AS VARCHAR), '..') AS source_period,
             '{match_method}' AS match_method,
             0.5 AS match_score,
-            CASE WHEN p.needs_review THEN 'needs_review' ELSE 'proposed' END AS status,
+            CASE {validated}WHEN p.needs_review THEN 'needs_review' ELSE 'proposed' END AS status,
             CAST(p.geometry AS GEOMETRY('OGC:CRS84')) AS geometry,
             sha256(ST_AsBinary(CAST(p.geometry AS GEOMETRY('OGC:CRS84')))) AS geometry_hash,
             COALESCE(p.geometry_source, 'external_partition') || ':partition' AS derivation,
@@ -1409,24 +1425,43 @@ def resolve_contour_candidates(
     # A deduction can become a known source for a later link in the history
     # graph.  Re-resolve after each batch so chains propagate to a fixed point,
     # while attempted specs prevent invalid deductions from being retried.
+    # Once the event-driven rules are exhausted, a commune absorbed then
+    # re-established takes back its later contour, and the chain resumes.
     attempted: set[str] = set()
+    exhausted = False
     while True:
         blocked_targets = _derivation_blocked_targets(
             catalog, candidate_info, computation, decisions
         )
-        specs = plan_historical_deductions(
-            catalog,
-            candidate_info,
-            computation.resolved,
-            blocked_targets=blocked_targets,
-            attempted=attempted,
+        specs = (
+            []
+            if exhausted
+            else plan_historical_deductions(
+                catalog,
+                candidate_info,
+                computation.resolved,
+                blocked_targets=blocked_targets,
+                attempted=attempted,
+            )
         )
+        last_resort = not specs
+        if last_resort:
+            specs = plan_reinstated_communes(
+                catalog,
+                candidate_info,
+                computation.resolved,
+                blocked_targets=blocked_targets,
+                attempted=attempted,
+            )
         if not specs:
             break
         attempted.update(spec.spec_id for spec in specs)
         inserted = apply_historical_deductions(duckdb_connection, specs)
         if not inserted:
-            break
+            if last_resort:
+                break
+            exhausted = True
+            continue
         canonicalize_candidate_table(duckdb_connection, "contour_candidates")
         validate_candidate_geometries(duckdb_connection)
         candidate_info = load_candidate_info(duckdb_connection)
@@ -1438,10 +1473,10 @@ def resolve_contour_candidates(
             previous_candidate_hashes=previous_candidate_hashes,
             check_missing_decisions=False,
         )
-        if set(updated.resolved) == set(computation.resolved):
-            computation = updated
-            break
+        exhausted = set(updated.resolved) == set(computation.resolved)
         computation = updated
+        if exhausted and last_resort:
+            break
 
     # Rule R6 — historical metropolitan department rows that the event-driven
     # rules R0–R5 could not settle derive their contour from the union of

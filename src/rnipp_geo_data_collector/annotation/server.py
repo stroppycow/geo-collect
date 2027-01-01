@@ -14,6 +14,8 @@ from threading import Lock
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+import duckdb
+
 from ..contours.model import DEFAULT_RULES_VERSION, normalise_decision
 from ..utils.duckdb import init_duckdb_connection
 from .categories import (
@@ -23,6 +25,7 @@ from .categories import (
 )
 from .data import (
     _build_cases,
+    copy_review_candidates,
     load_candidate_details,
     load_candidate_ids_for_entity,
     prepare_annotation_data,
@@ -73,6 +76,8 @@ CLIENT_CANDIDATE_FIELDS = (
     "status",
     "approximation",
     "derivation",
+    "derivation_detail",
+    "composition",
     "match_method",
     "geometry_hash",
     "geometry_present",
@@ -174,6 +179,9 @@ class AnnotationApplication:
         self._merged_cache: list[dict[str, Any]] | None = None
         self._merged_signature: tuple[int, int] | None = None
         self._geometry_cache: dict[str, dict[str, Any]] = {}
+        self._connection: duckdb.DuckDBPyConnection | None = None
+        self._review_table: str | None = None
+        self._successors_by_entity: dict[str, list[str]] | None = None
         self.lock = Lock()
 
     def _sidecar_signature(self) -> tuple[int, int]:
@@ -439,6 +447,35 @@ class AnnotationApplication:
         )
         return Path(value) if value else None
 
+    def _reader(self) -> duckdb.DuckDBPyConnection:
+        """Return the shared connection; caller must hold ``self.lock``.
+
+        Opening a connection loads three extensions (about half a second), so
+        it is kept for the life of the application.
+        """
+
+        if self._connection is None:
+            self._connection = init_duckdb_connection(allow_extension_install=False)
+            self._connection.execute("SET geometry_always_xy = true")
+            candidate_path = self._candidate_path()
+            if candidate_path is not None and candidate_path.is_file():
+                self._review_table = copy_review_candidates(
+                    self._connection, candidate_path, self._items_by_candidate_id
+                )
+        return self._connection
+
+    def warm_up(self) -> None:
+        """Open the connection before the first request needs it."""
+
+        with self.lock:
+            self._reader()
+
+    def close(self) -> None:
+        with self.lock:
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
+
     def _load_details(self, candidate_ids: list[str]) -> None:
         """Load and cache complete candidate details under the application lock."""
 
@@ -458,12 +495,15 @@ class AnnotationApplication:
                     self._geometry_cache[candidate_id] = detail
             return
 
-        connection = init_duckdb_connection(allow_extension_install=False)
-        connection.execute("SET geometry_always_xy = true")
-        try:
-            details = load_candidate_details(connection, candidate_path, missing)
-        finally:
-            connection.close()
+        connection = self._reader()
+        local = [key for key in missing if key in self._items_by_candidate_id]
+        others = [key for key in missing if key not in self._items_by_candidate_id]
+        details = {
+            **load_candidate_details(
+                connection, candidate_path, local, relation=self._review_table
+            ),
+            **load_candidate_details(connection, candidate_path, others),
+        }
         self._geometry_cache.update(details)
         for item in self.data["items"]:
             candidate_id = item.get("candidate_id")
@@ -478,6 +518,17 @@ class AnnotationApplication:
                     detail = dict(item["candidate"])
                     detail["geometry_loaded"] = True
                     self._geometry_cache[candidate_id] = detail
+
+    def _sibling_candidate_ids(self, item: Mapping[str, Any]) -> list[str]:
+        case = self._case_by_id.get(_text(item.get("case_id"))) or {}
+        siblings = (self.items.get(item_id) for item_id in case.get("proposal_ids", []))
+        return [
+            sibling["candidate_id"]
+            for sibling in siblings
+            if sibling is not None
+            and sibling.get("candidate_id")
+            and (sibling.get("candidate") or {}).get("geometry_present")
+        ]
 
     def _ensure_item_geometry(self, item: dict[str, Any]) -> None:
         candidate = item.get("candidate")
@@ -500,7 +551,8 @@ class AnnotationApplication:
             self._geometry_cache[candidate_id] = detail
             item["candidate"] = detail
             return
-        self._load_details([candidate_id])
+        # One scan serves every proposal of the case: the reviewer compares them.
+        self._load_details([candidate_id, *self._sibling_candidate_ids(item)])
         detail = self._geometry_cache.get(candidate_id)
         if detail is not None:
             item["candidate"] = detail
@@ -632,7 +684,116 @@ class AnnotationApplication:
         ]
         payload = dict(context)
         payload["proposals"] = [_client_item(proposal) for proposal in proposals]
+        for proposal in payload["proposals"]:
+            candidate = proposal.get("candidate") or {}
+            composition = candidate.get("composition")
+            if composition and composition["incomplete_members"]:
+                candidate["composition"] = {
+                    **composition,
+                    "blocking": self._blocking_entities(
+                        composition["incomplete_members"], merged_by_id
+                    ),
+                }
+            elif candidate and not proposal.get("can_accept"):
+                proposal["blocked"] = self._blocked_acceptance(
+                    _text(case.get("entity_key")), candidate, merged_by_id
+                )
         return payload
+
+    def _blocked_acceptance(
+        self,
+        entity_key: str,
+        candidate: Mapping[str, Any],
+        merged_by_id: Mapping[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Tell why a displayed contour cannot be accepted, and what is missing."""
+
+        if not candidate.get("geometry_present"):
+            return {"reason": "geometry_missing", "entities": []}
+        if candidate.get("geometry_valid") is False or candidate.get("status") == "invalid":
+            return {"reason": "geometry_invalid", "entities": []}
+        if candidate.get("status") != "incomplete":
+            return {"reason": "provenance", "entities": []}
+        nodes = (self.data.get("graph") or {}).get("nodes") or {}
+        entities = []
+        for key in dict.fromkeys(self._successors().get(entity_key, [])):
+            case = self._case_by_id.get(self._review_case_by_entity.get(key, ""))
+            if case is None:
+                continue  # Already has its contour.
+            arbitrable = bool(case["proposal_ids"])
+            entities.append(
+                self._blocking_entry(
+                    key,
+                    nodes,
+                    case["case_id"] if arbitrable else None,
+                    self._case_context(case, merged_by_id)["status"] if arbitrable else None,
+                )
+            )
+        return {"reason": "incomplete", "entities": entities}
+
+    def _successors(self) -> dict[str, list[str]]:
+        if self._successors_by_entity is None:
+            successors: dict[str, list[str]] = {}
+            for edge in (self.data.get("graph") or {}).get("edges") or []:
+                successors.setdefault(edge["source"], []).append(edge["target"])
+            self._successors_by_entity = successors
+        return self._successors_by_entity
+
+    def _blocking_entities(
+        self,
+        member_keys: list[str],
+        merged_by_id: Mapping[str, dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Name the communes a reviewer must settle to complete a union.
+
+        A member without any proposal is followed through its successors down
+        to the first one that has some: settling that one unlocks the member.
+        """
+
+        graph = self.data.get("graph") or {}
+        nodes = graph.get("nodes") or {}
+        successors = self._successors()
+
+        found: dict[str, dict[str, Any]] = {}
+        for member_key in member_keys:
+            queue, seen, settled = [member_key], {member_key}, False
+            while queue:
+                key = queue.pop(0)
+                case = self._case_by_id.get(self._review_case_by_entity.get(key, ""))
+                if case is not None and case["proposal_ids"]:
+                    context = self._case_context(case, merged_by_id)
+                    found[key] = self._blocking_entry(
+                        key, nodes, case["case_id"], context["status"]
+                    )
+                    settled = True
+                    continue
+                for successor in successors.get(key, []):
+                    if successor.startswith("insee_communes|") and successor not in seen:
+                        seen.add(successor)
+                        queue.append(successor)
+            if not settled:
+                found[member_key] = self._blocking_entry(member_key, nodes, None, None)
+        return sorted(
+            found.values(), key=lambda entry: (entry["label"], entry["start_date"] or "")
+        )
+
+    @staticmethod
+    def _blocking_entry(
+        key: str,
+        nodes: Mapping[str, Mapping[str, Any]],
+        case_id: str | None,
+        status: str | None,
+    ) -> dict[str, Any]:
+        node = nodes.get(key) or {}
+        return {
+            "entity_key": key,
+            "label": node.get("label") or key,
+            "insee_code": node.get("insee_code") or "",
+            "start_date": node.get("start_date"),
+            "end_date": node.get("end_date"),
+            "case_id": case_id,
+            "status": status,
+        }
 
     def component(self, case_id: str, *, mode: str = "qualified") -> dict[str, Any]:
         with self.lock:
@@ -661,13 +822,9 @@ class AnnotationApplication:
         with self.lock:
             candidate_path = self._candidate_path()
             if candidate_path is not None and candidate_path.is_file():
-                connection = init_duckdb_connection(allow_extension_install=False)
-                try:
-                    candidate_ids = load_candidate_ids_for_entity(
-                        connection, candidate_path, entity_key
-                    )
-                finally:
-                    connection.close()
+                candidate_ids = load_candidate_ids_for_entity(
+                    self._reader(), candidate_path, entity_key
+                )
             else:
                 candidate_ids = sorted(
                     item["candidate_id"]
@@ -844,6 +1001,10 @@ class AnnotationHTTPServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], application: AnnotationApplication) -> None:
         self.application = application
         super().__init__(address, AnnotationRequestHandler)
+
+    def server_close(self) -> None:
+        super().server_close()
+        self.application.close()
 
 
 class AnnotationRequestHandler(BaseHTTPRequestHandler):
@@ -1119,6 +1280,7 @@ def run_annotation(
         rules_version=rules_version,
         reviewer=reviewer,
     )
+    server.application.warm_up()
     print(
         f"Annotation des contours : http://{host}:{server.server_address[1]}/\n"
         f"Sidecar : {sidecar}",

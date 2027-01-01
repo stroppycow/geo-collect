@@ -75,22 +75,24 @@
 
     <aside id="graph-panel" class="graph-panel" aria-label="Composante connexe du cas">
       <div class="panel-heading graph-heading">
-        <strong>Composante connexe</strong>
+        <strong>Graphe des mouvements</strong>
         <div class="graph-actions">
           <select id="graph-mode" aria-label="Type de graphe">
-            <option value="qualified">Arêtes qualifiées</option>
-            <option value="all">Toutes les arêtes (ambiguës incluses)</option>
+            <option value="qualified">Liens sûrs</option>
+            <option value="all">Tous les liens (ambigus inclus)</option>
           </select>
           <select id="graph-layout" aria-label="Layout du graphe">
-            <option value="hierarchical">Hiérarchique (recommandé)</option>
-            <option value="chronological">Chronologique</option>
+            <option value="hierarchical">Par étapes (recommandé)</option>
+            <option value="chronological">Aligné par date</option>
           </select>
           <button id="graph-zoom-out" class="secondary" type="button" title="Zoom arrière (-)">−</button>
           <button id="graph-zoom-in" class="secondary" type="button" title="Zoom avant (+)">+</button>
           <button id="graph-fit" class="secondary" type="button" title="Recentrer le graphe">Recentrer</button>
+          <button id="graph-large" type="button" aria-pressed="false" title="Afficher le graphe en grand (f)">Agrandir</button>
           <button id="graph-toggle" class="secondary" type="button" aria-expanded="true" title="Masquer le graphe (g)">Masquer</button>
         </div>
-        <div class="graph-subheading muted"><span id="graph-scale">échelle 100 %</span><span>clic : ajouter/retirer un nœud de comparaison</span></div>
+        <div class="graph-subheading muted"><span id="graph-scale">échelle 100 %</span><span id="graph-partial" class="graph-partial hidden">vue partielle : glisse le graphe ou agrandis-le</span><span>clic : ajouter/retirer de la comparaison</span></div>
+        <div class="graph-key" aria-label="Légende du graphe"><span><i class="current"></i>cas courant</span><span><i class="review"></i>dans la file de revue</span><span><i class="selected"></i>comparé</span><span><i class="event"></i>événement</span><span><i class="ambiguous"></i>lien ambigu</span></div>
       </div>
       <div id="graph-warning" class="graph-warning hidden"></div>
       <div id="graph"></div>
@@ -112,10 +114,11 @@
       <tr><td><kbd>/</kbd></td><td>recherche</td></tr>
       <tr><td><kbd>?</kbd></td><td>afficher cette aide</td></tr>
       <tr><td><kbd>g</kbd></td><td>masquer/afficher le graphe</td></tr>
+      <tr><td><kbd>f</kbd></td><td>agrandir/réduire le graphe</td></tr>
       <tr><td><kbd>+</kbd> / <kbd>−</kbd></td><td>zoomer dans le graphe</td></tr>
-      <tr><td><kbd>Échap</kbd></td><td>fermer la recherche ou cette aide</td></tr>
+      <tr><td><kbd>Échap</kbd></td><td>réduire le graphe, fermer la recherche ou cette aide</td></tr>
     </table>
-    <p>Le graphe utilise les arêtes qualifiées par défaut. Les arêtes ambiguës du mode « toutes » sont des indices visuels, pas des déductions automatiques. Sur la carte, <strong>CAS</strong> identifie le cas courant, <strong>N…·P…</strong> une proposition et <strong>N…·C…</strong> un contour de contexte ; la couleur identifie l’entité. Les compteurs indiquent le nombre de propositions, y compris lorsqu’il n’y en a qu’une ou aucune.</p>
+    <p>Le graphe se lit dans le sens des flèches : les entités d’avant, l’événement daté, puis les entités d’après. Il montre les liens sûrs par défaut. Les liens ambigus du mode « tous » sont des indices visuels, pas des déductions automatiques. Sur la carte, <strong>CAS</strong> identifie le cas courant, <strong>N…·P…</strong> une proposition et <strong>N…·C…</strong> un contour de contexte ; la couleur identifie l’entité. Les compteurs indiquent le nombre de propositions, y compris lorsqu’il n’y en a qu’une ou aucune.</p>
     <p>Un <strong>cas</strong> regroupe toutes les propositions d’une même entité COG. La proposition historique sert de contexte ; la liste de propositions ne contient que les candidats arbitrables. Une seule proposition peut être acceptée par cas : « Accepter et rejeter les autres » rejette uniquement les autres propositions sans décision, avec la même note.</p>
     <button id="close-help" type="button">Fermer</button>
   </dialog>
@@ -123,6 +126,7 @@
   <div id="toast" class="toast hidden" role="status"></div>
   <script src="static/leaflet.js"></script>
   <script src="static/vendor/vis-network.min.js"></script>
+  <script src="static/graph-layout.js"></script>
   <script src="static/app.js"></script>
 </body>
 </html>

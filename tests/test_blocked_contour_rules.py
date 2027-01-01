@@ -10,6 +10,7 @@ from rnipp_geo_data_collector.contours.deduction import (
     apply_historical_deductions,
     completed_event_uris,
     plan_historical_deductions,
+    plan_reinstated_communes,
 )
 from rnipp_geo_data_collector.contours.entities import (
     EntityCatalog,
@@ -67,6 +68,10 @@ class _Base(unittest.TestCase):
             specs = plan_historical_deductions(
                 self.catalog, info, self.computation.resolved, attempted=attempted
             )
+            if not specs:
+                specs = plan_reinstated_communes(
+                    self.catalog, info, self.computation.resolved, attempted=attempted
+                )
             if not specs:
                 break
             attempted.update(spec.spec_id for spec in specs)
@@ -151,6 +156,55 @@ class CommuneRuleTests(_Base):
                         "WHERE entity_key = 'brevans-1'"
                     ).fetchall()
                     self.assertEqual(area, [(1.0,)])
+
+    def _reinstated(
+        self, label: str, *, code: str = "47033", division: str = "split"
+    ) -> dict[str, tuple[str, bool]]:
+        rows = [
+            row("boudy", "47033", "1943-01-01", "1968-02-15", end_event="name", label="Boudy"),
+            row("old", "47033", "1968-02-15", "1972-08-04", start_event="name",
+                end_event="merge", label="Pretz"),
+            row("cancon-1", "47048", "1943-01-01", "1972-08-04", end_event="merge", label="Cancon"),
+            row("lestapel-1", "47259", "1943-01-01", "1972-08-04", end_event="merge", label="Lestapel"),
+            row("merged", "47048", "1972-08-04", "1979-04-16", start_event="merge",
+                end_event="split", label="Cancon"),
+            row("cancon-2", "47048", "1979-04-16", start_event="split", label="Cancon"),
+            row("lestapel-2", "47259", "1979-04-16", start_event="split", label="Autre nom"),
+            row("new", code, "1979-04-16", start_event=division, label=label),
+        ]
+        return self._resolve(
+            rows,
+            [
+                known_candidate(rows[5], LEFT, "cancon"),
+                known_candidate(rows[6], _box(2, 3), "lestapel"),
+                known_candidate(rows[7], _box(1, 2), "new"),
+            ],
+        )
+
+    def test_reinstated_commune_takes_back_its_contour(self) -> None:
+        for label in ("Pretz", "PRETZ", "Pretz-en-Argonne"):
+            with self.subTest(label):
+                found = self._reinstated(label)
+                self.assertEqual(found["old"], ("cog_reinstated_commune", True))
+                # The renaming carries the contour further back in time.
+                self.assertEqual(found["boudy"], ("cog_continuity", True))
+                bounds = self.connection.execute(
+                    "SELECT ST_XMin(geometry), ST_XMax(geometry) "
+                    "FROM contour_candidates WHERE entity_key = 'boudy'"
+                ).fetchall()
+                self.assertEqual(bounds, [(1.0, 2.0)])
+
+    def test_reinstated_commune_needs_the_same_identity(self) -> None:
+        for case, options in {
+            "second commune": {"label": "Pretz-Lamarche"},
+            "other name": {"label": "Brignancourt"},
+            "other code": {"label": "Pretz", "code": "47034"},
+            "unrelated event": {"label": "Pretz", "division": "elsewhere"},
+        }.items():
+            with self.subTest(case):
+                found = self._reinstated(**options)
+                self.assertNotIn("old", found)
+                self.assertNotIn("boudy", found)
 
     def test_territory_exchange_across_a_department_boundary(self) -> None:
         for last, expected in (("Mouais", True), ("Commune nouvelle", False)):

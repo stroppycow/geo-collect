@@ -303,6 +303,14 @@ candidate derivation and provenance:
   later contour is copied back to each of them, always marked
   `approximation=true`: the COG does not describe the exchanged area. Events
   creating or removing a commune stay in review.
+- **Re-established commune (`reinstated_commune`, `cog_reinstated_commune`)**:
+  last resort of step 16, once the previous rules found nothing more. A commune
+  absorbed then re-established takes back its later contour, always marked
+  `approximation=true`; continuity then carries it through earlier renamings.
+  The INSEE code must be the same, the name too — up to a complement such as
+  "Pretz" → "Pretz-en-Argonne", but not "Nonsard" → "Nonsard-Lamarche" — and
+  the commune must come out of the entity that had absorbed it, which excludes
+  codes reassigned to an unrelated commune.
 - **R6 — department–commune union (`department_commune_union`,
   `cog_department_commune_union`)**: historical metropolitan department rows
   that R0–R5 could not settle derive their contour from the union of their
@@ -322,7 +330,12 @@ For countries, territories and overseas collectivities, a sourced partition
 candidates is accepted when OpenHistoricalMap confirms it: at least one fuzzy
 candidate with a known start covers its whole period, and all of those that do
 overlap it by at least 97% (`INDEPENDENT_AGREEMENT_IOU`). Partitions carrying a
-reservation (`needs_review`) always go to a human.
+reservation (`needs_review`) always go to a human, unless that human already
+decided: the `validee` decisions of the former-colonies and foreign-territories
+review sidecars are read back (`validated` column of the partitions, candidate
+status `validated`) and win over review-grade alternatives. A decision is bound
+to `code|start_date`: when the contour of a validated row changes, remove its
+decision from the sidecar.
 
 The rules use only qualified, same-type events and never use an ambiguous
 candidate as a source. R1–R3 are iterated to a fixed point inside step 16,

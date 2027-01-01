@@ -4,8 +4,8 @@ and ``territoires`` registries of the COG, 508 rows, 1943-01-01 → present).
 The COG ``pays`` and ``territoires`` registries list the foreign countries
 and territories referenced by the INSEE nomenclature (343 ``pays`` rows +
 165 ``territoires`` rows, unchanged since step 01). This step builds an
-**approximate, documented** contour for each of the 406 rows that carry a
-geometry source in the curated spec — the 102 ``none`` rows (no reliable
+**approximate, documented** contour for each of the 404 rows that carry a
+geometry source in the curated spec — the 104 ``none`` rows (no reliable
 source found) stay without geometry. The contours are a **standalone
 deliverable** (the partition ``pays_et_territoires_etrangers_1943_current``):
 unlike the Morocco / Tunisia / Algeria / former-colonies partitions, they are
@@ -25,17 +25,17 @@ The step is **data-driven** from the curated spec
 row: identity, family, territory, builder and builder parameters, source,
 confidence, review flag, approximation notes). Five builders:
 
-- ``geoboundaries_adm0`` (209 rows) — the current geoBoundaries ADM0 boundary
+- ``geoboundaries_adm0`` (211 rows) — the current geoBoundaries ADM0 boundary
   as-is (the step-10 tables; the border is unchanged for the current
   countries), no computation;
-- ``cshapes_span`` (178 rows) — the CShapes 2.1 historical span of the entity
-  (frozen asset ``cshapes_spans.geojson``, 125 spans shared by the 178 rows:
+- ``cshapes_span`` (175 rows) — the CShapes 2.1 historical span of the entity
+  (frozen asset ``cshapes_spans.geojson``, 125 spans shared by the 175 rows:
   several registry rows reuse the same span);
 - ``ohm_relation`` (16 rows) — the OpenHistoricalMap relation geometry
   (frozen asset ``ohm_relations.geojson``, full resolution, the Borneo 1946
   union is pre-computed at freeze time);
-- ``osm_relation`` (2 rows) — the OpenStreetMap relation geometry (same
-  asset, ``geometry_source`` ``osm``: the HK SAR 913110 and Samoa 1872673 —
+- ``osm_relation`` (1 row) — the OpenStreetMap relation geometry (same
+  asset, ``geometry_source`` ``osm``: the HK SAR 913110 —
   honesty over unifying: an OSM relation is not an OHM one);
 - ``curated`` (1 row) — the OSM contour validated in the chain: the Île des
   Faisans (99162) reuses the geometry of the chain row 981
@@ -76,7 +76,7 @@ from typing import Any
 import duckdb
 
 from ..acquisition.suppliers.geoboundaries.requests import geoboundaries_registry_key
-from ..contours.validation import write_partition_gates
+from ..contours.validation import read_validated_entities, write_partition_gates
 from ..metadata import (
     BooleanColumnDataType,
     DateColumnDataType,
@@ -102,6 +102,7 @@ OUTPUT_BASENAME = "pays_et_territoires_etrangers_1943_current"
 
 CURATED_DIR_RELPATH = Path("config/external/foreign_territories")
 ENTITES_FILENAME = "entites.csv"
+REVIEW_FILENAME = "foreign_territories_review.json"
 
 # The two frozen curated assets (committed, full resolution).
 CSHAPES_SPANS_FILENAME = "cshapes_spans.geojson"
@@ -133,6 +134,7 @@ OUTPUT_COLNAMES = [
     StringColumnDataType(name="geometry_source"),
     StringColumnDataType(name="confiance"),
     BooleanColumnDataType(name="needs_review"),
+    BooleanColumnDataType(name="validated"),
     StringColumnDataType(name="notes"),
     GeometryColumnDataType(name="geometry"),
 ]
@@ -168,7 +170,7 @@ BUILDER_METHODS: dict[str, str] = {
     ),
     "osm_relation": (
         "géométrie de la relation OpenStreetMap gelée (même asset, "
-        "``geometry_source`` ``osm``) — HK RAS 913110 et Samoa 1872673 "
+        "``geometry_source`` ``osm``) — HK RAS 913110 "
         "(honnêteté plutôt qu'unification : une relation OSM n'est pas OHM)"
     ),
     "curated": (
@@ -178,7 +180,7 @@ BUILDER_METHODS: dict[str, str] = {
     ),
     "none": (
         "aucune source de contour fiable trouvée — la ligne reste sans "
-        "géométrie (102 lignes : groupements coloniaux, créances "
+        "géométrie (104 lignes : groupements coloniaux, créances "
         "antarktiques, etc.)"
     ),
 }
@@ -190,12 +192,12 @@ RAPPORT_SOURCES: tuple[tuple[str, str, str], ...] = (
             "geoBoundaries (étape 10 ``download_geoboundaries_data``) — "
             "ADM0 des 207 pays"
         ),
-        "contours actuels (copies, 209 lignes)",
+        "contours actuels (copies et parties, 211 lignes)",
         "ODbL",
     ),
     (
         "CShapes 2.1 (asset gelé ``cshapes_spans.geojson``, 125 spans)",
-        "spans historiques (178 lignes)",
+        "spans historiques (175 lignes)",
         "CC BY-NC-SA 4.0 — citation Schvitz et al. 2022",
     ),
     (
@@ -205,10 +207,13 @@ RAPPORT_SOURCES: tuple[tuple[str, str, str], ...] = (
     ),
     (
         (
-            "OpenStreetMap (relations 913110 HK RAS et 1872673 Samoa ; "
-            "contour chaîne 981 Île des Faisans)"
+            "OpenStreetMap (relation 913110 HK RAS ; pays historiques 20275184 "
+            "et 20275186 ; traits de côte ; contour chaîne 981 Île des Faisans)"
         ),
-        "HK RAS, Samoa indépendante, Île des Faisans",
+        (
+            "HK RAS, Bohême et Moravie, rognage aux terres de Saint-Martin et des "
+            "Chagos, Île des Faisans"
+        ),
         "ODbL © OpenStreetMap contributors",
     ),
     (
@@ -409,6 +414,9 @@ class _BuildContext:
     curated_geom: str | None = None
     """GeoJSON of the chain row 981 (the ``curated`` builder source); ``None``
     when the chain table or the row is missing (the entity skips)."""
+
+    validated_keys: frozenset[str] = frozenset()
+    """``code|start_date`` keys validated by a human in the review IHM."""
 
     identity_available: bool = False
     """The identity registries (``insee_pays`` / ``insee_territoire``) are
@@ -658,6 +666,27 @@ def _require_asset(context: _BuildContext, entity: ForeignTerritoryEntity) -> st
     return table
 
 
+def _parts_within_sql(source_sql: str, entity: ForeignTerritoryEntity) -> str:
+    """Keep the parts of a country lying entirely in the listed extents.
+
+    Used when the COG row is only an outlying part of a country (Ceuta and
+    Melilla, the Azores and Madeira, eastern Thrace).  ``emprises`` lists
+    ``[west, south, east, north]`` boxes and ``aire_min_km2`` optionally drops
+    the smaller islets.
+    """
+    boxes = " OR ".join(
+        f"(ST_XMin(p) >= {float(w)} AND ST_YMin(p) >= {float(s)} "
+        f"AND ST_XMax(p) <= {float(e)} AND ST_YMax(p) <= {float(n)})"
+        for w, s, e, n in entity.parametres["emprises"]
+    )
+    minimum = float(entity.parametres.get("aire_min_km2", 0))
+    return f"""
+        SELECT ST_Union_Agg(p) AS g
+        FROM (SELECT UNNEST(ST_Dump(g)).geom AS p FROM ({source_sql}))
+        WHERE ({boxes}) AND ST_Area_Spheroid(p) >= {minimum} * 1e6
+    """
+
+
 def _build_entity_geometry(
     con: duckdb.DuckDBPyConnection,
     entity: ForeignTerritoryEntity,
@@ -683,6 +712,8 @@ def _build_entity_geometry(
                 "geoBoundaries non enregistrée ou fichier manquant)"
             )
         sql = f"SELECT g FROM ft_adm0 WHERE iso3 = {_sql_literal(entity.iso3)}"
+        if entity.parametres.get("emprises"):
+            sql = _parts_within_sql(sql, entity)
 
     elif builder == "cshapes_span":
         table = _require_asset(context, entity)
@@ -691,7 +722,12 @@ def _build_entity_geometry(
             con, f"SELECT count(*) FROM {table} WHERE cle = {_sql_literal(cle)}"
         )[0]:
             raise _EntitySkip(f"clé CShapes « {cle} » absente de l'asset")
-        sql = f"SELECT g FROM {table} WHERE cle = {_sql_literal(cle)}"
+        # A few CShapes spans self-touch; the repaired copy covers the same area.
+        sql = f"""
+            SELECT CASE WHEN ST_IsValid(g) THEN g
+                   ELSE ST_CollectionExtract(ST_MakeValid(g), 3) END AS g
+            FROM {table} WHERE cle = {_sql_literal(cle)}
+        """
 
     elif builder in ("ohm_relation", "osm_relation"):
         table = _require_asset(context, entity)
@@ -761,6 +797,7 @@ def _write_partition_parquet(
     con: duckdb.DuckDBPyConnection,
     output_dir: Path,
     results: list[_EntityResult],
+    validated_keys: frozenset[str],
 ) -> Path:
     """Write ``<OUTPUT_BASENAME>.parquet`` (GeoParquet): the written rows
     (identity + provenance + geometry), ordered by (code, start date)."""
@@ -778,6 +815,7 @@ def _write_partition_parquet(
             geometry_source VARCHAR,
             confiance VARCHAR,
             needs_review BOOLEAN,
+            validated BOOLEAN,
             notes VARCHAR,
             geometry GEOMETRY
         )
@@ -797,6 +835,7 @@ def _write_partition_parquet(
             result.entity.geometry_source,
             result.entity.confiance,
             result.entity.needs_review,
+            result.entity.cog_key in validated_keys,
             result.entity.notes,
             result.geojson,
         )
@@ -806,7 +845,7 @@ def _write_partition_parquet(
     con.executemany(
         """
         INSERT INTO ft_out
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ST_SetCRS(ST_GeomFromGeoJSON(?), ?))
         """,
         [row + (EXCHANGE_CRS,) for row in rows],
@@ -944,9 +983,9 @@ def _write_rapport(
         "",
         (
             "Étape 15 de `geo_data_collector`. Contours **approximatifs mais "
-            "documentés** (jamais inventés) des 406 lignes des registres COG "
+            "documentés** (jamais inventés) des 404 lignes des registres COG "
             "``pays`` et ``territoires`` qui ont une source de contour dans "
-            "la spec curée — les 102 lignes ``none`` (aucune source fiable) "
+            "la spec curée — les 104 lignes ``none`` (aucune source fiable) "
             "restent sans géométrie. Chaque entité porte sa source "
             "(``geometry_source``), sa confiance et son drapeau "
             "``needs_review``. Le livrable est **autonome** : il fournit des "
@@ -1100,7 +1139,10 @@ def foreign_territories_geometries(
     entities = _read_entities(curated)
 
     # Soft inputs (a missing one skips the entities that need it).
-    context = _BuildContext(asset_tables={})
+    context = _BuildContext(
+        asset_tables={},
+        validated_keys=frozenset(read_validated_entities(curated / REVIEW_FILENAME)),
+    )
     context.identity_available = _load_chain_identity(
         duckdb_connection, current_stored_data
     )
@@ -1168,7 +1210,9 @@ def foreign_territories_geometries(
 
     # Outputs (the partition first; the registry is added last, atomically).
     output_dir.mkdir(parents=True, exist_ok=True)
-    partition_path = _write_partition_parquet(duckdb_connection, output_dir, results)
+    partition_path = _write_partition_parquet(
+        duckdb_connection, output_dir, results, context.validated_keys
+    )
     _write_partition_geojson(output_dir, results)
     _write_coverage_report(output_dir, results)
     write_partition_gates(
