@@ -40,6 +40,8 @@ RULE_CADASTRE_PARTITION = "cadastre_partition"
 RULE_DEPARTMENT_COMMUNE_UNION = "department_commune_union"
 RULE_TERRITORY_EXCHANGE = "territory_exchange"
 RULE_REINSTATED_COMMUNE = "reinstated_commune"
+RULE_SHARED_TERRITORY = "shared_territory"
+SHARED_TERRITORY_METHOD = "cog_shared_territory"
 
 # Words opening a toponymic complement ("Pretz" -> "Pretz-en-Argonne").  Any
 # other addition may name a second commune ("Nonsard" -> "Nonsard-Lamarche").
@@ -76,6 +78,10 @@ DERIVED_MATCH_METHODS = frozenset(
         # A commune absorbed then re-established: its later contour is copied
         # back as an approximation of the one it had before the absorption.
         "cog_reinstated_commune",
+        # Communes before a many-to-many event that split a suppressed commune
+        # or created one from parts of its neighbours: an estimate that
+        # conserves the territory, produced by step 09b only.
+        SHARED_TERRITORY_METHOD,
         # Rule R6: union of the resolved member-commune contours of a
         # historical metropolitan department row (COG ``parent_uri``
         # membership completed through the commune successor frontier).
@@ -93,6 +99,9 @@ DEDUCTION_EVIDENCE_METHODS = frozenset(
 
 # Step-09 method carrying the Admin Express associated/delegated contour.
 ASSOCIATED_EVIDENCE_METHOD = "adminexpress_associated_exact"
+# Derivation of an associated contour already completed by step 09 with the
+# communes its entity had absorbed.
+COMPLETED_ASSOCIATED_DERIVATION = "adminexpress_associated_with_absorbed_communes"
 
 # Two rule geometries are considered equivalent when their symmetric
 # difference is at most this fraction of their union (rule-consistency check,
@@ -326,6 +335,105 @@ def _same_communes(
     )
 
 
+def absorbed_communes(catalog: EntityCatalog) -> dict[str, frozenset[str]]:
+    """INSEE codes each commune row had absorbed and still holds.
+
+    A commune split later keeps, under its own code, what it absorbed minus
+    the communes re-established by the split; the detached communes inherit
+    nothing.
+    """
+
+    origins = {
+        row["entity_key"]: event
+        for event in _event_groups(catalog)
+        for row in event.starting
+        if row.get("entity_type") == "communes"
+    }
+    known: dict[str, frozenset[str]] = {}
+
+    def visit(row: Mapping[str, Any], trail: frozenset[str]) -> frozenset[str]:
+        key = str(row["entity_key"])
+        if key in known:
+            return known[key]
+        event = origins.get(key)
+        if event is None or key in trail:
+            return frozenset()
+        trail = trail | {key}
+        code = row.get("insee_code")
+        codes: set[str] = set()
+        if event.operation == "fusion":
+            for old in event.ending:
+                codes.update(visit(old, trail))
+                codes.add(str(old.get("insee_code")))
+        elif event.operation in {"continuity", "renaming"}:
+            codes.update(visit(event.ending[0], trail))
+        else:
+            # Exchange or division: only the row keeping the code inherits.
+            for old in event.ending:
+                if old.get("insee_code") == code:
+                    codes.update(visit(old, trail))
+            codes -= {str(new.get("insee_code")) for new in event.starting}
+        known[key] = frozenset(codes - {str(code)})
+        return known[key]
+
+    for event in {event.uri: event for event in origins.values()}.values():
+        for row in event.starting:
+            visit(row, frozenset())
+    return {key: codes for key, codes in known.items() if codes}
+
+
+@dataclass(frozen=True)
+class SharedTerritoryEvent:
+    """Many-to-many commune event whose only change is a known exchange.
+
+    Either ``suppressed`` communes were shared between ``kept`` ones, or
+    ``created`` communes were taken from them; never both.  ``kept`` pairs the
+    rows before and after the event, by INSEE code.
+    """
+
+    uri: str
+    ending: tuple[dict[str, Any], ...]
+    starting: tuple[dict[str, Any], ...]
+    kept: tuple[tuple[dict[str, Any], dict[str, Any]], ...]
+    suppressed: tuple[dict[str, Any], ...]
+    created: tuple[dict[str, Any], ...]
+
+
+def shared_territory_events(catalog: EntityCatalog) -> list[SharedTerritoryEvent]:
+    """List the many-to-many commune events that can be estimated."""
+
+    sides: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = defaultdict(
+        lambda: ([], [])
+    )
+    for row in sorted(catalog.rows, key=lambda row: str(row["entity_key"])):
+        for index, field in enumerate(("end_event_uri", "start_event_uri")):
+            if not _missing(row.get(field)):
+                sides[str(row[field])][index].append(row)
+    result = []
+    for uri, (ending, starting) in sorted(sides.items()):
+        if len(ending) < 2 or len(starting) < 2:
+            continue
+        if any(
+            row.get("entity_type") != "communes" or not row.get("insee_code")
+            for row in (*ending, *starting)
+        ):
+            continue
+        before = {str(row["insee_code"]): row for row in ending}
+        after = {str(row["insee_code"]): row for row in starting}
+        if len(before) != len(ending) or len(after) != len(starting):
+            continue
+        kept = tuple((before[c], after[c]) for c in sorted(before.keys() & after.keys()))
+        suppressed = tuple(before[c] for c in sorted(before.keys() - after.keys()))
+        created = tuple(after[c] for c in sorted(after.keys() - before.keys()))
+        if kept and bool(suppressed) != bool(created):
+            result.append(
+                SharedTerritoryEvent(
+                    uri, tuple(ending), tuple(starting), kept, suppressed, created
+                )
+            )
+    return result
+
+
 def _ambiguous_keys(catalog: EntityCatalog) -> set[str]:
     """Return rows whose identity is ambiguous (duplicate URI or entity key).
 
@@ -552,11 +660,34 @@ def plan_historical_deductions(
         if candidate is not None and candidate.get("entity_key") == entity_key:
             known[entity_key] = candidate
 
+    associated_by_key: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for candidate in candidates:
+        if candidate.get("match_method") == ASSOCIATED_EVIDENCE_METHOD:
+            associated_by_key[str(candidate.get("entity_key"))].append(candidate)
+
     events = _event_groups(catalog)
     blocked_keys = _ambiguous_keys(catalog) | _cyclic_keys(events)
     blocked_targets_set = set(blocked_targets)
     seen = set(attempted)
     specs: list[DeductionSpec] = []
+    absorbed = absorbed_communes(catalog)
+
+    def associated_evidence(entity_key: str) -> list[Mapping[str, Any]]:
+        return [
+            candidate
+            for candidate in associated_by_key.get(entity_key, ())
+            if candidate.get("geometry_present", True) is True
+            and candidate.get("geometry_valid") is not False
+            and candidate.get("status") not in {"incomplete", "invalid"}
+        ]
+
+    def only_former_seat(entity_key: str, evidence: list[Mapping[str, Any]]) -> bool:
+        # Admin Express keeps the associated contour of the seat alone when
+        # the commune had absorbed others and step 09 could not complete it.
+        return entity_key in absorbed and any(
+            candidate.get("derivation") != COMPLETED_ASSOCIATED_DERIVATION
+            for candidate in evidence
+        )
 
     def add(
         event: _Event,
@@ -677,21 +808,30 @@ def plan_historical_deductions(
                     # determines that predecessor without human review.  The
                     # spatial preconditions (valid polygon covered by the
                     # terminal contour) are re-checked when the spec applies.
+                    # Exception: a predecessor that had absorbed communes may
+                    # only have the contour of its former seat.  When it is
+                    # the only one, rule R2 gives it the whole remainder once
+                    # its siblings are known.
+                    evidence_by_key = {key: associated_evidence(key) for key in missing}
+                    seats = [
+                        key
+                        for key, evidence in evidence_by_key.items()
+                        if only_former_seat(key, evidence)
+                    ]
+                    left_to_difference = (
+                        set(seats)
+                        if len(seats) == 1
+                        and all(
+                            len(evidence) == 1 and key not in blocked_targets_set
+                            for key, evidence in evidence_by_key.items()
+                        )
+                        else set()
+                    )
                     for old in event.ending:
                         old_key = old["entity_key"]
-                        if old_key in known:
+                        if old_key in known or old_key in left_to_difference:
                             continue
-                        evidence: list[Mapping[str, Any]] = [
-                            candidate
-                            for candidate in candidates
-                            if candidate.get("entity_key") == old_key
-                            and candidate.get("match_method")
-                            == ASSOCIATED_EVIDENCE_METHOD
-                            and candidate.get("geometry_present", True) is True
-                            and candidate.get("geometry_valid") is not False
-                            and candidate.get("status")
-                            not in {"incomplete", "invalid"}
-                        ]
+                        evidence = evidence_by_key[old_key]
                         if len(evidence) == 1:
                             add(
                                 event,

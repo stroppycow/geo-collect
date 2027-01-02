@@ -11,6 +11,12 @@ laposte:
   connect_timeout: 20
   read_timeout: 25
 wikidata:
+  # Coordinates of the French communes by INSEE code (CC0), former communes
+  # included: they locate the seats OpenStreetMap does not find by name. One
+  # request for the whole country; Wikidata has no dated release, so keep the
+  # exported response to reproduce a run.
+  enabled: true
+  min_rows: 30000
   endpoint_url: "https://query.wikidata.org/sparql"
   backoff_factor: 0.5
   max_retries: 5

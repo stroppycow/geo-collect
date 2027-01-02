@@ -47,6 +47,7 @@ from .processings.recursive_commune_contours import build_recursive_commune_cont
 from .processings.tunisia_protectorate_geometries import (
     tunisia_protectorate_geometries,
 )
+from .processings.wikidata_places import WikidataPlaces
 from .utils.duckdb import init_duckdb_connection
 from .utils.logging import configure_logging
 from .utils.offline import (
@@ -78,6 +79,7 @@ _KNOWN_OFFLINE_SOURCES = (
     "openhistoricalmap",
     "geoboundaries",
     "cadastre",
+    "wikidata",
 )
 
 
@@ -580,6 +582,18 @@ def collect_geo_data(
             ),
             offline="cadastre" in active_offline_sources,
         )
+    wikidata_places: WikidataPlaces | None = None
+    if acquisition_config.wikidata.enabled:
+        wikidata_places = WikidataPlaces(
+            acquisition_config.wikidata,
+            working_directory_path / SOURCE_STEP_RAW_DIRS["wikidata"],
+            supplied_dir=(
+                _resolve_offline_raw_dir(offline_data_directory_path, "wikidata")
+                if offline_data_directory_path is not None
+                else None
+            ),
+            offline="wikidata" in active_offline_sources,
+        )
 
     try:
         build_french_commune_candidates(
@@ -596,6 +610,7 @@ def collect_geo_data(
             qlever_offline_raw_dir=qlever_offline_raw_dir,
             retry_failed_errors=overpass_retry_failed,
             cadastre_sections=cadastre_sections,
+            wikidata_places=wikidata_places,
         )
     except Exception as e:
         _close_duckdb_connection(duckdb_connection)
@@ -704,6 +719,7 @@ def collect_geo_data(
             rules_version=contour_rules_version,
             previous_manifest=previous_manifest,
             cadastre_sections=cadastre_sections,
+            wikidata_places=wikidata_places,
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"Failed to build recursive commune contours: {e}")

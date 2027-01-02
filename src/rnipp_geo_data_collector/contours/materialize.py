@@ -18,6 +18,7 @@ from ..metadata import (
     InfoCurrentStoredData,
     StringColumnDataType,
 )
+from .coherence import withhold_incoherent_contours
 from .deduction import DERIVED_SOURCE, completed_event_uris
 from .entities import (
     CHAIN_REGISTRY_KEYS,
@@ -405,7 +406,7 @@ def _cache_hashes(working_directory: Path) -> dict[str, str]:
         "09_processing",
         "10_processing",
     ):
-        for name in ("raw", "raw_cadastre"):
+        for name in ("raw", "raw_cadastre", "raw_wikidata"):
             raw_dir = working_directory / step / name
             if not raw_dir.is_dir():
                 continue
@@ -469,6 +470,9 @@ def materialize_validated_contours(
         decisions=decisions,
         rules_version=rules_version,
         previous_candidate_hashes=previous_candidate_hashes,
+    )
+    computation = withhold_incoherent_contours(
+        duckdb_connection, catalog, computation
     )
     # Recompute current graph findings without review clones or automatic
     # deductions: neither may make its own successor frontier look complete.

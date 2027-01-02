@@ -26,6 +26,7 @@ from .suppliers.laposte.config import (
 from .suppliers.openhistoricalmap.config import OpenHistoricalMapSupplierConfig
 from .suppliers.overpass.config import OverpassSupplierConfig
 from .suppliers.qlever.config import QleverSupplierConfig
+from .suppliers.wikidata.config import WikidataSupplierConfig
 
 
 def _load_config_data(file_path: Path) -> dict:
@@ -73,6 +74,7 @@ class AcquisitionConfig(BaseSettings):
     openhistoricalmap: OpenHistoricalMapSupplierConfig = OpenHistoricalMapSupplierConfig()
     geoboundaries: GeoBoundariesSupplierConfig = GeoBoundariesSupplierConfig()
     cadastre: CadastreSupplierConfig = CadastreSupplierConfig()
+    wikidata: WikidataSupplierConfig = WikidataSupplierConfig()
 
     model_config = SettingsConfigDict(
         env_prefix="GEOCOLLECT_",

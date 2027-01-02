@@ -25,11 +25,13 @@ from ..metadata import (
     InfoCurrentStoredData,
     StringColumnDataType,
 )
+from .coherence import withhold_incoherent_contours
 from .deduction import (
     DEDUCTION_EVIDENCE_METHODS,
     DEPARTMENT_COMMUNE_UNION_METHOD,
     DERIVED_MATCH_METHODS,
     DERIVED_SOURCE,
+    _event_groups,
     apply_historical_deductions,
     department_commune_union_targets,
     plan_department_commune_unions,
@@ -809,6 +811,7 @@ def _partition_join(
         e.registry_key IN ({keys})
         AND e.insee_code = p.insee_code
         AND e.start_date >= p.start_date
+        AND (p.end_date IS NULL OR e.start_date < p.end_date)
         AND (e.end_date IS NULL OR e.end_date <= p.end_date)
     """
 
@@ -855,6 +858,42 @@ def _partition_quality_snapshot(registry_key: str, path: Path) -> str | None:
     )
 
 
+def held_partition_codes(catalog: EntityCatalog) -> dict[str, set[str]]:
+    """Communes whose territory later formed several, with all their codes.
+
+    A protectorate partition has one cell per INSEE code for its whole period.
+    Before a commune was divided, its contour is the union of its cell and of
+    the cells of the communes created from it.
+    """
+
+    next_event = {
+        row["entity_key"]: event
+        for event in _event_groups(catalog)
+        for row in event.ending
+        if row.get("entity_type") == "communes"
+    }
+
+    def visit(row: Mapping[str, Any], trail: frozenset[str]) -> set[str]:
+        key = str(row["entity_key"])
+        code = str(row.get("insee_code"))
+        event = next_event.get(key)
+        if event is None or key in trail:
+            return {code}
+        if event.operation == "division" or (
+            event.operation == "continuity"
+            and event.starting[0].get("insee_code") == row.get("insee_code")
+        ):
+            return {code}.union(*(visit(new, trail | {key}) for new in event.starting))
+        return {code}
+
+    held = {
+        str(row["entity_key"]): visit(row, frozenset())
+        for event in next_event.values()
+        for row in event.ending
+    }
+    return {key: codes for key, codes in held.items() if len(codes) > 1}
+
+
 def _ingest_partition(
     connection: duckdb.DuckDBPyConnection,
     *,
@@ -865,6 +904,11 @@ def _ingest_partition(
     unassigned: bool = False,
 ) -> None:
     """Normalize one existing approximation partition into candidates."""
+
+    connection.execute(
+        "CREATE TEMPORARY TABLE IF NOT EXISTS partition_held_codes "
+        "(entity_key VARCHAR, insee_code VARCHAR)"
+    )
 
     snapshot = file_hash(path)
     quality_snapshot = _partition_quality_snapshot(registry_key, path)
@@ -900,12 +944,28 @@ def _ingest_partition(
             e.entity_type,
             e.cog_row_hash
         """
-        join_clause = f"JOIN cog_entities e ON {join}"
+        join_clause = f"""JOIN cog_entities e ON {join}
+        LEFT JOIN held_cells h ON h.entity_key = e.entity_key"""
         where_clause = ""
         review_key = "e.entity_key"
     family_type = "p.famille" if foreign else "'unknown'"
+    # Only the one-cell-per-code partitions need the later communes added.
+    geometry = "CAST(p.geometry AS GEOMETRY('OGC:CRS84'))"
+    derivation = "COALESCE(p.geometry_source, 'external_partition') || ':partition'"
+    held_cells = ""
+    if not unassigned:
+        held_cells = f"""held_cells AS (
+        SELECT c.entity_key, CAST(ST_CollectionExtract(ST_Union_Agg(q.geometry), 3)
+            AS GEOMETRY('OGC:CRS84')) AS geometry
+        FROM partition_held_codes c
+        JOIN read_parquet('{_sql_path(path)}') q ON q.insee_code = c.insee_code
+        WHERE {str(not foreign and 'insee_communes' in target_keys).lower()}
+        GROUP BY c.entity_key
+    ), """
+        geometry = f"COALESCE(h.geometry, {geometry})"
+        derivation += " || CASE WHEN h.geometry IS NULL THEN '' ELSE ':with_later_communes' END"
     select_sql = f"""
-    WITH raw AS (
+    WITH {held_cells}raw AS (
         SELECT
             {entity_select},
             p.insee_code AS source_entity_key,
@@ -915,9 +975,9 @@ def _ingest_partition(
             '{match_method}' AS match_method,
             0.5 AS match_score,
             CASE {validated}WHEN p.needs_review THEN 'needs_review' ELSE 'proposed' END AS status,
-            CAST(p.geometry AS GEOMETRY('OGC:CRS84')) AS geometry,
-            sha256(ST_AsBinary(CAST(p.geometry AS GEOMETRY('OGC:CRS84')))) AS geometry_hash,
-            COALESCE(p.geometry_source, 'external_partition') || ':partition' AS derivation,
+            {geometry} AS geometry,
+            sha256(ST_AsBinary({geometry})) AS geometry_hash,
+            {derivation} AS derivation,
             CAST(NULL AS VARCHAR) AS graph_path,
             {review_key} AS review_key,
             '{candidate_snapshot}' AS source_snapshot,
@@ -972,7 +1032,18 @@ def _ingest_partition(
 def _ingest_partitions(
     connection: duckdb.DuckDBPyConnection,
     current_stored_data: InfoCurrentStoredData,
+    catalog: EntityCatalog | None = None,
 ) -> None:
+    held = held_partition_codes(catalog) if catalog is not None else {}
+    connection.execute(
+        "CREATE OR REPLACE TEMPORARY TABLE partition_held_codes "
+        "(entity_key VARCHAR, insee_code VARCHAR)"
+    )
+    if held:
+        connection.executemany(
+            "INSERT INTO partition_held_codes VALUES (?, ?)",
+            [(key, code) for key, codes in sorted(held.items()) for code in sorted(codes)],
+        )
     partitions = (
         ("morocco_protectorate_1943_1956", ("insee_communes", "insee_collectivites_outremer"), False),
         ("tunisia_protectorate_1943_1956", ("insee_communes", "insee_collectivites_outremer"), False),
@@ -1309,15 +1380,23 @@ def _derivation_blocked_targets(
     Entities listed in ``exempt`` are rule R6 targets: competing review-grade
     direct candidates (fuzzy, graph clones, ambiguous evidence) no longer
     block their deduction planning, because the deterministic department
-    union supersedes them at acceptance time.  Explicit human decisions still
-    block every entity, exempt or not.
+    union supersedes them at acceptance time.  A human acceptance still blocks
+    every entity, exempt or not, as long as the accepted candidate is there:
+    when a rule produced it, the rule must run again to produce it.  A
+    rejection only discards its own candidate: the reviewer found no right
+    contour, which a rule may provide.
     """
 
+    candidate_info = list(candidate_info)
+    # ``None``: a decision on the entity as a whole.
+    present = {None, *(c.get("candidate_id") for c in candidate_info)}
     rows = {row["entity_key"]: row for row in catalog.rows}
     decision_uris = {
         decision.get("entity_uri")
         for decision in decisions
         if decision.get("entity_uri") is not None
+        and decision.get("decision") != "reject"
+        and decision.get("candidate_id") in present
     }
     blocked = {
         key for key, row in rows.items() if row.get("entity_uri") in decision_uris
@@ -1390,7 +1469,7 @@ def resolve_contour_candidates(
         current_stored_data,
         "contour_candidates_recursive_voronoi",
     )
-    _ingest_partitions(duckdb_connection, current_stored_data)
+    _ingest_partitions(duckdb_connection, current_stored_data, catalog)
     # Canonicalize before validating: the canonicalization fills the
     # geometry hashes the geometry-checks cache is keyed by, so the
     # validation reads the checks instead of recomputing ST_IsValid on the
@@ -1529,6 +1608,9 @@ def resolve_contour_candidates(
         rules_version=rules_version,
         previous_candidate_hashes=previous_candidate_hashes,
         check_missing_decisions=False,
+    )
+    computation = withhold_incoherent_contours(
+        duckdb_connection, catalog, computation
     )
     output_paths = write_assignment_tables(
         duckdb_connection, current_stored_data, output_dir, computation

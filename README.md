@@ -229,6 +229,7 @@ Offline mode works **per source**. Six sources are concerned:
 | `openhistoricalmap` | 09 — OHM candidates | `<directory>/openhistoricalmap/` (JSON responses and manifests) |
 | `geoboundaries` | 10 — geoBoundaries download | `<directory>/geoboundaries/` (the GeoJSON files of the configured countries — today 200+ releases) |
 | `cadastre` | 09 — former-commune contours | `<directory>/cadastre/` (one Etalab section file per commune; always read cache-first, a missing file only falls back to Voronoi) |
+| `wikidata` | 09 — seats of former communes | `<directory>/wikidata/wikidata-communes.csv` (one response for all communes, always read cache-first; without it the seats unknown to OSM stay unlocated) |
 
 Two activation modes, **mutually exclusive**:
 
@@ -300,6 +301,9 @@ raw-data/
 ├── cadastre/                           # Etalab cadastre sections (optional)
 │   ├── cadastre-<release>-<insee>-sections.json.gz
 │   └── cadastre-<release>-<insee>-sections.manifest.json
+├── wikidata/                           # coordinates by INSEE code (optional)
+│   ├── wikidata-communes.csv
+│   └── wikidata-communes.manifest.json
 └── derived/                            # run-derived caches (optional)
     └── contours/
         └── geometry_checks/            # versioned geometry-check metadata
@@ -684,7 +688,7 @@ Code structure:
 src/rnipp_geo_data_collector/
 ├── cli.py            # Typer interface
 ├── main.py           # Pipeline orchestration
-├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries, cadastre)
+├── acquisition/      # Suppliers (insee, laposte, adminexpress, overpass, openhistoricalmap, geoboundaries, cadastre, wikidata)
 │   └── suppliers/    #   Requests + quality checks per source
 ├── processings/      # The 14 pipeline steps
 ├── graph/            # Event graph (igraph)

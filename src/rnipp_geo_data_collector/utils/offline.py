@@ -20,6 +20,7 @@ SOURCE_STEP_RAW_DIRS = {
     "openhistoricalmap": "09_processing/raw",
     "geoboundaries": "10_processing/raw",
     "cadastre": "09_processing/raw_cadastre",
+    "wikidata": "09_processing/raw_wikidata",
 }
 
 # Derived, content-addressed caches produced during a run (geometry checks,

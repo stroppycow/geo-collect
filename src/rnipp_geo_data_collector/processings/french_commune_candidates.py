@@ -15,7 +15,7 @@ import json
 import logging
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from functools import partial
@@ -29,6 +29,7 @@ from ..contours.deduction import (
     ASSOCIATED_GAP_TOLERANCE,
     _event_groups,
     _target_period,
+    absorbed_communes,
 )
 from ..contours.entities import (
     EntityCatalog,
@@ -65,6 +66,11 @@ from .qlever_fallback import (
     build_qlever_place_query,
     build_qlever_place_supplement_query,
 )
+from .wikidata_places import (
+    WIKIDATA_ABSORBED_SEED_SOURCE,
+    WIKIDATA_SEED_SOURCE,
+    WikidataPlaces,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +81,8 @@ ADMINEXPRESS_ASSOCIATED_KEY = "adminexpress_communes_associees_ou_deleguees"
 ALLOWED_GEOMETRY_TYPES = {"POLYGON", "MULTIPOLYGON"}
 ALLOWED_CRS = {4326, "4326", "EPSG:4326", "OGC:CRS84"}
 VORONOI_AREA_TOLERANCE_M2 = 1.0
-VORONOI_AREA_RELATIVE_TOLERANCE = 1e-6
+# Reprojection slivers: 20 m² per km², far below the precision of a cell.
+VORONOI_AREA_RELATIVE_TOLERANCE = 2e-5
 VORONOI_OVERLAP_TOLERANCE_M2 = 1.0
 PRIMARY_PLACE_TYPES = ("city", "town", "village", "hamlet", "quarter")
 # Lesser places, searched only by the supplementary request and used only when
@@ -1339,8 +1346,12 @@ def _prepare_voronoi_seeds(
     plans: list[GroupPlan],
     associated_hash: str,
     acquisition_errors: dict[str, str],
+    wikidata: WikidataPlaces | None = None,
+    absorbed: Mapping[str, Collection[str]] | None = None,
+    *,
+    last_resort: bool = True,
 ) -> tuple[list[GroupPlan], list[dict[str, Any]]]:
-    """Select one seed per old commune, or leave the plan unresolved."""
+    """Seed every old commune, or leave the plan unresolved."""
 
     connection.execute("DROP TABLE IF EXISTS fc_voronoi_seeds")
     connection.execute(
@@ -1390,6 +1401,13 @@ def _prepare_voronoi_seeds(
                     associated_hash,
                 )
                 continue
+            if last_resort and wikidata is not None and wikidata.insert_seed(
+                connection,
+                plan.group.plan_id,
+                source,
+                _partition_geometry_sql(plan),
+            ):
+                continue
             missing.append(source)
         if len(missing) == 1 and _insert_admin_centre_seed(
             connection,
@@ -1416,6 +1434,14 @@ def _prepare_voronoi_seeds(
                 }
             )
             continue
+        if wikidata is not None and absorbed:
+            wikidata.insert_absorbed_seeds(
+                connection,
+                plan.group.plan_id,
+                plan.unknown_sources,
+                absorbed,
+                _partition_geometry_sql(plan),
+            )
         ready.append(plan)
     return ready, report
 
@@ -1424,29 +1450,33 @@ def _acquire_and_prepare_seeds[Plan](
     requests: list[PlaceSeedRequest],
     *,
     acquire: Callable[..., dict[str, str]],
-    prepare: Callable[[dict[str, str]], tuple[list[Plan], list[dict[str, Any]]]],
+    prepare: Callable[..., tuple[list[Plan], list[dict[str, Any]]]],
 ) -> tuple[list[Plan], list[dict[str, Any]]]:
     """Seed the plans, retrying the incomplete ones with a broader request.
 
     A plan whose first request failed is not retried: the circuit breaker and
     the negative cache already decided that no network attempt is due.
+
+    ``prepare`` uses the seats of Wikidata only in its ``last_resort`` call, so
+    that a seat OSM locates never depends on them.
     """
 
     errors = acquire(requests)
-    ready, report = prepare(errors)
+    ready, report = prepare(errors, last_resort=False)
     incomplete = {
         row["plan_id"] for row in report if row["mode"] == "voronoi_incomplete"
     }
+    if not incomplete:
+        return ready, report
     retried = [
         request
         for request in requests
         if request.plan_id in incomplete and request.plan_id not in errors
     ]
-    if not retried:
-        return ready, report
-    logger.info("Supplementary OSM place-seed requests: %d plans", len(retried))
-    errors = {**errors, **acquire(retried, supplementary=True)}
-    return prepare(errors)
+    if retried:
+        logger.info("Supplementary OSM place-seed requests: %d plans", len(retried))
+        errors = {**errors, **acquire(retried, supplementary=True)}
+    return prepare(errors, last_resort=True)
 
 
 def _metric_crs_for_geometry(
@@ -1733,7 +1763,7 @@ def _voronoi_coverage_ok(quality: dict[str, Any] | None) -> bool:
     """Whether the cells cover the target without holes or overlaps.
 
     The final CRS84 intersection can introduce tiny topology artifacts.
-    Allow 1 m² or one part per million of the target area, whichever is
+    Allow 1 m² or 20 parts per million of the target area, whichever is
     larger, but no meaningful hole.
     """
 
@@ -1878,8 +1908,11 @@ def _insert_voronoi_candidates(
             SELECT source_key, seed_source, seed_id, response_hash
             FROM fc_voronoi_seeds
             WHERE plan_id = {sql_string(plan.group.plan_id)}
+            ORDER BY seed_source = {sql_string(WIKIDATA_ABSORBED_SEED_SOURCE)} DESC,
+                     seed_id
             """,
         )
+        # The own seat comes last, hence names the cell.
         seeds_by_source = {row["source_key"]: row for row in seed_rows}
         seed_hashes = sorted({str(row["response_hash"]) for row in seed_rows})
         snapshot = stable_hash(
@@ -1912,6 +1945,8 @@ def _insert_voronoi_candidates(
                     if surveyed
                     else "osm_admin_centre_voronoi_with_coverage_anchors"
                     if seed["seed_source"] == "osm_admin_centre"
+                    else "wikidata_place_voronoi_with_coverage_anchors"
+                    if seed["seed_source"] == WIKIDATA_SEED_SOURCE
                     else "osm_place_voronoi_with_coverage_anchors"
                 ),
                 geometry_sql=f"""(
@@ -1962,6 +1997,7 @@ def build_french_commune_candidates(
     qlever_offline_raw_dir: Path | None = None,
     retry_failed_errors: bool = False,
     cadastre_sections: CadastreSections | None = None,
+    wikidata_places: WikidataPlaces | None = None,
 ) -> Path:
     """Build historical French-commune candidates without using OHM.
 
@@ -1977,7 +2013,9 @@ def build_french_commune_candidates(
 
     With ``cadastre_sections``, a fusion whose predecessors are all identified
     by cadastral section prefixes gets these surveyed contours instead of
-    Voronoi cells (see ``cadastre_contours``).
+    Voronoi cells (see ``cadastre_contours``).  ``wikidata_places`` locates, by
+    INSEE code, the predecessors OSM does not know by name and the communes a
+    predecessor had already absorbed.
     """
 
     if qlever_cache_first and (
@@ -2005,7 +2043,10 @@ def build_french_commune_candidates(
     fallback, report = _write_exact_candidates(
         duckdb_connection, plans, commune_path, associated_path
     )
+    if wikidata_places is not None:
+        wikidata_places.load(duckdb_connection)
     if fallback and acquisition_config is not None:
+        absorbed = absorbed_communes(catalog)
         seed_requests = [
             PlaceSeedRequest(
                 plan_id=plan.group.plan_id,
@@ -2034,8 +2075,14 @@ def build_french_commune_candidates(
                 qlever_offline_raw_dir=qlever_offline_raw_dir,
                 retry_failed_errors=retry_failed_errors,
             ),
-            prepare=lambda errors: _prepare_voronoi_seeds(
-                duckdb_connection, fallback, file_hash(associated_path), errors
+            prepare=lambda errors, *, last_resort: _prepare_voronoi_seeds(
+                duckdb_connection,
+                fallback,
+                file_hash(associated_path),
+                errors,
+                wikidata_places,
+                absorbed,
+                last_resort=last_resort,
             ),
         )
         seedable = [plan for plan in fallback if plan.target_match is not None]

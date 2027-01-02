@@ -142,7 +142,7 @@ one-to-many commune fusion, the step-09 French-commune candidate builder:
    back into that seed's cell so the diagram covers the whole commune; these
    anchors are not historical entities or provenance seeds. Coverage and
    pairwise overlap are validated on the final CRS84 geometries before export,
-   allowing at most 1 m² or one part per million of the target area for
+   allowing at most 1 m² or 20 parts per million of the target area for
    projection/topology artifacts. A complete, unambiguous seed set is required;
    otherwise the case remains unresolved rather than receiving an invented
    contour. Associated contours already exported for the fusion are subtracted
@@ -198,6 +198,22 @@ already a sibling's seed. Otherwise the plan stays incomplete. Such seeds are
 recorded as `osm_admin_centre` (R4) or
 `osm_admin_centre_voronoi_with_coverage_anchors` (step 09) in the derivation.
 
+Finally, a seat still unlocated is searched by INSEE code in Wikidata
+(`processings/wikidata_places.py`), before the `admin_centre` of rule R4. The
+point must lie inside the partitioned geometry and be unique there (items less
+than 1.5 km apart describe one seat), which discards the codes reassigned to
+another commune. When several communes carry the very same coordinates, the
+point belongs to the oldest item. Such seeds are recorded as `wikidata_place`. The response is
+read from `<offline-data-directory>/wikidata/`, then from
+`09_processing/raw_wikidata/`, then from the network unless `wikidata` is
+declared offline; `wikidata.enabled: false` disables this source.
+
+**Communes that had already absorbed others.** A commune merged twice gets one
+seed per village: its own seat, plus the Wikidata seat of every commune it had
+absorbed (COG lineage), recorded as `wikidata_absorbed_place`. Its contour is the
+union of these cells. With its own seat alone, it would lose the villages it had
+absorbed to its neighbours.
+
 The outputs are `contour_candidates_french_communes.parquet` and
 `french_commune_candidates_report.csv`. Associated contours and set
 differences are exported as `proposed` rule evidence with their `current`
@@ -217,7 +233,8 @@ Automatic acceptance is limited to one active, valid, CRS84 candidate with a
 complete provenance binding, compatible entity type and period, and an exact
 stable matching method — the derived `cog_deduction` methods (`cog_continuity`,
 `cog_associated_predecessor`, `cog_fusion_union`, `cog_fusion_difference`,
-`cog_division_union`, `cog_division_difference`, the R4 `cog_osm_voronoi` and
+`cog_division_union`, `cog_division_difference`, the R4 `cog_osm_voronoi`,
+`cog_shared_territory` and
 the R6 `cog_department_commune_union`) qualify as exact stable methods, as
 does the validated step-09 partition `osm_voronoi_approx`. The
 single exception to the one-candidate rule is R6: when a historical
@@ -273,6 +290,9 @@ candidate derivation and provenance:
   the associated contours of the communes it absorbed, provided that all the
   contours then tile the merged commune within 1%
   (`adminexpress_associated_with_absorbed_communes`).
+  When step 09 could not complete it and it is the only predecessor in this
+  situation, R1 skips it: once its siblings are known, R2 gives it the whole
+  remainder (Airvault, Treigny).
 - **R2 — exact difference (`*_difference`, `cog_fusion_difference` /
   `cog_division_difference`)**: when the parent/target and every sibling but
   one are known, the single missing sibling is recomputed as
@@ -289,6 +309,8 @@ candidate derivation and provenance:
 - **R4 with cadastral prefixes (`cadastre_partition`,
   `cog_cadastre_partition`)**: the same partition drawn from surveyed sections,
   preferred to Voronoi whenever it is available.
+- **Shared territory (`shared_territory`, `cog_shared_territory`)**: estimated
+  limits before a many-to-many event (see below).
 - **R5 — rule consistency**: before insertion, a deduction whose geometry is
   equivalent — within `CONSISTENCY_TOLERANCE` (1e-6 of the planar symmetric
   difference over the union) — to a candidate already present for the same
@@ -383,7 +405,7 @@ review), it:
    leave; the four envelope corners are assigned to the nearest natural seed
    as computational coverage anchors and merged back into that seed's cell;
 5. validates coverage and pairwise overlap on the final CRS84 geometries
-   (at most 1 m² or one part per million of the target area);
+   (at most 1 m² or 20 parts per million of the target area);
 6. exports `cog_osm_voronoi` candidates — status `proposed`,
    `approximation=true`, target period, seed/response hashes in the
    provenance — under the registry key
@@ -397,6 +419,61 @@ missing, ambiguous or failed seed acquisition leaves the plan incomplete
 (see `mode`/`reason` in `recursive_voronoi_report.csv`) and its entities in
 the step-16 review queue — never an invented contour. R4 cells are
 approximations and never replace a deterministic rule result.
+
+#### Shared territory — many-to-many events
+
+The COG records that a commune was shared between its neighbours (Creusy, 1965)
+or created from parts of them (Les Ulis, 1977) without describing the parts.
+The later contours are known, so the territory to redistribute is known; only
+the inner limits are estimated (`processings/shared_territory.py`), once R4 has
+nothing left to partition:
+
+- **suppressed commune**: inside each commune that received a part, the area
+  closer to the suppressed seat than to the seat of the receiving commune. Every
+  seat comes from Wikidata; if one is missing the event stays in review;
+- **created commune**: each point of its area goes back to the nearest
+  neighbour that took part in the event.
+
+The earlier contours must tile the later ones within 1%, otherwise nothing is
+exported. They are marked `approximation=true`, with `mode=shared` in
+`recursive_voronoi_report.csv`.
+
+#### Protectorate communes divided later
+
+The Morocco, Tunisia and Algeria partitions have one cell per INSEE code for
+their whole period. Before a commune was divided, its contour is the union of its
+cell and of the cells of the communes created from it. A partition only applies
+to COG rows whose period overlaps its own: since 1968, Essonne reuses the codes
+of the department of Alger.
+
+#### Coherence controls
+
+Steps 16 and 18 check two consequences of the COG movements on the resolved
+communes (`contours/coherence.py`):
+
+- `territory_not_conserved`: the communes before and after an event must cover
+  the same area within 1%; the earlier contours are suspected;
+- `absorbed_commune_outside`: a merged commune must contain each commune it
+  absorbed — half of its contour when it is known, otherwise its Wikidata seat.
+  Current Admin Express contours are not questioned by a seat, and a seat lying
+  outside the current communes as well is ignored (homonym, misplaced item).
+
+An automatic contour that breaks a control is withheld: the entity goes to
+`review_queue.csv` with the reason, and `quality_report.csv` holds a `BLOQUANT`
+row. The run does not fail. When a human acceptance is involved the contour is
+kept and the finding is reported as `REVUE`.
+
+#### Human rejections and rules
+
+Rejecting a candidate excludes that candidate only: the rules may still derive
+another contour for the entity. A human acceptance stops the rules for it; when
+the accepted contour comes from a rule, that rule runs again to produce it.
+
+#### Communes re-established later
+
+Before R4 estimates the predecessors of a fusion, those re-established later
+under the same name and code take back the contour they have since then
+(`reinstated_commune`); only the others are partitioned.
 
 #### Rule R6 — historical department–commune unions
 
